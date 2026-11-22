@@ -7,6 +7,7 @@ import com.proofix.runner.detect.model.Detection;
 import com.proofix.runner.facts.FactsBuilder;
 import com.proofix.runner.facts.FactsWriter;
 import com.proofix.runner.facts.model.Facts;
+import com.proofix.runner.graph.store.GraphStore;
 import com.proofix.runner.scan.Scanner;
 import com.proofix.runner.scan.model.ScanResult;
 import com.proofix.runner.scan.model.Warning;
@@ -21,7 +22,9 @@ import java.util.function.Function;
 
 /**
  * The runner command line. Exit codes: 0 success (warnings allowed), 2 usage error,
- * 3 repoPath is not a readable directory, 4 output could not be written, 1 unexpected failure.
+ * 3 repoPath is not a readable directory, 4 output (facts or graph) could not be written, 1 unexpected failure.
+ * With --graph the graph is written first (temp file + atomic replace); if that fails, no facts are
+ * written either. The graph file must be outside the scanned repository (the repo is read-only).
  * Logs contain counts, warning codes and relative paths only; never file contents.
  */
 public final class Cli {
@@ -56,6 +59,10 @@ public final class Cli {
             err.println("error: repoPath is not a readable directory");
             return REPO_UNREADABLE;
         }
+        if (opts.graph() != null) {
+            Integer refused = checkGraphTarget(repo, opts.graph(), err);
+            if (refused != null) return refused;
+        }
 
         byte[] json;
         Facts facts;
@@ -65,8 +72,17 @@ public final class Cli {
             List<Warning> secrets = SecretFiles.find(scan);
             ConfigFactsExtractor.Result config = ConfigFactsExtractor.extract(scan, detection,
                     new MarkerReader(scan.root(), opts.limits().maxMarkerBytes()));
-            facts = FactsBuilder.build(scan, detection, secrets, config);
+            String graphFile = opts.graph() == null ? null : opts.graph().getFileName().toString();
+            facts = FactsBuilder.build(scan, detection, secrets, config, graphFile);
             json = FactsWriter.toBytes(facts);
+            if (opts.graph() != null) {
+                try {
+                    GraphStore.write(config.graph(), opts.graph());
+                } catch (GraphStore.GraphStoreException e) {
+                    err.println("error: " + e.getMessage());
+                    return OUTPUT_UNWRITABLE;
+                }
+            }
         } catch (IOException | RuntimeException e) {
             err.println("error: scan failed (" + e.getClass().getSimpleName() + ")");
             return INTERNAL_ERROR;
@@ -87,10 +103,32 @@ public final class Cli {
         return OK;
     }
 
+    /** [SEC] The graph file must not be inside the scanned repository; its directory must exist. */
+    private static Integer checkGraphTarget(Path repo, Path graph, PrintStream err) {
+        try {
+            Path root = repo.toRealPath();
+            Path parent = graph.toAbsolutePath().normalize().getParent();
+            if (parent == null || !Files.isDirectory(parent)) {
+                err.println("error: the --graph directory does not exist");
+                return OUTPUT_UNWRITABLE;
+            }
+            if (parent.toRealPath().startsWith(root)) {
+                err.println("error: --graph must be outside the scanned repository");
+                return USAGE_ERROR;
+            }
+            return null;
+        } catch (IOException e) {
+            err.println("error: the --graph location could not be checked");
+            return OUTPUT_UNWRITABLE;
+        }
+    }
+
     private static void summarize(Facts f, PrintStream err) {
         err.println("scan: " + f.scan().filesSeen() + " files via " + f.repo().fileSource()
                 + ", " + f.stacks().size() + " stack(s), " + f.facts().size() + " fact(s), "
                 + f.endpoints().size() + " endpoint(s)" + (f.endpointsComplete() ? "" : " (incomplete)")
+                + ", graph " + f.graph().nodes() + " node(s) " + f.graph().edges() + " edge(s)"
+                + (f.graph().complete() ? "" : " (incomplete)")
                 + ", test target "
                 + (f.testTarget().stackId() != null ? f.testTarget().stackId() : f.testTarget().status())
                 + " (" + f.testTarget().reason() + ")");
