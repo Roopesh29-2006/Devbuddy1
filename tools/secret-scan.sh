@@ -41,30 +41,30 @@ scan_index() {
     esac
   done < <(git diff --cached --name-only --diff-filter=ACMR -z)
 
-  # 2. Added lines of the staged diff.
-  local diff
-  diff=$(git diff --cached -U0 --no-color --no-ext-diff --diff-filter=ACMR) || { echo "secret-scan: git diff failed" >&2; return 2; }
-  file="" line=0
-  while IFS= read -r l; do
-    case "$l" in
-      '+++ b/'*) file="${l#+++ b/}"; continue ;;
-      '+++ '*|'--- '*) continue ;;
-      '@@ '*)
-        line=$(printf '%s' "$l" | sed -E 's/^@@ -[0-9,]+ \+([0-9]+).*/\1/')
-        continue ;;
-      '+'*)
-        local text="${l#+}"
-        text="${text%$'\r'}"
-        for p in "${PATTERNS[@]}"; do
-          rule="${p%%|*}"; re="${p#*|}"
-          if printf '%s\n' "$text" | grep -Eiq -- "$re"; then
-            echo "finding: $rule $file:$line"
-            findings=$((findings + 1))
-          fi
-        done
-        line=$((line + 1)) ;;
-    esac
-  done <<< "$diff"
+  # 2. Added lines of the staged diff: one awk pass splits them into texts (one per line) and
+  #    their file:line locations; then one grep per pattern over all texts.
+  local work texts locs n
+  work=$(mktemp -d) || return 2
+  texts="$work/texts" locs="$work/locs"
+  if ! git diff --cached -U0 --no-color --no-ext-diff --diff-filter=ACMR > "$work/diff"; then
+    rm -rf "$work"; echo "secret-scan: git diff failed" >&2; return 2
+  fi
+  awk -v T="$texts" -v L="$locs" '
+    /^\+\+\+ b\// { file = substr($0, 7); next }
+    /^\+\+\+ / || /^--- / { next }
+    /^@@ / { if (match($0, /\+[0-9]+/)) line = substr($0, RSTART + 1, RLENGTH - 1) + 0; next }
+    /^\+/ { t = substr($0, 2); sub(/\r$/, "", t); print t > T; print file ":" line > L; line++ }
+  ' "$work/diff"
+  touch "$texts" "$locs"
+  for p in "${PATTERNS[@]}"; do
+    rule="${p%%|*}"; re="${p#*|}"
+    while IFS= read -r n; do
+      [ -n "$n" ] || continue
+      echo "finding: $rule $(sed -n "${n}p" "$locs")"
+      findings=$((findings + 1))
+    done < <(grep -Ein -- "$re" "$texts" | cut -d: -f1)
+  done
+  rm -rf "$work"
 
   if [ "$findings" -gt 0 ]; then
     echo "secret-scan: $findings finding(s); nothing may be committed" >&2
