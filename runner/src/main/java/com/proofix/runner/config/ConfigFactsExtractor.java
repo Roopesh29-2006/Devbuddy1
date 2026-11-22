@@ -10,6 +10,9 @@ import com.proofix.runner.detect.model.Role;
 import com.proofix.runner.detect.model.Stack;
 import com.proofix.runner.facts.model.Endpoint;
 import com.proofix.runner.facts.model.FactEntry;
+import com.proofix.runner.graph.GraphBuilder;
+import com.proofix.runner.graph.GraphModel;
+import com.proofix.runner.graph.GraphSources;
 import com.proofix.runner.scan.model.ScanResult;
 import com.proofix.runner.scan.model.Warning;
 import com.proofix.runner.source.JavaSources;
@@ -23,7 +26,8 @@ import java.util.TreeMap;
 
 /**
  * Runs the config-fact extractors for every backend java-maven stack (root and member modules),
- * then the Java source facts ({@link SourceFacts}).
+ * then the Java source facts ({@link SourceFacts}), then builds the code graph ({@link GraphBuilder})
+ * from its own source pass ({@link GraphSources}) and those facts.
  * Reads files only through the given {@link MarkerReader}; never executes anything.
  */
 public final class ConfigFactsExtractor {
@@ -31,9 +35,12 @@ public final class ConfigFactsExtractor {
 
     public static final String MAVEN_KIND = "java-maven";
 
-    /** endpointsComplete: every endpoint of the analysed backends is listed (see SourceFacts). */
+    /**
+     * endpointsComplete: every endpoint of the analysed backends is listed (see SourceFacts).
+     * graph: the code graph in memory (written to Relate only when the CLI is given --graph).
+     */
     public record Result(List<FactEntry> facts, List<Warning> warnings, List<Endpoint> endpoints,
-                         boolean endpointsComplete) {
+                         boolean endpointsComplete, GraphModel graph) {
         public Result {
             facts = List.copyOf(facts);
             warnings = List.copyOf(warnings);
@@ -42,7 +49,7 @@ public final class ConfigFactsExtractor {
 
         /** No config facts and no endpoints (nothing was analysed). */
         public static Result empty() {
-            return new Result(List.of(), List.of(), List.of(), false);
+            return new Result(List.of(), List.of(), List.of(), false, emptyGraph());
         }
     }
 
@@ -51,6 +58,15 @@ public final class ConfigFactsExtractor {
     }
 
     public static Result extract(ScanResult scan, Detection detection, MarkerReader reader, int maxParsedSources) {
+        return extract(scan, detection, reader, maxParsedSources, GraphSources.MAX_PARSED);
+    }
+
+    public static GraphModel emptyGraph() {
+        return new GraphModel(List.of(), List.of(), 0, false, List.of());
+    }
+
+    public static Result extract(ScanResult scan, Detection detection, MarkerReader reader, int maxParsedSources,
+                                 int maxGraphSources) {
         ConfigContext ctx = new ConfigContext(scan, reader);
         Map<String, LoadedPom> cache = new HashMap<>();
         List<FactEntry> facts = new ArrayList<>();
@@ -74,6 +90,14 @@ public final class ConfigFactsExtractor {
         }
         SourceFacts.Result source = SourceFacts.extract(ctx, detection, modules, facts, env, maxParsedSources);
         facts.addAll(SpringConfigFacts.envFacts(env));
-        return new Result(facts, ctx.warnings(), source.endpoints(), source.complete());
+
+        Map<String, String> moduleStack = new HashMap<>();
+        for (JavaSources.Module m : modules) moduleStack.put(m.dir(), m.stackPath());
+        GraphSources.Result graphSources = GraphSources.read(ctx, modules, maxGraphSources);
+        GraphModel graph = GraphBuilder.build(new GraphBuilder.Input(graphSources.units(), source.endpoints(), facts,
+                moduleStack, scan.git().commitSha(), graphSources.complete(), List.of()));
+        List<Warning> warnings = new ArrayList<>(ctx.warnings());
+        warnings.addAll(graph.warnings());
+        return new Result(facts, warnings, source.endpoints(), source.complete(), graph);
     }
 }

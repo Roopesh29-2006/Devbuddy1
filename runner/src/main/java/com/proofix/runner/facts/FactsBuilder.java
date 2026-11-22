@@ -13,15 +13,15 @@ import java.util.Set;
 import java.util.TreeSet;
 
 /**
- * Assembles facts.json from the scan, the detection, the secret-file warnings, the config facts and
- * the Java source facts (endpoints).
+ * Assembles facts.json from the scan, the detection, the secret-file warnings, the config facts,
+ * the Java source facts (endpoints) and the code graph counts.
  */
 public final class FactsBuilder {
     private FactsBuilder() {}
 
     private static final Set<String> LIMIT_CODES = Set.of(
             WarningCodes.DEPTH_LIMIT_HIT, WarningCodes.FILE_LIMIT_HIT, WarningCodes.FILE_TOO_LARGE,
-            WarningCodes.SOURCE_LIMIT_HIT);
+            WarningCodes.SOURCE_LIMIT_HIT, WarningCodes.GRAPH_LIMIT_HIT);
 
     public static Facts build(ScanResult scan, Detection detection, List<Warning> secretWarnings) {
         return build(scan, detection, secretWarnings, ConfigFactsExtractor.Result.empty());
@@ -29,6 +29,12 @@ public final class FactsBuilder {
 
     public static Facts build(ScanResult scan, Detection detection, List<Warning> secretWarnings,
                               ConfigFactsExtractor.Result config) {
+        return build(scan, detection, secretWarnings, config, null);
+    }
+
+    /** {@code graphFile}: the base name of the written graph file, or null. */
+    public static Facts build(ScanResult scan, Detection detection, List<Warning> secretWarnings,
+                              ConfigFactsExtractor.Result config, String graphFile) {
         List<Warning> warnings = new ArrayList<>();
         warnings.addAll(scan.warnings());
         warnings.addAll(detection.warnings());
@@ -54,6 +60,8 @@ public final class FactsBuilder {
                 config.facts(),
                 config.endpoints(),
                 config.endpointsComplete(),
+                new Facts.Graph(config.graph().nodes().size(), config.graph().edges().size(),
+                        config.graph().unresolvedCalls(), config.graph().complete(), graphFile),
                 unique);
     }
 }

@@ -125,13 +125,14 @@ class FactModelTest {
                 known("api", "dependency", null, "g:b"),
                 known("api", "dependency", null, "g:a"));
         Facts facts = new Facts(Facts.SCHEMA_VERSION, new Facts.Repo(null, false, "walk"),
-                new Facts.Scan(0, List.of(), List.of()), List.of(), null, in, List.of(), false, List.of());
+                new Facts.Scan(0, List.of(), List.of()), List.of(), null, in, List.of(), false,
+                new Facts.Graph(0, 0, 0, false, null), List.of());
         List<String> order = facts.facts().stream().map(e -> e instanceof Fact f
                 ? f.module() + "|" + f.name() + "|" + f.profile() + "|" + f.value() : e.name()).toList();
         assertEquals(List.of("env.PORT",
                 "api|dependency|null|g:a", "api|dependency|null|g:b",
                 "api|server.port|default|8080", "api|server.port|prod|9090",
                 "common|dependency|null|g:b"), order);
-        assertEquals(3, Facts.SCHEMA_VERSION);
+        assertEquals(4, Facts.SCHEMA_VERSION);
     }
 }

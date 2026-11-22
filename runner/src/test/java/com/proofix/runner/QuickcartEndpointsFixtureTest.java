@@ -103,11 +103,11 @@ class QuickcartEndpointsFixtureTest {
     @Test
     void schemaAndOrder() {
         JsonNode j = out.json();
-        assertEquals(3, j.get("schemaVersion").asInt());
+        assertEquals(4, j.get("schemaVersion").asInt());
         List<String> keys = new ArrayList<>();
         j.fieldNames().forEachRemaining(keys::add);
         assertEquals(List.of("schemaVersion", "repo", "scan", "stacks", "testTarget", "facts", "endpoints",
-                "endpointsComplete", "warnings"), keys);
+                "endpointsComplete", "graph", "warnings"), keys);
         List<String> order = endpoints().stream()
                 .map(e -> e.get("path").asText("null") + " " + e.get("method").asText()).toList();
         assertEquals(List.of(
