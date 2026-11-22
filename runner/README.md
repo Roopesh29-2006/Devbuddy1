@@ -1,16 +1,20 @@
-# DevBuddy runner — `scan` (Builds 2B-0a, 2B-0b-1, 2B-0b-2)
+# DevBuddy runner — `scan` and `ask` (Builds 2B-0a, 2B-0b-1, 2B-0b-2, 2B-0c)
 
 The runner runs on the user's machine and reads their repository locally; the DevBuddy server
-never sees code. This first component scans a repository and writes `facts.json`, a
+never sees code. It scans a repository and writes `facts.json`, a
 deterministic description of which stacks it contains, of VERIFIED config facts read from
 Maven and Spring Boot files (2B-0b-1), and of the HTTP endpoints, entry point and env var names
-read from Java source (2B-0b-2). It does **not** contact the server,
-Gemini or Docker, and it never executes anything from the repository.
+read from Java source (2B-0b-2). It also builds a code graph of the user's Java code and can
+write it to a local Relate file, which `ask` answers questions from (2B-0c). It does **not**
+contact the server, Gemini or Docker, it uses no network at runtime, and it never executes
+anything from the repository.
 
 ```
 runner/mvnw package
-java -jar runner/target/devbuddy-runner.jar scan <repoPath> [--out facts.json]
+java -jar runner/target/devbuddy-runner.jar scan <repoPath> [--out facts.json] [--graph graph.rl]
         [--max-depth N] [--max-files N] [--max-marker-bytes N]
+java -jar runner/target/devbuddy-runner.jar ask <graph.rl> uses|needs|impacted-by <NAME>
+java -jar runner/target/devbuddy-runner.jar ask <graph.rl> trace <METHOD> <PATH>
 ```
 
 Without `--out`, the JSON goes to stdout. A one-line summary and warning codes go to stderr.
@@ -18,9 +22,9 @@ Without `--out`, the JSON goes to stdout. A one-line summary and warning codes g
 | Exit | Meaning |
 |---|---|
 | 0 | success (warnings allowed) |
-| 2 | usage error |
+| 2 | usage error (including `--graph` inside the scanned repository, or not ending in `.rl`) |
 | 3 | `repoPath` is not a readable directory |
-| 4 | output could not be written |
+| 4 | output (facts or graph) could not be written, or the `--graph` directory does not exist |
 | 1 | unexpected internal failure |
 
 ## What `scan` does
@@ -39,6 +43,7 @@ Without `--out`, the JSON goes to stdout. A one-line summary and warning codes g
 6. **Flag secret files.** `.env` and `.env.*` (except `.env.example`, `.env.sample`, `.env.template`) raise `SECRET_FILE_PRESENT` with the **path only**.
 7. **Extract config facts** for every backend `java-maven` stack (see "Config facts" below).
 8. **Read Java source facts** for the same modules: endpoints, entry point, env var names in code (see "Source facts" below).
+9. **Build the code graph** of the same modules (see "Code graph" below). With `--graph`, write it to that Relate file before writing `facts.json`.
 
 ## What is never read
 
@@ -57,6 +62,9 @@ Without `--out`, the JSON goes to stdout. A one-line summary and warning codes g
 | files | 20000 (first N by path) | `--max-files` | `FILE_LIMIT_HIT` |
 | marker file size (also each Java source) | 2 MB | `--max-marker-bytes` | `FILE_TOO_LARGE` |
 | Java sources parsed (both passes together) | 2000 | — | `SOURCE_LIMIT_HIT` |
+| Java sources parsed for the code graph (its own pass) | 5000 | — | `GRAPH_LIMIT_HIT` |
+| `ask`: calls followed from a handler | 25 | — | `depthLimitReached` in the answer |
+| `ask`: answers | 1000 | — | `truncated` in the answer |
 
 When a limit is hit, the scan continues with what it has. Hit limits are listed in `scan.limitsHit`.
 
@@ -170,13 +178,94 @@ JavaParser (`javaparser-core`, language level JAVA_21) parses source text only; 
 - `System.getenv("NAME")` (also via a static import of `java.lang.System.getenv`; rule `system-getenv`) adds evidence and never changes `required`. A variable seen only through getenv gets `required: false` and `reason: "read via System.getenv; the code may handle absence"`.
 - Only `[A-Z][A-Z0-9_]*` names are env vars. `System.getenv(<not a literal>)` and `System.getenv()` give `ENV_NAME_COMPUTED` with path and line.
 
-## facts.json (schemaVersion 3)
+## Code graph (2B-0c)
+
+The graph says which endpoints reach which methods, datastores, external services and settings. Rules detect; nothing is guessed. An edge that may or may not happen is `POSSIBLE`, never presented as certain. Every scan rebuilds the graph from scratch (no incremental update). Nothing the user edits is stored in it.
+
+**Sources.** Its own pass parses every `*.java` below `src/main/java/` of the backend Maven modules: the same allowlist, `PathGuard` + `MarkerReader`, one file at a time, at most 5,000 files (`GRAPH_LIMIT_HIT`). Only small summaries are kept: names, types as written, lines and counts. No string literals, expression text or `@Value` defaults are kept, only the env-style placeholder names. Parser messages are never kept. JavaParser runs without a symbol solver or classpath.
+
+**Model** (Cypher labels). Every node and edge has `rule` and `evidence`, a JSON string of `[{rule, path, line, commitSha, sha256}]`.
+
+| Node | Properties | From |
+|---|---|---|
+| `Endpoint` | `method`, `path` (null when UNRESOLVED), `handler`, `module`, `status`, `beyondDepthLimit` | the endpoint facts |
+| `Method` | `fqn` (`pkg.Class.name(ParamType,...)` as written), `name`, `class`, `file`, `line` | user source; inherited repository methods as `Repo.name(..)` |
+| `Datastore` | `kind` (POSTGRESQL, MYSQL, MARIADB, MONGODB, REDIS) | service facts, or the rules below |
+| `ExternalService` | `kind` (STRIPE, KAFKA, RABBITMQ, HTTP_OUT) | service facts, or the rules below |
+| `Setting` | `name` | env var facts |
+| `GraphInfo` | `storeVersion`, `complete`, `unresolvedCalls`, `nodes`, `edges` | one per graph (not counted in `facts.graph`) |
+
+Edges: `(Endpoint)-[:HANDLED_BY]->(Method)`, `(Method)-[:CALLS {certainty}]->(Method)`, `(Method)-[:USES {certainty}]->(Datastore|ExternalService)`, `(Method)-[:NEEDS]->(Setting)`. Repeated calls from one method to the same target are one edge with every call line as evidence; the strongest certainty wins. Cycles are stored as they are.
+
+**Calls** (`CallResolver`). Only calls whose target is user code (classes declared in the scanned sources) become `CALLS` edges.
+- The receiver type comes from, in Java's scoping order (a local or parameter hides a field):
+  - `this.m()` or `m()`: the same class, then its user superclasses, then enclosing classes, then static imports.
+  - `super.m()`: the superclass.
+  - A field: its declared type, also when the field is set from a constructor parameter.
+  - A method parameter or a local variable with a declared type.
+  - A static call `Type.m()` or `a.b.Type.m()`.
+- Unresolved, counted in `graph.unresolvedCalls`, no edge: a `var` receiver, a call on a call result (`a.b().c()`), an untyped lambda parameter, and anything else.
+- Calls in constructors, initializers, anonymous classes and local classes are not followed. `new X()` is not a call.
+- Targets match by method name and argument count (varargs: at least the fixed count). Several overloads match: `POSSIBLE` to each (rule `call-overload`).
+- Interface or abstract receiver:
+  - The method has a body (a default method, or a concrete method of an abstract class): `CERTAIN`.
+  - Otherwise: `POSSIBLE` to that method in every concrete user implementation, found transitively (rule `call-implementation`; evidence adds the `implements`/`extends` line).
+  - No implementation: unresolved.
+- Spring Data repositories are implemented by Spring, so calls on them are `CERTAIN` (rule `call-repository`). An inherited method (`findById`, `save`, ...) becomes one synthetic `Method` per called name, cited at the `extends` line.
+
+**USES and NEEDS** (data tables in `GraphRules`):
+
+| Rule | Edge |
+|---|---|
+| A user interface extending `JpaRepository`, `CrudRepository`, `ListCrudRepository` or `PagingAndSortingRepository` (directly or through user interfaces; a fully qualified name must be below `org.springframework.data.`) | each of its methods `USES` the relational Datastore of the service facts of its stack: one → `CERTAIN`; several → `POSSIBLE` to each; none → no edge and `GRAPH_DATASTORE_UNKNOWN`. Evidence: the `extends` line + the dependency line. |
+| `MongoRepository` | `USES` MONGODB (`CERTAIN`) |
+| A call on `RedisTemplate`, `StringRedisTemplate` or `ReactiveRedisTemplate` | `USES` REDIS |
+| A call on a type below `com.stripe.` (single import, a sole on-demand import, or written fully qualified) | `USES` STRIPE |
+| A call on `KafkaTemplate` / `RabbitTemplate` | `USES` KAFKA / RABBITMQ |
+| A call on `RestTemplate`, `RestClient` or `WebClient` | `USES` HTTP_OUT |
+| A method reads a field with `@Value("${NAME...}")` (on the field, or on a constructor parameter assigned to it), or calls `System.getenv("NAME")`, and `NAME` is an env fact | `NEEDS` Setting NAME. Evidence: the `@Value` line + the read line, or the getenv line. |
+
+Spring type names match by simple name. When the fully qualified name is known it must be the Spring one, and a user class with the same name wins. Library calls that no rule covers are ignored.
+
+**Not covered** (`GRAPH_NOT_COVERED` per file, `graph.complete: false`): source text containing `@Async`, `@EventListener`, `@TransactionalEventListener`, `ApplicationEventPublisher`, `@Scheduled`, `@Aspect`, `java.lang.reflect`, `Method.invoke` or `.invoke(`, because these create calls the graph cannot see. Kotlin sources (one warning per module) are also not covered. `graph.complete` is also false after `GRAPH_LIMIT_HIT`, for a source that was too large, unreadable or unparseable, and when no backend Maven module was analysed.
+
+**The graph file** (`--graph <file.rl>`): written only to the given path, which must end in `.rl`, must lie outside the scanned repository (exit 2), and must be in an existing directory (exit 4). Without `--graph`, nothing is written. The graph is built in a temp file `.<name>.<random>.tmp.rl` in the same directory, in one transaction, and then moved over the target atomically. A failure rolls back, deletes the temp file and leaves the previous graph untouched, and the scan then exits 4 without writing `facts.json`.
+
+**Relate native library.** `ai.relatedb:relate` 1.2.0 bundles its native library and extracts it to a cache. Relate itself loads any regular file already at the cache path without checking its hash. The runner therefore verifies it first (`RelateNative`):
+- It points `relate.native.cache` at a runner-owned directory (`%LOCALAPPDATA%\DevBuddy\relate-native`, `~/Library/Caches/DevBuddy/relate-native`, or `$XDG_CACHE_HOME`/`~/.cache` + `DevBuddy/relate-native`; tests use `target/relate-native` via `-Ddevbuddy.native.dir`).
+- It checks the bundled native against a SHA-256 pinned in the runner.
+- It writes the native to exactly the path Relate loads from (temp file + atomic move), unless a file with the pinned hash is already there.
+- It hashes that file again before the first use.
+- It refuses to run when `RELATE_LIB` (Relate's override) is set.
+- `RelateNativeTest` fails the build if a Relate upgrade changes the pins or the cache layout.
+- **Remaining risk:** a process running as the same user could swap the file between the check and Relate's load (security backlog item 20).
+
+## `ask` (2B-0c)
+
+`ask <graph.rl> <question> [args]` answers deterministically (no AI) from a graph written by `scan --graph`. It opens the file read-only, never writes it, and prints JSON on stdout.
+
+| Question | Answers |
+|---|---|
+| `uses <KIND>` | endpoints whose handler reaches a Datastore or ExternalService of that kind |
+| `needs <SETTING>` | endpoints whose handler reaches a method that NEEDS the setting |
+| `trace <METHOD> <PATH>` | every method, datastore, external service and setting reachable from that endpoint (path as in facts.json, e.g. `/api/orders/{id}`) |
+| `impacted-by <KIND or SETTING>` | `uses` and `needs` together, worded "what breaks if X fails" |
+
+- **Paths:** fixed Cypher with bound parameters: `allShortestPaths((e)-[:HANDLED_BY|CALLS*1..26]->(m))`, then the `USES`/`NEEDS` edge. Only endpoints have `HANDLED_BY` and nothing points at them, so this is HANDLED_BY then CALLS*0..25. The engine stops on cycles.
+- **One answer per (endpoint, target):** the shortest path, then the one whose weakest certainty is strongest, then node-key order.
+- **Each answer has** `endpoint`, `target`, `certainty` (the weakest on the path), `length` (edges) and `path` (every node and edge with its properties, rule and evidence).
+- **Answer order:** by endpoint path (null last), method, handler, then target (methods, datastores, services, settings).
+- **The output also includes** `graph.complete`, `graph.unresolvedCalls` and `truncated` (more than 1,000 answers or 100,000 path rows). `depthLimitReached` and `depthLimitedEndpoints` list endpoints whose handler reaches a method only through more than 25 calls; the scan computes this with a breadth-first search. Empty answers on an incomplete graph do not mean "nothing breaks".
+- **Exit codes:** 0 answered (possibly with no answers), 2 usage error, 3 graph missing, unreadable or not a DevBuddy graph, 1 unexpected failure.
+- **Git Bash on Windows** rewrites arguments that start with `/` into Windows paths. Use `MSYS_NO_PATHCONV=1` for `trace` there.
+
+## facts.json (schemaVersion 4)
 
 The file is deterministic: fixed key order, 2-space indent, LF line endings, UTF-8, no timestamps, no absolute paths. The same tree gives byte-identical output.
 
 ```json
 {
-  "schemaVersion": 2,
+  "schemaVersion": 4,
   "repo": { "commitSha": "40-hex | null", "dirty": false, "fileSource": "git | walk" },
   "scan": { "filesSeen": 11, "dirsSkipped": ["node_modules", "target"], "limitsHit": [] },
   "stacks": [
@@ -222,6 +311,7 @@ The file is deterministic: fixed key order, 2-space indent, LF line endings, UTF
     }
   ],
   "endpointsComplete": false,
+  "graph": { "nodes": 21, "edges": 16, "unresolvedCalls": 6, "complete": true, "file": "graph.rl | null" },
   "warnings": [
     { "code": "SECRET_FILE_PRESENT", "path": ".env", "message": "..." },
     { "code": "LITERAL_SECRET", "key": "admin.password", "path": "api/src/main/resources/application.yml", "line": 11, "message": "..." }
@@ -251,7 +341,10 @@ The file is deterministic: fixed key order, 2-space indent, LF line endings, UTF
 - detection and secrets: `MARKER_UNPARSEABLE`, `DOCKERFILE_ONLY`, `SECRET_FILE_PRESENT`
 - config facts: `PARENT_OUTSIDE_REPO`, `PARENT_NOT_FOUND`, `CONFIG_UNPARSEABLE`, `LITERAL_SECRET`
 - source facts: `SOURCE_UNPARSEABLE`, `SOURCE_LIMIT_HIT`, `ENDPOINTS_NOT_COVERED`, `DUPLICATE_ENDPOINT`, `ENV_NAME_COMPUTED`
+- code graph: `GRAPH_LIMIT_HIT`, `GRAPH_NOT_COVERED`, `GRAPH_DATASTORE_UNKNOWN` (a source that fails to parse gives the same `SOURCE_UNPARSEABLE` as the endpoint passes, reported once)
+
+**`graph`** (schemaVersion 4): `nodes` and `edges` count the code graph (without the GraphInfo node), `unresolvedCalls` the calls with no edge, `complete` as described in "Code graph", and `file` the base name of the `--graph` file (never a path), or null. The graph is always built; only `file` depends on `--graph`.
 
 ## Tests
 
-`runner/mvnw test`. Fixtures live in `src/test/resources/fixtures/`. Names that the repository's `.gitignore` hides are stored as `__node_modules` and `__target` and renamed when a fixture is loaded. No `.env` is committed: tests write one containing a random canary and check that it never appears in output. Likewise `quickcart-config` (in `application.yml`) and `quickcart-endpoints` (in the deliberately broken `Broken.java`) commit only the placeholder `__CANARY__`, which the tests replace with a random value before scanning. The real-symlink tests are skipped (and reported as skipped) on Windows machines that can't create symlinks. Junction tests cover the same code paths there.
+`runner/mvnw test`. Fixtures live in `src/test/resources/fixtures/`. Names that the repository's `.gitignore` hides are stored as `__node_modules` and `__target` and renamed when a fixture is loaded. No `.env` is committed: tests write one containing a random canary and check that it never appears in output. Likewise `quickcart-config` (in `application.yml`), `quickcart-endpoints` (in the deliberately broken `Broken.java`) and `quickcart-graph` (in `PaymentService.java`) commit only the placeholder `__CANARY__`, which the tests replace with a random value before scanning. The `quickcart-graph` canary test runs the runner as a separate process and checks the graph file's bytes, its properties, facts.json, stdout and stderr. `graph-cases` covers an interface with two implementations, overloads, a `var` receiver and a call cycle. The real-symlink tests are skipped (and reported as skipped) on Windows machines that can't create symlinks. Junction tests cover the same code paths there.
