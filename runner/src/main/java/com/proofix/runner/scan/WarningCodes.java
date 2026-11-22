@@ -32,4 +32,8 @@ public final class WarningCodes {
     public static final String ENDPOINTS_NOT_COVERED = "ENDPOINTS_NOT_COVERED";
     public static final String DUPLICATE_ENDPOINT = "DUPLICATE_ENDPOINT";
     public static final String ENV_NAME_COMPUTED = "ENV_NAME_COMPUTED";
+
+    public static final String GRAPH_LIMIT_HIT = "GRAPH_LIMIT_HIT";
+    public static final String GRAPH_NOT_COVERED = "GRAPH_NOT_COVERED";
+    public static final String GRAPH_DATASTORE_UNKNOWN = "GRAPH_DATASTORE_UNKNOWN";
 }
