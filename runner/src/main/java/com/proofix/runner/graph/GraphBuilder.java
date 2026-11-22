@@ -35,6 +35,9 @@ import java.util.TreeSet;
  */
 public final class GraphBuilder {
 
+    /** Calls followed from a handler by `ask` (HANDLED_BY + CALLS*0..25). */
+    public static final int MAX_DEPTH = 25;
+
     public static final String DATASTORE_UNKNOWN_MESSAGE =
             "repository found but no relational datastore dependency; its methods use no Datastore in the graph";
 
@@ -82,6 +85,7 @@ public final class GraphBuilder {
         repositoryUses();
         libraryNodes();
         endpoints();
+        markDepth();
         warnings.addAll(in.warnings());
         warnings.sort(Warning.ORDER);
         return new GraphModel(new ArrayList<>(nodes.values()), new ArrayList<>(edges.values()), unresolved,
@@ -279,6 +283,46 @@ public final class GraphBuilder {
             if (handler != null && mapping != null) {
                 edge(GraphModel.HANDLED_BY, key, handler, null, "handler-mapping", List.of(mapping));
             }
+        }
+    }
+
+    /**
+     * Sets beyondDepthLimit on each Endpoint: true when a method is reachable from its handler only
+     * through more than {@link #MAX_DEPTH} calls, so `ask` (which stops there) may miss things.
+     */
+    private void markDepth() {
+        Map<String, List<String>> out = new HashMap<>();
+        Map<String, String> handlerOf = new HashMap<>();
+        for (Edge e : edges.values()) {
+            if (e.type().equals(GraphModel.CALLS)) out.computeIfAbsent(e.from(), k -> new ArrayList<>()).add(e.to());
+            if (e.type().equals(GraphModel.HANDLED_BY)) handlerOf.put(e.from(), e.to());
+        }
+        for (Node n : List.copyOf(nodes.values())) {
+            if (!n.label().equals(GraphModel.ENDPOINT)) continue;
+            boolean beyond = false;
+            String h = handlerOf.get(n.key());
+            if (h != null) {
+                Map<String, Integer> dist = new HashMap<>();
+                java.util.ArrayDeque<String> queue = new java.util.ArrayDeque<>();
+                dist.put(h, 0);
+                queue.add(h);
+                while (!queue.isEmpty() && !beyond) {
+                    String m = queue.poll();
+                    for (String x : out.getOrDefault(m, List.of())) {
+                        if (dist.containsKey(x)) continue;
+                        int d = dist.get(m) + 1;
+                        if (d > MAX_DEPTH) {
+                            beyond = true;
+                            break;
+                        }
+                        dist.put(x, d);
+                        queue.add(x);
+                    }
+                }
+            }
+            Map<String, Object> props = new HashMap<>(n.props());
+            props.put("beyondDepthLimit", beyond);
+            nodes.put(n.key(), new Node(n.key(), n.label(), props, n.rule(), n.evidence()));
         }
     }
 

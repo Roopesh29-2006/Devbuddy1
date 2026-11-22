@@ -38,7 +38,7 @@ public record GraphModel(List<Node> nodes, List<Edge> edges, int unresolvedCalls
 
     /**
      * A node. {@code key} is unique and stable ("Method:com.x.A.run()", "Datastore:POSTGRESQL");
-     * {@code props} are its properties (sorted; values are String, Integer or null).
+     * {@code props} are its properties (sorted; values are String, Integer, Boolean or null).
      */
     public record Node(String key, String label, Map<String, Object> props, String rule, List<FactEvidence> evidence) {
         public Node {
