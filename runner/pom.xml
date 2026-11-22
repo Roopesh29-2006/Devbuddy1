@@ -12,17 +12,31 @@
     <properties>
         <maven.compiler.release>21</maven.compiler.release>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
-        <jackson.version>2.19.0</jackson.version>
+        <!-- 2.23.0: the version ai.relatedb:relate 1.2.0 is built against; the BOM keeps core,
+             annotations and databind aligned (DependencyVersionsTest checks it). -->
+        <jackson.version>2.23.0</jackson.version>
+        <relate.version>1.2.0</relate.version>
         <snakeyaml.version>2.4</snakeyaml.version>
         <javaparser.version>3.28.2</javaparser.version>
         <junit.version>5.12.2</junit.version>
     </properties>
 
+    <dependencyManagement>
+        <dependencies>
+            <dependency>
+                <groupId>com.fasterxml.jackson</groupId>
+                <artifactId>jackson-bom</artifactId>
+                <version>${jackson.version}</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
+        </dependencies>
+    </dependencyManagement>
+
     <dependencies>
         <dependency>
             <groupId>com.fasterxml.jackson.core</groupId>
             <artifactId>jackson-databind</artifactId>
-            <version>${jackson.version}</version>
         </dependency>
         <dependency>
             <!-- YAML node API (compose) for Spring config facts; used with tight LoaderOptions. -->
@@ -35,6 +49,14 @@
             <groupId>com.github.javaparser</groupId>
             <artifactId>javaparser-core</artifactId>
             <version>${javaparser.version}</version>
+        </dependency>
+        <dependency>
+            <!-- Embedded openCypher graph store for the code graph (local .rl file). Brings JNA
+                 5.19.1 and jackson-databind 2.23.0. Its bundled native is verified by RelateNative
+                 before first use. -->
+            <groupId>ai.relatedb</groupId>
+            <artifactId>relate</artifactId>
+            <version>${relate.version}</version>
         </dependency>
         <dependency>
             <groupId>org.junit.jupiter</groupId>
@@ -56,6 +78,12 @@
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-surefire-plugin</artifactId>
                 <version>3.5.3</version>
+                <configuration>
+                    <systemPropertyVariables>
+                        <!-- Tests keep the verified Relate native inside target/. -->
+                        <devbuddy.native.dir>${project.build.directory}/relate-native</devbuddy.native.dir>
+                    </systemPropertyVariables>
+                </configuration>
             </plugin>
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
@@ -87,6 +115,12 @@
                                         <exclude>META-INF/*.RSA</exclude>
                                         <exclude>META-INF/versions/*/module-info.class</exclude>
                                         <exclude>module-info.class</exclude>
+                                    </excludes>
+                                </filter>
+                                <filter>
+                                    <artifact>ai.relatedb:relate</artifact>
+                                    <excludes>
+                                        <exclude>.agents/**</exclude>
                                     </excludes>
                                 </filter>
                             </filters>

@@ -68,11 +68,13 @@ owner's Runs). No Gemini, sandbox, k6 or investigation yet.
   it must not run next to the runner API; a startup WARNING says so when both are enabled
   (`devbuddy.runner.api.enabled`, default true).
 
-## Runner (`runner/`, Builds 2B-0a, 2B-0b-1, 2B-0b-2)
+## Runner (`runner/`, Builds 2B-0a, 2B-0b-1, 2B-0b-2, 2B-0c)
 - Separate Maven module at the repo root (sibling of `backend/`, not a reactor child). Plain
-  Java 21, no Spring; deps Jackson, SnakeYAML 2.4, javaparser-core 3.28.2 (parse only, JAVA_21) + JUnit 5
-  only. Build/test with `runner/mvnw`.
-  `java -jar runner/target/devbuddy-runner.jar scan <repoPath> [--out facts.json]`.
+  Java 21, no Spring; deps Jackson 2.23.0 (via jackson-bom), SnakeYAML 2.4, javaparser-core 3.28.2
+  (parse only, JAVA_21), ai.relatedb:relate 1.2.0 (embedded Cypher graph store; brings JNA 5.19.1) +
+  JUnit 5 only. Build/test with `runner/mvnw`. The shaded jar bundles Relate's natives for 5 platforms.
+  `java -jar runner/target/devbuddy-runner.jar scan <repoPath> [--out facts.json] [--graph g.rl]`;
+  `... ask <g.rl> uses|needs|impacted-by <NAME>` / `... ask <g.rl> trace <METHOD> <PATH>`.
 - **Local-first:** the runner reads the repo on the user's machine; the server never sees code.
   2B-0a does NOT call the server, Gemini or Docker. The backend Maven/Gradle parsers move in 2B-0b.
 - `scan` -> `ScanResult` (file names and sizes only) -> `StackDetector` (rule table in
@@ -80,9 +82,19 @@ owner's Runs). No Gemini, sandbox, k6 or investigation yet.
   Spring Boot config facts with path/line evidence; secret values never stored) -> `SourceFacts`
   (Build 2B-0b-2: endpoints, `entry.mainClass` from `@SpringBootApplication`, env var names from
   `@Value`/`System.getenv`, read from `src/main/java` with JavaParser; parser messages never kept)
-  -> `facts.json` schemaVersion 3 (deterministic: fixed order, LF, no timestamps, no absolute
-  paths; `endpoints` + `endpointsComplete`). Schema and
-  rules: `runner/README.md`.
+  -> code graph (Build 2B-0c, `graph` package: `GraphSources` own pass <= 5,000 files ->
+  `GraphSummarizer` -> `TypeIndex`/`CallResolver` (no symbol solver) -> `GraphBuilder`, rule tables
+  in `GraphRules`; uncertain edges are POSSIBLE, unresolved calls counted, async/event/AOP/reflection
+  -> `GRAPH_NOT_COVERED` + incomplete) -> `facts.json` schemaVersion 4 (deterministic: fixed order,
+  LF, no timestamps, no absolute paths; `endpoints` + `endpointsComplete` + `graph`). With `--graph`
+  `GraphStore` writes the Relate file (temp + atomic replace; outside the scanned repo only) and
+  `ask` (`GraphQueries`) answers read-only with fixed Cypher shortest paths (depth 25, 1,000
+  answers). Schema and rules: `runner/README.md`.
+- **Relate native:** only `graph.store` touches Relate (`RelateAccessGuardTest`); `RelateNative`
+  verifies the native against pinned SHA-256 values in a runner-owned cache dir before first use and
+  refuses `RELATE_LIB`. Tests set `-Ddevbuddy.native.dir=target/relate-native`.
+- **Before every commit:** `bash tools/secret-scan.sh` (staged diff; exits 1 on findings;
+  `--self-check` proves it catches planted samples).
 - **Safety rules (do not weaken):** every path from git or the walk goes through `PathGuard`
   (inside root, never follow symlinks/junctions); `GitProcess` is the only process launcher and
   allows exactly `ls-files`, `rev-parse HEAD`, `status --porcelain`; `MarkerReader` is the only

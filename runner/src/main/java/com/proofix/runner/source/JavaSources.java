@@ -33,7 +33,7 @@ public final class JavaSources {
 
     /** A backend Maven module: its directory, its stack root and whether it is the app module. */
     public record Module(String dir, String stackPath, boolean app) {
-        String sourceRoot() {
+        public String sourceRoot() {
             return ConfigContext.join(dir, "src/main/java/");
         }
     }
@@ -175,7 +175,8 @@ public final class JavaSources {
         if (e instanceof Expr.Concat c) c.parts().forEach(p -> names(p, out));
     }
 
-    private static Module moduleOf(List<Module> modules, ScannedFile f) {
+    /** The backend module whose src/main/java contains this Java source, or null. */
+    public static Module moduleOf(List<Module> modules, ScannedFile f) {
         if (!RuleTable.isJavaSource(f)) return null;
         for (Module m : modules) {
             if (f.path().startsWith(m.sourceRoot())) return m;

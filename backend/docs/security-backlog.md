@@ -171,3 +171,16 @@ rule currently covers only `.properties`, `.yml/.yaml`, `.json` and `.env`.
     Windows. A git listing from a repository created on another OS can contain
     them. Reject such segments in `PathGuard.lexical` on Windows with a
     dedicated warning, and add tests.
+
+## Runner code graph (Build 2B-0c, `runner/`)
+
+20. **Relate native: check-to-load window (DLL replacement).** `ai.relatedb:relate` 1.2.0
+    loads any regular file at its cache path without hashing it. `RelateNative` closes the
+    main hole: it pins the SHA-256 of each bundled native, writes the native to a runner-owned
+    cache directory and re-hashes it before the first `Database.open`, and refuses
+    `RELATE_LIB`. A process running as the same user can still replace the file between that
+    check and Relate's `Native.load`, and could also edit the runner jar or the JDK. Full
+    protection needs Relate to verify the bytes it loads (ask upstream for a hash check in
+    `NativeLoader` or a load-from-verified-path API), or loading from a directory only the
+    runner can write (per-user ACLs / 0700 created with an owner check). Re-check the pins and
+    the cache layout on every Relate upgrade (`RelateNativeTest` fails the build if they drift).

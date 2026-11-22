@@ -1,2 +1,4 @@
 # Runner test fixtures must stay byte-identical on every OS (no line-ending conversion).
 runner/src/test/resources/fixtures/** -text
+# Shell tools must keep LF endings so bash can run them on every OS.
+tools/*.sh text eol=lf

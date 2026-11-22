@@ -7,14 +7,14 @@ import com.proofix.runner.scan.model.Warning;
 
 import java.util.List;
 
-/** Root of facts.json (schemaVersion 3). Deterministic: no timestamps, no absolute paths. */
+/** Root of facts.json (schemaVersion 4). Deterministic: no timestamps, no absolute paths. */
 @JsonPropertyOrder({"schemaVersion", "repo", "scan", "stacks", "testTarget", "facts", "endpoints",
-        "endpointsComplete", "warnings"})
+        "endpointsComplete", "graph", "warnings"})
 public record Facts(int schemaVersion, Repo repo, Scan scan, List<Stack> stacks, TestTarget testTarget,
                     List<FactEntry> facts, List<Endpoint> endpoints, boolean endpointsComplete,
-                    List<Warning> warnings) {
+                    Graph graph, List<Warning> warnings) {
 
-    public static final int SCHEMA_VERSION = 3;
+    public static final int SCHEMA_VERSION = 4;
 
     public Facts {
         stacks = List.copyOf(stacks);
@@ -22,6 +22,14 @@ public record Facts(int schemaVersion, Repo repo, Scan scan, List<Stack> stacks,
         endpoints = endpoints.stream().sorted(Endpoint.ORDER).toList();
         warnings = List.copyOf(warnings);
     }
+
+    /**
+     * The code graph (schemaVersion 4): node and edge counts (the GraphInfo node not counted),
+     * calls that could not be resolved, whether the graph is complete, and the graph file's name
+     * (its base name only, never a path) or null when no --graph was given.
+     */
+    @JsonPropertyOrder({"nodes", "edges", "unresolvedCalls", "complete", "file"})
+    public record Graph(int nodes, int edges, int unresolvedCalls, boolean complete, String file) {}
 
     @JsonPropertyOrder({"commitSha", "dirty", "fileSource"})
     public record Repo(String commitSha, boolean dirty, String fileSource) {}

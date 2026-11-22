@@ -19,6 +19,7 @@ public final class FactsWriter {
     private FactsWriter() {}
 
     private static final ObjectWriter WRITER;
+    private static final ObjectWriter IN_ORDER;
 
     static {
         DefaultIndenter lf = new DefaultIndenter("  ", "\n");
@@ -30,14 +31,32 @@ public final class FactsWriter {
         WRITER = new ObjectMapper()
                 .configure(SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS, true)
                 .writer(printer);
+        IN_ORDER = new ObjectMapper().writer(printer);
     }
 
     public static byte[] toBytes(Facts facts) {
+        return toBytes((Object) facts);
+    }
+
+    /** Any value in the same deterministic layout; map keys sorted. */
+    public static byte[] toBytes(Object value) {
+        return write(WRITER, value);
+    }
+
+    /**
+     * The same layout, but map entries keep their insertion order (`ask` answers are built in a
+     * fixed order from sorted data, so the bytes are still deterministic).
+     */
+    public static byte[] toBytesInOrder(Object value) {
+        return write(IN_ORDER, value);
+    }
+
+    private static byte[] write(ObjectWriter writer, Object value) {
         try {
-            String json = WRITER.writeValueAsString(facts) + "\n";
+            String json = writer.writeValueAsString(value) + "\n";
             return json.getBytes(StandardCharsets.UTF_8);
         } catch (JsonProcessingException e) {
-            throw new IllegalStateException("facts serialization failed", e);
+            throw new IllegalStateException("json serialization failed", e);
         }
     }
 }

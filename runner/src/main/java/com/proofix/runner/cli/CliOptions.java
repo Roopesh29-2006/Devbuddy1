@@ -4,11 +4,17 @@ import com.proofix.runner.scan.Limits;
 
 import java.nio.file.Path;
 
-/** Parsed command line for {@code scan <repoPath> [--out f] [--max-depth n] [--max-files n] [--max-marker-bytes n]}. */
-public record CliOptions(Path repoPath, Path out, Limits limits) {
+/**
+ * Parsed command line for {@code scan <repoPath> [--out f] [--graph g.rl] [--max-depth n] [--max-files n]
+ * [--max-marker-bytes n]}. {@code graph} is null unless --graph is given.
+ */
+public record CliOptions(Path repoPath, Path out, Path graph, Limits limits) {
 
     public static final String USAGE =
-            "usage: devbuddy-runner scan <repoPath> [--out facts.json] [--max-depth N] [--max-files N] [--max-marker-bytes N]";
+            "usage: devbuddy-runner scan <repoPath> [--out facts.json] [--graph graph.rl] [--max-depth N] [--max-files N]"
+                    + " [--max-marker-bytes N]\n"
+                    + "       devbuddy-runner ask <graph.rl> uses|needs|impacted-by <NAME>\n"
+                    + "       devbuddy-runner ask <graph.rl> trace <METHOD> <PATH>";
 
     public static final class UsageException extends Exception {
         public UsageException(String message) {
@@ -20,6 +26,7 @@ public record CliOptions(Path repoPath, Path out, Limits limits) {
         if (args.length < 2 || !"scan".equals(args[0])) throw new UsageException(USAGE);
         Path repo = null;
         Path out = null;
+        Path graph = null;
         int maxDepth = Limits.DEFAULT_MAX_DEPTH;
         int maxFiles = Limits.DEFAULT_MAX_FILES;
         long maxMarker = Limits.DEFAULT_MAX_MARKER_BYTES;
@@ -27,6 +34,11 @@ public record CliOptions(Path repoPath, Path out, Limits limits) {
             String a = args[i];
             switch (a) {
                 case "--out" -> out = Path.of(value(args, ++i, a));
+                case "--graph" -> {
+                    String g = value(args, ++i, a);
+                    if (!g.endsWith(".rl")) throw new UsageException("--graph must name a .rl file");
+                    graph = Path.of(g);
+                }
                 case "--max-depth" -> maxDepth = (int) number(value(args, ++i, a), a);
                 case "--max-files" -> maxFiles = (int) number(value(args, ++i, a), a);
                 case "--max-marker-bytes" -> maxMarker = number(value(args, ++i, a), a);
@@ -38,7 +50,7 @@ public record CliOptions(Path repoPath, Path out, Limits limits) {
         }
         if (repo == null) throw new UsageException(USAGE);
         try {
-            return new CliOptions(repo, out, new Limits(maxDepth, maxFiles, maxMarker));
+            return new CliOptions(repo, out, graph, new Limits(maxDepth, maxFiles, maxMarker));
         } catch (IllegalArgumentException e) {
             throw new UsageException("invalid limit value");
         }
