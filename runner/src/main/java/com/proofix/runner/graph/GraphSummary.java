@@ -80,6 +80,11 @@ public record GraphSummary(String packageName, Map<String, String> imports, List
             getenvs = List.copyOf(getenvs);
         }
 
+        /** name(Type,Type...) with types as written: unique per declaring type, so overloads differ. */
+        public String signature() {
+            return name + "(" + String.join(",", paramTypes) + ")";
+        }
+
         /** Whether a call with {@code argc} arguments can bind to this method. */
         public boolean accepts(int argc) {
             int n = paramTypes.size();
