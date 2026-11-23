@@ -49,3 +49,6 @@ Thumbs.db
 backend/HELP.md
 backend/task_4_3_review.txt
 .github/modernize/
+
+# ---- Angiogram: the OpenTelemetry agent is downloaded and verified, never committed ----
+*javaagent*.jar

@@ -11,6 +11,7 @@ public final class ServiceTable {
             Map.entry("com.mysql:mysql-connector-j", "MYSQL"),
             Map.entry("mysql:mysql-connector-java", "MYSQL"),
             Map.entry("org.mariadb.jdbc:mariadb-java-client", "MARIADB"),
+            Map.entry("com.h2database:h2", "H2"),
             Map.entry("org.springframework.boot:spring-boot-starter-data-mongodb", "MONGODB"),
             Map.entry("org.springframework.boot:spring-boot-starter-data-mongodb-reactive", "MONGODB"),
             Map.entry("org.mongodb:mongodb-driver-sync", "MONGODB"),

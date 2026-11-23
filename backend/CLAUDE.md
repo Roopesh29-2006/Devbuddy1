@@ -8,7 +8,7 @@ users, why, and proves a fix under the same load. Later: a Capacity Diff on ever
 - Four Gemini agents (Gemini API, NOT Groq): Repository Understanding, Workload Intelligence,
   Performance and Investigation, Fix and Verification.
 - Two human approvals: (1) the test plan, (2) the verified fix. Then open a PR.
-- Isolated sandbox, k6 load, OpenTelemetry later, resource limits, auto-cancel.
+- Isolated sandbox, k6 load, OpenTelemetry (runner `angio`, Build 2B-1a), resource limits, auto-cancel.
 - Principle: measurements decide; Gemini plans and explains. Unconfirmed causes are labelled hypotheses.
 
 ## Current state
@@ -101,6 +101,17 @@ owner's Runs). No Gemini, sandbox, k6 or investigation yet.
   content reader (marker files, the config allowlist and `*.java` below `src/main/java` only, never
   `src/test`; <= 2 MB, NOFOLLOW); `.env*` files are reported by path and
   never opened. `PathGuardTest`, `SymlinkSafetyTest` and `SecretNeverLeaksTest` guard these.
+- **Angiogram (Build 2B-1a, `angio` package + `cli.AngioCommand`):** `angio aim|measure|verify-agent`.
+  `DyeAim` (in `graph.store`, read-only) -> agent method include list. `AgentConfig` -> declarative
+  `otel.yaml`: `otlp_file/development` to a file, 2% trace sampling, Hibernate off, plain accessors
+  not dyed. `LoadGenerator`: virtual threads, caps 200 users / 5 min / 1M requests.
+  `TraceFile`: DB calls per request. `PlainSummary`. OpenTelemetry agent pinned to 2.33.1
+  (`OtelAgent` = `tools/angio/otel-agent.properties`, size + SHA-256, never committed).
+  **Safety rules (do not weaken):** `LoopbackGuard` (literal localhost/127.0.0.1/[::1] and
+  loopback-only resolution, no override, no redirects, no proxy). Output only below the DevBuddy
+  data folder (`AngioPaths`, `-Ddevbuddy.data.dir`). The runner launches no process;
+  `tools/angio/start-demo.ps1` starts the app after `verify-agent`.
+  Demo app: `demo/quickcart-demo` (Boot 4.1.2, H2, `ANGIO-SLOW (N+1)` in `CheckoutService`).
 - Fixtures: names the root `.gitignore` hides are stored as `__node_modules` / `__target` and
   renamed by `Fixtures.load`; no `.env` is committed (tests write a random canary).
 
@@ -108,4 +119,5 @@ owner's Runs). No Gemini, sandbox, k6 or investigation yet.
 - Make no change outside the task I give you; show the plan before editing.
 - Never commit secrets. Never touch the database without asking.
 - Small commits, tests with each change.
-- Scope cuts for now: no security scanner, no Groq, no frontend, no Gradle, no OpenTelemetry.
+- Scope cuts for now: no security scanner, no Groq, no frontend, no Gradle. OpenTelemetry is
+  allowed for the angiogram (runner `angio`, the pinned Java agent) only.

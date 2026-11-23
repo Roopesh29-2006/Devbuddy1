@@ -362,7 +362,7 @@ class MavenFactsTest {
         Fact redis = r.all("api", "dependency").stream()
                 .filter(f -> f.value().contains("redis")).findFirst().orElseThrow();
         assertTrue(cites(redis, MavenFacts.RULE_DEP_INHERITED));
-        assertEquals(List.of("POSTGRESQL", "REDIS"), r.values("api", "service"));
+        assertEquals(List.of("H2", "POSTGRESQL", "REDIS"), r.values("api", "service"));
         Fact pg = r.all("api", "service").stream().filter(f -> f.value().equals("POSTGRESQL")).findFirst().orElseThrow();
         assertTrue(cites(pg, "api/pom.xml", 8), "service cites the dependency line");
     }
