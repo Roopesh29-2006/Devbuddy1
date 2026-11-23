@@ -24,7 +24,7 @@ class AgentConfigTest {
         SortedMap<String, SortedSet<String>> m = new TreeMap<>();
         m.put("shop.CartItemRepository", new TreeSet<>(List.of("findById", "findIdsByCartId")));
         m.put("shop.CheckoutService", new TreeSet<>(List.of("checkout")));
-        return new DyeAim.Aim("POST", "/checkout", m, false);
+        return new DyeAim.Aim("POST", "/checkout", m, new TreeSet<>(), false);
     }
 
     @SuppressWarnings("unchecked")
@@ -45,9 +45,12 @@ class AgentConfigTest {
         Map<String, Object> batch = (Map<String, Object>) ((List<Map<String, Object>>) at(doc, "tracer_provider")
                 .get("processors")).get(0).get("batch");
         assertEquals(500, batch.get("schedule_delay"));
+        assertEquals(Map.of("ratio", 0.02), at(doc, "tracer_provider", "sampler", "parent_based", "root",
+                "trace_id_ratio_based"));
         assertEquals(200_000, batch.get("max_queue_size"));
         String out = (String) at(batch, "exporter", "otlp_file/development").get("output_stream");
         assertTrue(out.startsWith("file:///") && out.endsWith("/angio-live/traces.jsonl"), out);
+        assertEquals(List.of("hibernate"), at(doc, "distribution", "javaagent", "instrumentation").get("disabled"));
         List<Map<String, Object>> include = (List<Map<String, Object>>) at(doc, "instrumentation/development", "java",
                 "methods").get("include");
         assertEquals(List.of(

@@ -85,6 +85,25 @@ class DyeAimTest {
         assertEquals(4, aim.methodCount());
         assertEquals("POST", aim.method());
         assertFalse(aim.depthLimitReached());
+        assertTrue(aim.skippedAccessors().isEmpty());
+    }
+
+    @Test
+    void plainAccessorsAreLeftOutAndReported() throws Exception {
+        String handler = method("shop.C", "checkout", "");
+        String getQty = method("shop.Item", "getQuantity", "");
+        String isOpen = method("shop.Cart", "isOpen", "");
+        String getWithArg = method("shop.Item", "getPrice", "Currency");
+        String getterNoArg = method("shop.Item", "getPrice", "");
+        String getaway = method("shop.Item", "getaway", "");
+        String only = method("shop.Dto", "getId", "");
+        endpoint("GET", "/a", handler);
+        for (String m : List.of(getQty, isOpen, getWithArg, getterNoArg, getaway, only)) call(handler, m);
+        DyeAim.Aim aim = DyeAim.aim(write(), "GET", "/a");
+        // getPrice has an overload with an argument, so it stays; getaway is not getter-shaped
+        assertEquals("shop.C[checkout];shop.Item[getPrice,getaway]", aim.includeSetting());
+        assertEquals(List.of("shop.Cart.isOpen", "shop.Dto.getId", "shop.Item.getQuantity"),
+                List.copyOf(aim.skippedAccessors()));
     }
 
     @Test

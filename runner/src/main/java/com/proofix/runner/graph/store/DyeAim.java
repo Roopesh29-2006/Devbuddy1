@@ -15,6 +15,7 @@ import java.util.SortedMap;
 import java.util.SortedSet;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.regex.Pattern;
 
 /**
  * "Aims the dye" for the angiogram: every Method node reachable from an endpoint over
@@ -24,6 +25,11 @@ import java.util.TreeSet;
  * The graph is opened read-only. Overloads collapse into one method name (the agent matches
  * by name). Every class and method name must be a plain Java identifier path, or the aim is
  * refused, so nothing unexpected reaches the agent configuration.
+ *
+ * <p>Plain accessors are left out: a name whose every reachable overload takes no arguments
+ * and looks like {@code getX()} or {@code isX()}. Each dyed call is a span, and on entity getters
+ * called once per row that adds two spans per row of pure overhead (enough for the agent to
+ * drop spans under load). Skipped names are reported in {@link Aim#skippedAccessors()}.
  */
 public final class DyeAim {
     private DyeAim() {}
@@ -32,9 +38,14 @@ public final class DyeAim {
     /** Methods in one include list at most; more is refused rather than silently cut. */
     public static final int MAX_METHODS = 2_000;
 
-    /** The aim: method names by class (both sorted) and whether the endpoint hit the depth limit. */
+    private static final Pattern ACCESSOR = Pattern.compile("(get|is)[A-Z0-9_][A-Za-z0-9_$]*");
+
+    /**
+     * The aim: method names by class (both sorted), the accessors left out ({@code Cls.name},
+     * sorted) and whether the endpoint hit the depth limit.
+     */
     public record Aim(String method, String path, SortedMap<String, SortedSet<String>> methodsByClass,
-                      boolean depthLimitReached) {
+                      SortedSet<String> skippedAccessors, boolean depthLimitReached) {
         public int methodCount() {
             return methodsByClass.values().stream().mapToInt(SortedSet::size).sum();
         }
@@ -68,20 +79,32 @@ public final class DyeAim {
             boolean deep = eps.stream().anyMatch(r -> Boolean.TRUE.equals(r.get(1)));
             List<List<Object>> rows = c.query("MATCH (e:Endpoint) WHERE e.method = $method AND e.path = $path "
                     + "MATCH (m:Method) MATCH p = allShortestPaths((e)-[:HANDLED_BY|CALLS*1.." + PATH_LEN + "]->(m)) "
-                    + "RETURN DISTINCT m.class, m.name LIMIT " + (GraphQueries.MAX_ROWS + 1), params).rows();
+                    + "RETURN DISTINCT m.class, m.name, m.fqn LIMIT " + (GraphQueries.MAX_ROWS + 1), params).rows();
             if (rows.size() > GraphQueries.MAX_ROWS) throw new AimException("too many reachable methods to aim at");
-            SortedMap<String, SortedSet<String>> byClass = new TreeMap<>();
+            // class -> name -> true while every overload seen so far is a plain accessor
+            SortedMap<String, SortedMap<String, Boolean>> seen = new TreeMap<>();
             for (List<Object> r : rows) {
                 String cls = (String) r.get(0);
                 String name = (String) r.get(1);
+                String fqn = (String) r.get(2);
                 if (!isQualifiedName(cls) || !isIdentifier(name)) {
                     throw new AimException("a reachable method has a name the agent setting cannot hold safely");
                 }
-                byClass.computeIfAbsent(cls, k -> new TreeSet<>()).add(name);
+                boolean accessor = ACCESSOR.matcher(name).matches() && fqn != null && fqn.endsWith("." + name + "()");
+                seen.computeIfAbsent(cls, k -> new TreeMap<>()).merge(name, accessor, Boolean::logicalAnd);
             }
             SortedMap<String, SortedSet<String>> frozen = new TreeMap<>();
-            byClass.forEach((k, v) -> frozen.put(k, Collections.unmodifiableSortedSet(v)));
-            Aim aim = new Aim(m, path, Collections.unmodifiableSortedMap(frozen), deep);
+            SortedSet<String> skipped = new TreeSet<>();
+            seen.forEach((cls, names) -> {
+                SortedSet<String> keep = new TreeSet<>();
+                names.forEach((name, accessor) -> {
+                    if (accessor) skipped.add(cls + "." + name);
+                    else keep.add(name);
+                });
+                if (!keep.isEmpty()) frozen.put(cls, Collections.unmodifiableSortedSet(keep));
+            });
+            Aim aim = new Aim(m, path, Collections.unmodifiableSortedMap(frozen),
+                    Collections.unmodifiableSortedSet(skipped), deep);
             if (aim.methodCount() > MAX_METHODS) {
                 throw new AimException(aim.methodCount() + " reachable methods; at most " + MAX_METHODS + " can be aimed at");
             }
