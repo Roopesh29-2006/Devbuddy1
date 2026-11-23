@@ -1,0 +1,69 @@
+package com.proofix.runner.angio;
+
+import com.proofix.runner.graph.store.DyeAim;
+
+import java.nio.file.Path;
+import java.util.Map;
+import java.util.SortedSet;
+import java.util.regex.Pattern;
+
+/**
+ * The agent's declarative configuration file ({@code -Dotel.config.file}). Traces go to a file
+ * as OTLP JSON, one line per export batch, through the agent's own {@code otlp_file/development}
+ * exporter. Metrics and logs are off. The dyed methods (from {@link DyeAim}) are added as method
+ * instrumentation. Batches are exported every 500 ms and the queue is large, so spans are not
+ * dropped under load. A declarative file is used because the agent captures the
+ * {@code logging-otlp} exporter's java.util.logging output into its own log, so that output
+ * cannot be sent to a file of its own.
+ */
+public final class AgentConfig {
+    private AgentConfig() {}
+
+    /** The declarative config schema this agent version expects. */
+    static final String FILE_FORMAT = "1.2";
+    static final int SCHEDULE_DELAY_MS = 500;
+    static final int MAX_QUEUE = 200_000;
+    static final int MAX_BATCH = 4_096;
+
+    /** Path characters that need no escaping in a file URI or in YAML. */
+    private static final Pattern SAFE_PATH = Pattern.compile("[A-Za-z0-9:/._-]+");
+
+    public static String yaml(DyeAim.Aim aim, Path traceFile) throws AngioException {
+        String uri = fileUri(traceFile);
+        StringBuilder y = new StringBuilder();
+        y.append("# Written by devbuddy-runner angio aim for ").append(aim.method()).append(' ')
+                .append(quoteless(aim.path())).append(". Regenerated on every aim.\n");
+        y.append("file_format: \"").append(FILE_FORMAT).append("\"\n");
+        y.append("resource:\n  attributes:\n    - name: service.name\n      value: angio-target\n");
+        y.append("tracer_provider:\n");
+        y.append("  sampler:\n    always_on:\n");
+        y.append("  processors:\n    - batch:\n");
+        y.append("        schedule_delay: ").append(SCHEDULE_DELAY_MS).append('\n');
+        y.append("        max_queue_size: ").append(MAX_QUEUE).append('\n');
+        y.append("        max_export_batch_size: ").append(MAX_BATCH).append('\n');
+        y.append("        exporter:\n          otlp_file/development:\n");
+        y.append("            output_stream: \"").append(uri).append("\"\n");
+        y.append("instrumentation/development:\n  java:\n    methods:\n      include:\n");
+        for (Map.Entry<String, SortedSet<String>> e : aim.methodsByClass().entrySet()) {
+            y.append("        - class: ").append(e.getKey()).append('\n');
+            y.append("          methods:\n");
+            for (String m : e.getValue()) y.append("            - name: ").append(m).append('\n');
+        }
+        return y.toString();
+    }
+
+    /** {@code file:///C:/x/traces.jsonl}; refused when the path has characters a URI or YAML would need escaped. */
+    static String fileUri(Path file) throws AngioException {
+        String p = file.toAbsolutePath().normalize().toString().replace('\\', '/');
+        if (!SAFE_PATH.matcher(p).matches()) {
+            throw new AngioException("the DevBuddy data folder path has spaces or special characters; set -D"
+                    + AngioPaths.DATA_PROPERTY + " to a plain path");
+        }
+        return "file://" + (p.startsWith("/") ? "" : "/") + p;
+    }
+
+    /** The endpoint path in the header comment, without characters that could end the comment line. */
+    private static String quoteless(String s) {
+        return s.replaceAll("[\\r\\n]", "_");
+    }
+}
