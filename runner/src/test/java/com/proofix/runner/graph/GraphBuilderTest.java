@@ -162,6 +162,16 @@ class GraphBuilderTest {
     }
 
     @Test
+    void h2IsARelationalDatastore() {
+        src("R.java", "package p; import org.springframework.data.jpa.repository.JpaRepository; interface R extends JpaRepository<X, Long> { X findByName(String n); }");
+        service("H2", 10);
+        GraphModel g = build();
+        assertEquals(List.of("Method:p.R.findByName(String) -> Datastore:H2 CERTAIN"), edges(g, "USES"));
+        assertTrue(g.nodes().stream().anyMatch(n -> n.key().equals("Datastore:H2") && n.label().equals("Datastore")));
+        assertTrue(g.warnings().isEmpty());
+    }
+
+    @Test
     void mongoRepositoryUsesMongodbEvenWithoutAFact() {
         src("R.java", "package p; import org.springframework.data.mongodb.repository.MongoRepository; interface R extends MongoRepository<X, String> { X findByName(String n); }");
         service("POSTGRESQL", 10);

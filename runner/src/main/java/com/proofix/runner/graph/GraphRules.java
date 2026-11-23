@@ -22,10 +22,10 @@ public final class GraphRules {
             "MongoRepository", RepoFamily.MONGODB);
 
     /** Service kinds (from the service facts) that a RELATIONAL repository can use. */
-    public static final Set<String> RELATIONAL_KINDS = Set.of("POSTGRESQL", "MYSQL", "MARIADB");
+    public static final Set<String> RELATIONAL_KINDS = Set.of("POSTGRESQL", "MYSQL", "MARIADB", "H2");
 
     /** Service kinds that are Datastore nodes; every other kind is an ExternalService node. */
-    public static final Set<String> DATASTORE_KINDS = Set.of("POSTGRESQL", "MYSQL", "MARIADB", "MONGODB", "REDIS");
+    public static final Set<String> DATASTORE_KINDS = Set.of("POSTGRESQL", "MYSQL", "MARIADB", "H2", "MONGODB", "REDIS");
 
     /**
      * A library receiver rule: a type whose simple name is in {@code simpleNames} (and, when its fully
