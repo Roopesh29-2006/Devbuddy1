@@ -121,7 +121,7 @@ public final class GraphQueries {
         };
     }
 
-    private static Map<String, Object> info(Database.Connection c) throws GraphStore.GraphStoreException {
+    static Map<String, Object> info(Database.Connection c) throws GraphStore.GraphStoreException {
         List<List<Object>> rows = c.query("MATCH (i:GraphInfo) RETURN i.storeVersion, i.complete, i.unresolvedCalls").rows();
         if (rows.size() != 1 || !Long.valueOf(GraphStore.STORE_VERSION).equals(rows.get(0).get(0))) {
             throw new GraphStore.GraphStoreException("not a DevBuddy graph of a supported version");
