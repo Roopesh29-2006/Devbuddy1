@@ -1,0 +1,65 @@
+package com.proofix.runner.angio;
+
+import org.junit.jupiter.api.Test;
+
+import java.time.Duration;
+import java.util.Map;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+class PlainSummaryTest {
+
+    private static LoadGenerator.Result load(long requests, long errors, Map<String, Long> kinds, long avgMs, long p95Ms,
+                                             boolean capped) {
+        return new LoadGenerator.Result(0, 60_000_000_000L, requests, requests - errors, errors, kinds,
+                new LatencyStats(requests, avgMs * 1_000_000, avgMs * 1_000_000, p95Ms * 1_000_000, p95Ms * 1_000_000),
+                requests / 60.0, capped);
+    }
+
+    private static TraceFile.Measure trace(long traced, double avg, long min, long max) {
+        return new TraceFile.Measure(traced, avg, min, max, LatencyStats.of(new long[0]), 0, 0);
+    }
+
+    @Test
+    void theHappyPath() {
+        String s = PlainSummary.of("/checkout", 50, Duration.ofSeconds(60), load(6000, 0, Map.of(), 4100, 6300, false),
+                trace(6000, 53, 53, 53));
+        assertEquals("Sent 50 virtual users to checkout for 60 seconds. Average checkout time: 4.1 s (slowest 5%: 6.3 s). "
+                + "Requests: 6000, about 100 per second. Errors: 0. Each checkout made 53 database calls.", s);
+    }
+
+    @Test
+    void errorsAndPartialTracing() {
+        String s = PlainSummary.of("/api/orders/{id}", 10, Duration.ofMinutes(2),
+                load(1000, 25, Map.of("500", 20L, "timeout", 5L), 38, 91, false), trace(500, 11.4, 11, 12));
+        assertEquals("Sent 10 virtual users to orders for 2 minutes. Average orders time: 38 ms (slowest 5%: 91 ms). "
+                + "Requests: 1000, about 17 per second. Errors: 25 (2.5%, mostly HTTP 500). "
+                + "Each orders made about 11 database calls (from 500 of 1000 requests traced).", s);
+    }
+
+    @Test
+    void nothingTracedIsSaidPlainly() {
+        String s = PlainSummary.of("/", 1, Duration.ofSeconds(1), load(10, 0, Map.of(), 2, 3, true), trace(0, 0, 0, 0));
+        assertEquals("Sent 1 virtual user to the endpoint for 1 second. Average response time: 2.0 ms (slowest 5%: 3.0 ms). "
+                + "Requests: 10, about 0 per second. Errors: 0. No traces were recorded for this endpoint, so database "
+                + "calls could not be counted. The run stopped early at the 1000000-request limit.", s);
+    }
+
+    @Test
+    void noRequestsAtAll() {
+        assertEquals("Sent 5 virtual users to checkout for 1 second. No request finished, so there is nothing to measure.",
+                PlainSummary.of("/checkout", 5, Duration.ofSeconds(1), load(0, 0, Map.of(), 0, 0, false), null));
+    }
+
+    @Test
+    void formatting() {
+        assertEquals("0.4 ms", PlainSummary.time(400_000));
+        assertEquals("38 ms", PlainSummary.time(38_000_000));
+        assertEquals("1.0 s", PlainSummary.time(999_999_999));
+        assertEquals("90 seconds", PlainSummary.duration(Duration.ofSeconds(90)));
+        assertEquals("5 minutes", PlainSummary.duration(Duration.ofMinutes(5)));
+        assertEquals("500 ms", PlainSummary.duration(Duration.ofMillis(500)));
+        assertEquals("cart items", PlainSummary.noun("/cart-items"));
+        assertEquals("the endpoint", PlainSummary.noun("/{id}"));
+    }
+}
