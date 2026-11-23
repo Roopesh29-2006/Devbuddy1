@@ -48,6 +48,7 @@ public final class Cli {
 
     public int run(String[] args, PrintStream out, PrintStream err) {
         if (args.length > 0 && "ask".equals(args[0])) return AskCommand.run(args, out, err);
+        if (args.length > 0 && "angio".equals(args[0])) return AngioCommand.run(args, out, err);
         CliOptions opts;
         try {
             opts = CliOptions.parse(args);
