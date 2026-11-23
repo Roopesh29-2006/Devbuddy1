@@ -1,13 +1,14 @@
-# DevBuddy runner — `scan` and `ask` (Builds 2B-0a, 2B-0b-1, 2B-0b-2, 2B-0c)
+# DevBuddy runner — `scan`, `ask` and `angio` (Builds 2B-0a, 2B-0b-1, 2B-0b-2, 2B-0c, 2B-1a)
 
 The runner runs on the user's machine and reads their repository locally; the DevBuddy server
 never sees code. It scans a repository and writes `facts.json`, a
 deterministic description of which stacks it contains, of VERIFIED config facts read from
 Maven and Spring Boot files (2B-0b-1), and of the HTTP endpoints, entry point and env var names
 read from Java source (2B-0b-2). It also builds a code graph of the user's Java code and can
-write it to a local Relate file, which `ask` answers questions from (2B-0c). It does **not**
-contact the server, Gemini or Docker, it uses no network at runtime, and it never executes
-anything from the repository.
+write it to a local Relate file, which `ask` answers questions from (2B-0c). `angio` (2B-1a)
+load-tests one endpoint of an app running on this machine and measures it. The runner does
+**not** contact the server, Gemini or Docker. `scan` and `ask` use no network; `angio measure`
+sends HTTP only to loopback addresses. It never executes anything from the repository.
 
 ```
 runner/mvnw package
@@ -15,6 +16,7 @@ java -jar runner/target/devbuddy-runner.jar scan <repoPath> [--out facts.json] [
         [--max-depth N] [--max-files N] [--max-marker-bytes N]
 java -jar runner/target/devbuddy-runner.jar ask <graph.rl> uses|needs|impacted-by <NAME>
 java -jar runner/target/devbuddy-runner.jar ask <graph.rl> trace <METHOD> <PATH>
+java -jar runner/target/devbuddy-runner.jar angio aim|measure|verify-agent ...   (see "angio" below)
 ```
 
 Without `--out`, the JSON goes to stdout. A one-line summary and warning codes go to stderr.
@@ -258,6 +260,114 @@ Spring type names match by simple name. When the fully qualified name is known i
 - **The output also includes** `graph.complete`, `graph.unresolvedCalls` and `truncated` (more than 1,000 answers or 100,000 path rows). `depthLimitReached` and `depthLimitedEndpoints` list endpoints whose handler reaches a method only through more than 25 calls; the scan computes this with a breadth-first search. Empty answers on an incomplete graph do not mean "nothing breaks".
 - **Exit codes:** 0 answered (possibly with no answers), 2 usage error, 3 graph missing, unreadable or not a DevBuddy graph, 1 unexpected failure.
 - **Git Bash on Windows** rewrites arguments that start with `/` into Windows paths. Use `MSYS_NO_PATHCONV=1` for `trace` there.
+
+## `angio` (2B-1a): measure one endpoint under load
+
+The "angiogram" sends virtual users to an app running **on this machine** and measures where the
+time goes. This step only measures. Mapping the measurements onto graph nodes comes later.
+
+```
+powershell -ExecutionPolicy Bypass -File tools\angio\fetch-agent.ps1        # once: download + verify the agent
+java -jar runner\target\devbuddy-runner.jar angio aim --graph <g.rl> --endpoint "POST /checkout"
+java -jar runner\target\devbuddy-runner.jar angio measure --graph <g.rl> --endpoint "POST /checkout" \
+        --base-url http://localhost:8080 --users 50 --duration 60s [--ramp-up 10s] [--body <json> | --body-file <f>]
+java -jar runner\target\devbuddy-runner.jar angio verify-agent [<agent.jar>]
+```
+
+- **Measuring tool:** the OpenTelemetry Java agent, pinned to **2.33.1**, the last release before
+  2.34.0. The URL, size and SHA-256 are in `tools/angio/otel-agent.properties` and in `OtelAgent`,
+  and `OtelAgentTest` fails if they drift apart. The hash matches both the GitHub release-asset
+  digest and Maven Central's `.sha256`.
+  - `fetch-agent.ps1` downloads to a temp file, checks the hash and only then keeps the jar in
+    `%LOCALAPPDATA%\DevBuddy\otel\2.33.1\`. A mismatch deletes the download and exits 1. An
+    existing jar with the wrong hash is refused, never silently replaced.
+  - `verify-agent` accepts only a regular file (not a link) with the pinned size and hash.
+  - The jar is never committed (`*javaagent*.jar` is gitignored).
+- **`aim`:** collects every `Method` node reachable from the endpoint, using the same
+  `HANDLED_BY|CALLS*1..26` shortest paths as `ask`, with the graph opened read-only (`DyeAim`).
+  - Methods are grouped by class, and overloads become one name. It prints the
+    `otel.instrumentation.methods.include` value (`pkg.Cls[m1,m2];pkg.Other[m3]`) and writes it
+    to `include.txt`.
+  - It also writes the agent's declarative config, `otel.yaml`. Both files go in
+    `%LOCALAPPDATA%\DevBuddy\angio\live\`.
+  - Names that aren't plain ASCII Java identifiers refuse the whole aim, and so do more than 2,000
+    methods.
+  - Plain accessors are left out of the dye: names whose every reachable overload is a
+    zero-argument `getX()`/`isX()`. `aim` lists the ones it skipped.
+- **Agent config (`otel.yaml`, `-Dotel.config.file`):**
+  - Traces are written as OTLP JSON lines to `live\traces.jsonl` by the agent's
+    `otlp_file/development` exporter.
+  - Metrics and logs are off.
+  - The Hibernate instrumentation is off, because its spans repeat every JDBC span.
+  - 2% of requests are traced (`parent_based` + `trace_id_ratio_based`), so every trace is kept
+    or dropped whole. Tracing everything made the agent drop single spans at a few thousand
+    requests per second, which left incomplete traces and too-low DB counts.
+  - Batches are exported every 500 ms, with a 200,000-span queue.
+  - Why not `logging-otlp`: the agent captures that exporter's java.util.logging output into its
+    own log, so it can't be sent to a file of its own.
+- **`measure`:**
+  1. Checks the loopback rule and the caps, then that the endpoint is in the graph. Paths with
+     `{var}` are not supported yet.
+  2. Notes the size of `live\traces.jsonl`.
+  3. Runs the load.
+  4. Waits until the file has stopped growing for 1.5 s (at most 15 s; 3 s if it never grows).
+  5. Creates `%LOCALAPPDATA%\DevBuddy\angio\runs\<yyyyMMdd-HHmmss>-<6 hex>\` and copies in only
+     the complete lines the run added (`traces.jsonl`) plus `load-summary.json`.
+  6. Prints the plain summary on stdout.
+- **Virtual users (`LoadGenerator`):** one Java 21 virtual thread per user, each in a closed loop
+  (it sends the next request when the previous one is answered). With a ramp-up, users start
+  evenly spread over it. Requests use `java.net.http`, time out after 30 s, never follow
+  redirects and use no proxy.
+  - A request is an error when it gets a non-2xx status, times out or fails with an I/O error.
+  - The summary has requests, successes, errors by kind, avg, p50, p95 (nearest rank), max and
+    requests per second.
+  - **Caps:** 200 users, 5 minutes, ramp-up no longer than the duration, a 64 KB body and
+    1,000,000 requests (the run stops early and says so).
+- **Loopback only (`LoopbackGuard`, no override):** the host must literally be `localhost`,
+  `127.0.0.1` or `[::1]`, and every address it resolves to must be loopback. Only http/https,
+  no user info, and the base URL is `scheme://host:port` only.
+- **DB calls per request (`TraceFile`):** for each SERVER span of the endpoint that started after
+  the run began (method, plus `http.route` or else `url.path`), it counts the CLIENT spans with
+  `db.system` or `db.system.name` in the same trace. Only ids, kinds, times and those attribute
+  keys are read; SQL text is never kept. Broken lines are counted and skipped.
+- **Plain summary:** for example, "Sent 50 virtual users to checkout for 60 seconds. Average
+  checkout time: 8.9 ms (slowest 5%: 25 ms). Requests: 336690, about 5610 per second. Errors: 0.
+  Each checkout made 53 database calls (counted on 6713 sampled requests)."
+  - Times, requests and errors cover every request.
+  - The DB count comes from the sampled traces.
+  - When clearly fewer traces arrive than the ratio predicts, it says the count may be low.
+  - When there are none, it says so instead of guessing.
+- **Where things are written:** only below the DevBuddy data folder: `%LOCALAPPDATA%\DevBuddy`,
+  `~/Library/Caches/DevBuddy` or `$XDG_CACHE_HOME`/`~/.cache/DevBuddy`. `-Ddevbuddy.data.dir`
+  replaces it. A data folder path with spaces or special characters is refused.
+  - Never inside a scanned repository.
+  - The runner starts no processes: `GitProcess` stays the only launcher.
+  - `tools\angio\start-demo.ps1 -Graph <g.rl> [-Endpoint ...] [-ItemsPerCart N]` does the
+    launching: build the jars if missing, `verify-agent`, `aim`, then
+    `java -javaagent:<jar> -Dotel.config.file=<otel.yaml> -jar quickcart-demo.jar` in the
+    foreground.
+- **Trace files are large.** At about 5,000 checkouts per second, one 60 s run writes about 400 MB
+  (at 2% sampling). The live file keeps growing until it is deleted, and nothing deletes old runs
+  yet.
+- **Exit codes:** 0 ok, 2 usage, 3 graph missing or unreadable, 4 data folder not writable, 5
+  refused (loopback rule, caps, agent check, unknown endpoint, path variables), 1 unexpected.
+
+### Demo, end to end (Windows, PowerShell)
+
+```
+runner\mvnw.cmd -f runner\pom.xml -DskipTests package
+powershell -ExecutionPolicy Bypass -File tools\angio\fetch-agent.ps1
+mkdir $env:LOCALAPPDATA\DevBuddy\graphs -Force
+java -jar runner\target\devbuddy-runner.jar scan demo\quickcart-demo --graph $env:LOCALAPPDATA\DevBuddy\graphs\quickcart-demo.rl
+powershell -ExecutionPolicy Bypass -File tools\angio\start-demo.ps1 -Graph $env:LOCALAPPDATA\DevBuddy\graphs\quickcart-demo.rl
+# second window, once "Started QuickcartDemoApplication" shows:
+Set-Content -Encoding ascii body.json '{"cartId":1}'
+java -jar runner\target\devbuddy-runner.jar angio measure --graph $env:LOCALAPPDATA\DevBuddy\graphs\quickcart-demo.rl `
+    --endpoint "POST /checkout" --base-url http://localhost:8080 --users 50 --duration 60s --body-file body.json
+```
+
+Use `--body-file` from PowerShell 5.1: it strips the double quotes from a JSON `--body`
+argument. Run a short warm-up first, because the first seconds after start include JIT warm-up.
 
 ## facts.json (schemaVersion 4)
 

@@ -184,3 +184,25 @@ rule currently covers only `.properties`, `.yml/.yaml`, `.json` and `.env`.
     `NativeLoader` or a load-from-verified-path API), or loading from a directory only the
     runner can write (per-user ACLs / 0700 created with an owner check). Re-check the pins and
     the cache layout on every Relate upgrade (`RelateNativeTest` fails the build if they drift).
+
+## Runner angiogram (Build 2B-1a, `runner/` `angio`)
+
+21. **Loopback guard: resolve-to-connect gap.** `LoopbackGuard` resolves `localhost` and
+    requires every address to be loopback, but `HttpClient` resolves the name again when it
+    connects. A hosts-file change in between (by a process running as the same user) could
+    point the load elsewhere. Close it by connecting to the checked address (an IP literal with
+    a `Host: localhost` header) instead of the name.
+22. **Agent jar: check-to-launch window.** `start-demo.ps1` runs `verify-agent` and then starts
+    `java -javaagent:<jar>`. A process running as the same user could replace the jar in
+    between. The same applies to `otel.yaml` (it decides which classes are instrumented and
+    where traces go). Fix: copy the verified jar into a fresh directory only the runner can
+    write and launch from there, or have the launcher hash the exact file it hands to the JVM.
+23. **Trace files may contain sensitive data.** The agent records SQL statement text (values
+    masked by the agent's sanitizer), URL paths, host name, process command line and Java
+    runtime details in `traces.jsonl`. The runner never reads or echoes those attributes, but
+    the files stay in `%LOCALAPPDATA%\DevBuddy\angio\` until deleted. Before anything is
+    uploaded: an allowlist of span attributes, a retention limit and a delete command.
+24. **The agent runs inside the user's app with full rights.** It is the pinned official release
+    (hash-checked), but it is still a large third-party jar loaded into the app under test. Only
+    the angiogram may use it, only against local apps, and every version bump repeats the
+    GitHub + Maven Central hash check (`OtelAgentTest` keeps the script and Java pins equal).
