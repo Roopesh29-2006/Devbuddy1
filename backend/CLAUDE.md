@@ -112,6 +112,7 @@ owner's Runs). No Gemini, sandbox, k6 or investigation yet.
   data folder (`AngioPaths`, `-Ddevbuddy.data.dir`). The runner launches no process;
   `tools/angio/start-demo.ps1` starts the app after `verify-agent`.
   Demo app: `demo/quickcart-demo` (Boot 4.1.2, H2, `ANGIO-SLOW (N+1)` in `CheckoutService`).
+  2B-1b-1: `angio stepup` (`StepUp`: breaking point) and `start-demo.ps1 -Db postgres` (pinned container, env-only password).
 - Fixtures: names the root `.gitignore` hides are stored as `__node_modules` / `__target` and
   renamed by `Fixtures.load`; no `.env` is committed (tests write a random canary).
 

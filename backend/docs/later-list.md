@@ -30,3 +30,34 @@ Improvements that are wanted but not scheduled. Security items live in
 8. **Detect dropped spans directly.** Today drops are inferred from fewer sampled traces than
    expected. The agent's own self-metrics (`otel.sdk.span.processor.*`) would report it
    exactly, but metrics are off.
+
+## Runner angiogram: real database + breaking point (Build 2B-1b-1)
+
+9. **Profile-aware datastore detection (proposal only, not built).** Scanning the QuickCart demo
+   now shows both `Datastore:H2` and `Datastore:POSTGRESQL`. `trace POST /checkout` reaches
+   both through POSSIBLE edges from `CartItemRepository.findById(..)`. Why: `GraphBuilder`
+   links every repository to every relational driver in the pom (the service table) and ignores
+   Spring profiles. The pom has both drivers, and only the active profile decides which one is
+   used.
+   - The input already exists: `ConfigFactsExtractor` records `spring.datasource.kind` per
+     profile (`H2` for `default`, `POSTGRESQL` for `postgres`, each with path and line).
+   - Proposal: when datasource-kind facts exist, link repositories to the datastore of the
+     `default` profile's kind (still POSSIBLE). Keep the other drivers as Datastore nodes tagged
+     with their profile (`profile: postgres`) and give their edges a `profile` property, so
+     `ask trace --profile postgres` can choose. With no datasource facts, keep today's rule
+     (every driver).
+   - **The angiogram can confirm it.** The measured traces carry `db.system` on every DB span
+     (`h2` or `postgresql`), so a measured run shows which datastore was actually used. Map
+     `db.system` to the Datastore node and mark that edge as observed. This fits item 2 (mapping
+     measurements onto graph nodes) and is the next task.
+10. **A step-up warm-up long enough for JIT.** The default warm-up (10 s at the first level's
+    users) is short. On H2 the latencies were still falling during the levels (p50 59 ms at 10
+    users, 23 ms at 200), so the first level's p95, which the breaking-point rule compares
+    against, may be too high. Options: a warm-up "until stable" (stop when p50 stops falling,
+    with a cap), or a longer default.
+11. **Repeat a level before calling a breaking point.** One 30 s level is a single sample. Re-run
+    the level that broke the rule (and the one before) and report the breaking point only if
+    the rule holds again. The rule would then be "p95 > 2x in two runs".
+12. **A pre-existing flaky test.** `LoadGeneratorTest.connectionFailuresAreIoErrors` failed once
+    in the full suite (`requests() > 0` was false) and passed 3 of 3 runs on its own.
+    Investigate (Windows connection-refused timing, or port reuse after `server.stop(0)`).
