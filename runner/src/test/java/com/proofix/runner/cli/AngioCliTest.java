@@ -200,4 +200,106 @@ class AngioCliTest {
         assertEquals(0.02, j.get("trace").get("sampleRatio").asDouble());
         assertEquals(summary, j.get("summary").asText());
     }
+
+    // --- stepup -----------------------------------------------------------------------------
+
+    private int stepup(String... extra) {
+        String[] head = {"angio", "stepup", "--graph", graph.toString(), "--endpoint", "POST /checkout", "--base-url", base};
+        String[] all = new String[head.length + extra.length];
+        System.arraycopy(head, 0, all, 0, head.length);
+        System.arraycopy(extra, 0, all, head.length, extra.length);
+        return run(all);
+    }
+
+    @Test
+    void stepupUsageErrorsSendNothing() {
+        assertEquals(Cli.USAGE_ERROR, stepup("--duration", "1s"));
+        assertEquals(Cli.USAGE_ERROR, stepup("--levels", "10,25"));
+        assertEquals(Cli.USAGE_ERROR, stepup("--levels", "10,many", "--duration", "1s"));
+        assertEquals(Cli.USAGE_ERROR, stepup("--levels", "10,,25", "--duration", "1s"));
+        assertEquals(Cli.USAGE_ERROR, stepup("--levels", "-5", "--duration", "1s"));
+        assertEquals(Cli.USAGE_ERROR, stepup("--levels", "10", "--duration", "1s", "--warmup", "later"));
+        assertEquals(Cli.USAGE_ERROR, stepup("--levels", "10", "--duration", "1s", "--users", "10"));
+        assertEquals(Cli.USAGE_ERROR, stepup("--levels", "10", "--duration", "1s", "--body", "{}", "--body-file", "b.json"));
+        assertTrue(stderr().contains("angio stepup --graph"), stderr());
+        assertEquals(0, hits.get());
+        assertFalse(Files.exists(paths.stepups()));
+    }
+
+    @Test
+    void stepupRefusesLevelsOutsideTheCapsBeforeSendingAnything() {
+        assertEquals(AngioCommand.REFUSED, stepup("--levels", "25,10", "--duration", "1s"));
+        assertTrue(stderr().contains("levels must go up"), stderr());
+        assertEquals(AngioCommand.REFUSED, stepup("--levels", "0,10", "--duration", "1s"));
+        assertEquals(AngioCommand.REFUSED, stepup("--levels", "10,201", "--duration", "1s"));
+        assertEquals(AngioCommand.REFUSED, stepup("--levels", "1,2,3,4,5,6,7,8,9,10,11", "--duration", "1s"));
+        assertEquals(AngioCommand.REFUSED, stepup("--levels", "10", "--duration", "6m"));
+        assertEquals(AngioCommand.REFUSED, stepup("--levels", "10", "--duration", "1s", "--warmup", "6m"));
+        assertEquals(AngioCommand.REFUSED, stepup("--levels", "10,20,30,40,50,60,70", "--duration", "5m", "--warmup", "0s"));
+        assertTrue(stderr().contains("at most 30 minutes"), stderr());
+        assertEquals(AngioCommand.REFUSED, stepup("--levels", "10", "--duration", "2s", "--ramp-up", "3s"));
+        assertEquals(AngioCommand.REFUSED, run("angio", "stepup", "--graph", graph.toString(), "--endpoint", "POST /checkout",
+                "--base-url", "http://example.com", "--levels", "1", "--duration", "1s"));
+        assertEquals(AngioCommand.REFUSED, run("angio", "stepup", "--graph", graph.toString(), "--endpoint", "GET /nope",
+                "--base-url", base, "--levels", "1", "--duration", "1s"));
+        assertEquals(0, hits.get());
+        assertFalse(Files.exists(paths.stepups()), "no folder for a refused step-up");
+    }
+
+    @Test
+    void stepupSavesOneFolderPerLevelAndASummary() throws Exception {
+        int code = stepup("--levels", "1,3", "--duration", "400ms", "--warmup", "200ms", "--body", "{\"cartId\":1}");
+        assertEquals(Cli.OK, code, stderr());
+
+        List<Path> parents;
+        try (Stream<Path> s = Files.list(paths.stepups())) {
+            parents = s.toList();
+        }
+        assertEquals(1, parents.size());
+        Path parent = parents.get(0);
+        assertTrue(parent.getFileName().toString().matches("\\d{8}-\\d{6}-[0-9a-f]{6}"), parent.toString());
+        List<String> names;
+        try (Stream<Path> s = Files.list(parent)) {
+            names = s.map(x -> x.getFileName().toString()).sorted().toList();
+        }
+        assertEquals(List.of("stepup-summary.json", "users-001", "users-003"), names);
+        for (String level : List.of("users-001", "users-003")) {
+            assertTrue(Files.isRegularFile(parent.resolve(level).resolve("load-summary.json")), level);
+            assertTrue(Files.isRegularFile(parent.resolve(level).resolve("traces.jsonl")), level);
+        }
+        assertFalse(Files.exists(paths.runs()), "a step-up does not write measure run folders");
+
+        ObjectMapper om = new ObjectMapper();
+        JsonNode j = om.readTree(parent.resolve("stepup-summary.json").toFile());
+        assertEquals("POST /checkout", j.get("endpoint").asText());
+        assertEquals(2, j.get("levels").size());
+        assertEquals(1, j.get("levels").get(0).get("users").asInt());
+        assertEquals("users-003", j.get("levels").get(1).get("folder").asText());
+        long levelRequests = 0;
+        for (JsonNode l : j.get("levels")) levelRequests += l.get("requests").asLong();
+        long warm = j.get("warmup").get("requests").asLong();
+        assertTrue(warm > 0, "the warm-up ran");
+        assertEquals(hits.get(), warm + levelRequests, "every request is either warm-up or a level");
+        JsonNode one = om.readTree(parent.resolve("users-003").resolve("load-summary.json").toFile());
+        assertEquals(j.get("levels").get(1).get("requests").asLong(), one.get("requests").asLong());
+        assertEquals(3, one.get("users").asInt());
+
+        String text = out.toString(StandardCharsets.UTF_8).trim();
+        assertTrue(text.startsWith("Step-up test on checkout (400 ms per level):\n  1 user: avg "), text);
+        assertTrue(text.contains("\n  3 users: avg "), text);
+        assertTrue(text.endsWith("Each checkout made 2 database calls."), text);
+        assertEquals(text, j.get("summary").asText().trim());
+    }
+
+    @Test
+    void stepupWithoutWarmupSendsOnlyTheLevels() throws Exception {
+        assertEquals(Cli.OK, stepup("--levels", "2", "--duration", "300ms", "--warmup", "0s"), stderr());
+        Path parent;
+        try (Stream<Path> s = Files.list(paths.stepups())) {
+            parent = s.findFirst().orElseThrow();
+        }
+        JsonNode j = new ObjectMapper().readTree(parent.resolve("stepup-summary.json").toFile());
+        assertEquals(0, j.get("warmup").get("requests").asLong());
+        assertEquals(hits.get(), j.get("levels").get(0).get("requests").asLong());
+    }
 }

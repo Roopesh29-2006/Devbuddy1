@@ -206,3 +206,20 @@ rule currently covers only `.properties`, `.yml/.yaml`, `.json` and `.env`.
     (hash-checked), but it is still a large third-party jar loaded into the app under test. Only
     the angiogram may use it, only against local apps, and every version bump repeats the
     GitHub + Maven Central hash check (`OtelAgentTest` keeps the script and Java pins equal).
+
+## Runner angiogram: demo Postgres (Build 2B-1b-1, `tools/angio/start-demo.ps1 -Db postgres`)
+
+25. **The demo Postgres password is visible locally while it runs.** It is never printed,
+    written or committed. But anyone who can use Docker on this machine can read it with
+    `docker inspect devbuddy-quickcart-pg` (it is in the container's environment), and a
+    process running as the same user can read the app's environment (`DEMO_PG_PASSWORD`). This
+    is acceptable for a throwaway, loopback-only demo database with no real data. Don't reuse
+    the pattern for anything that holds real data (use Docker secrets / `POSTGRES_PASSWORD_FILE`
+    on a tmpfs instead).
+26. **The loopback port is reachable by every local process.** `127.0.0.1:55432` keeps the
+    database off the network, but any process on this machine can connect. It still needs the
+    password, which only exists for the container's lifetime.
+27. **The Postgres image digest is bumped by hand.** `start-demo.ps1` pins
+    `postgres:18.7-alpine3.24@sha256:0115267a...`. Security fixes in newer 18.x images arrive
+    only when someone re-checks with `docker buildx imagetools inspect` and updates the tag and
+    the digest together. Re-check before each demo-related release.

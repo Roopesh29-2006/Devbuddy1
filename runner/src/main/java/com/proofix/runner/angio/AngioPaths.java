@@ -73,6 +73,11 @@ public final class AngioPaths {
         return root.resolve("angio").resolve("runs");
     }
 
+    /** One folder per step-up test, holding one folder per level. */
+    public Path stepups() {
+        return root.resolve("angio").resolve("stepups");
+    }
+
     /** Where fetch-agent.ps1 puts the pinned agent jar. */
     public Path agentJar() {
         return root.resolve("otel").resolve(OtelAgent.VERSION).resolve("opentelemetry-javaagent.jar");

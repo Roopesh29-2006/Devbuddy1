@@ -1,4 +1,8 @@
-# DevBuddy runner — `scan`, `ask` and `angio` (Builds 2B-0a, 2B-0b-1, 2B-0b-2, 2B-0c, 2B-1a)
+# DevBuddy runner — `scan`, `ask` and `angio` (Builds 2B-0a, 2B-0b-1, 2B-0b-2, 2B-0c, 2B-1a, 2B-1b-1)
+
+> **Quick start: run the angiogram demo.** See [Demo, end to end](#demo-end-to-end-windows-powershell):
+> scan the QuickCart demo, start it with `tools\angio\start-demo.ps1` (H2, or `-Db postgres`
+> for a real database), then `angio measure` or `angio stepup` from a second window.
 
 The runner runs on the user's machine and reads their repository locally; the DevBuddy server
 never sees code. It scans a repository and writes `facts.json`, a
@@ -16,7 +20,7 @@ java -jar runner/target/devbuddy-runner.jar scan <repoPath> [--out facts.json] [
         [--max-depth N] [--max-files N] [--max-marker-bytes N]
 java -jar runner/target/devbuddy-runner.jar ask <graph.rl> uses|needs|impacted-by <NAME>
 java -jar runner/target/devbuddy-runner.jar ask <graph.rl> trace <METHOD> <PATH>
-java -jar runner/target/devbuddy-runner.jar angio aim|measure|verify-agent ...   (see "angio" below)
+java -jar runner/target/devbuddy-runner.jar angio aim|measure|stepup|verify-agent ...   (see "angio" below)
 ```
 
 Without `--out`, the JSON goes to stdout. A one-line summary and warning codes go to stderr.
@@ -271,6 +275,9 @@ powershell -ExecutionPolicy Bypass -File tools\angio\fetch-agent.ps1        # on
 java -jar runner\target\devbuddy-runner.jar angio aim --graph <g.rl> --endpoint "POST /checkout"
 java -jar runner\target\devbuddy-runner.jar angio measure --graph <g.rl> --endpoint "POST /checkout" \
         --base-url http://localhost:8080 --users 50 --duration 60s [--ramp-up 10s] [--body <json> | --body-file <f>]
+java -jar runner\target\devbuddy-runner.jar angio stepup --graph <g.rl> --endpoint "POST /checkout" \
+        --base-url http://localhost:8080 --levels 10,25,50,100,200 --duration 30s [--warmup 10s] [--ramp-up 5s] \
+        [--body <json> | --body-file <f>]
 java -jar runner\target\devbuddy-runner.jar angio verify-agent [<agent.jar>]
 ```
 
@@ -342,15 +349,45 @@ java -jar runner\target\devbuddy-runner.jar angio verify-agent [<agent.jar>]
   replaces it. A data folder path with spaces or special characters is refused.
   - Never inside a scanned repository.
   - The runner starts no processes: `GitProcess` stays the only launcher.
-  - `tools\angio\start-demo.ps1 -Graph <g.rl> [-Endpoint ...] [-ItemsPerCart N]` does the
-    launching: build the jars if missing, `verify-agent`, `aim`, then
+  - `tools\angio\start-demo.ps1 -Graph <g.rl> [-Endpoint ...] [-ItemsPerCart N] [-Db h2|postgres]`
+    does the launching: build the jars if missing, `verify-agent`, `aim`, then
     `java -javaagent:<jar> -Dotel.config.file=<otel.yaml> -jar quickcart-demo.jar` in the
     foreground.
+- **`stepup` (2B-1b-1): find the breaking point.**
+  1. Checks everything before any request is sent: the levels (1 to 10 of them, each 1-200 users,
+     each higher than the one before), every level against the same loopback rule and caps as
+     `measure`, the warm-up, a 30-minute limit on the whole run, and the endpoint in the graph.
+  2. Runs a warm-up once at the first level's users (default 10 s, `--warmup 0s` skips it). It is
+     not counted; only its request and error counts go into the summary.
+  3. Runs a `measure` at each level in order, into
+     `%LOCALAPPDATA%\DevBuddy\angio\stepups\<yyyyMMdd-HHmmss>-<6 hex>\users-010\` (and so on),
+     each with `load-summary.json` and `traces.jsonl`, as `measure` writes them.
+  4. Writes `stepup-summary.json` next to the level folders and prints the result.
+  - **Breaking point rule** (printed with the reason): the first level where the slowest 5% (p95)
+    is more than 2x the first level's p95, or where errors are at least 1% of requests. Errors on
+    the first level count too. A level where no request finished is a breaking point. If no
+    level matches: "No breaking point found up to N users."
+  - **Early stop:** when a level hits the 1,000,000-request cap, more than 20% of its requests
+    fail, or none finish, the later levels are not run, and the output says why and which ones.
+  - The DB-call count comes from the level with the most traced requests and says "about" when
+    the levels disagree.
+  - For example, from the demo on Postgres (2026-11-24, one Windows laptop):
+    ```
+    Step-up test on checkout (30 seconds per level):
+      10 users: avg 159 ms, slowest 5% 271 ms, 0 errors
+      25 users: avg 328 ms, slowest 5% 574 ms, 0 errors
+      50 users: avg 744 ms, slowest 5% 1.5 s, 0 errors
+      100 users: avg 1.1 s, slowest 5% 1.9 s, 0 errors
+      200 users: avg 2.3 s, slowest 5% 4.4 s, 0 errors
+    Breaking point: about 25 users (slowest 5% went from 271 ms to 574 ms). Each checkout made 53 database calls.
+    ```
 - **Trace files are large.** At about 5,000 checkouts per second, one 60 s run writes about 400 MB
   (at 2% sampling). The live file keeps growing until it is deleted, and nothing deletes old runs
   yet.
-- **Exit codes:** 0 ok, 2 usage, 3 graph missing or unreadable, 4 data folder not writable, 5
-  refused (loopback rule, caps, agent check, unknown endpoint, path variables), 1 unexpected.
+- **Exit codes:** 0 ok (a step-up with a breaking point is still 0), 2 usage (including
+  `--levels` that aren't comma-separated whole numbers), 3 graph missing or unreadable, 4 data
+  folder not writable, 5 refused (loopback rule, caps, level rules, the 30-minute step-up limit,
+  agent check, unknown endpoint, path variables), 1 unexpected.
 
 ### Demo, end to end (Windows, PowerShell)
 
@@ -360,14 +397,47 @@ powershell -ExecutionPolicy Bypass -File tools\angio\fetch-agent.ps1
 mkdir $env:LOCALAPPDATA\DevBuddy\graphs -Force
 java -jar runner\target\devbuddy-runner.jar scan demo\quickcart-demo --graph $env:LOCALAPPDATA\DevBuddy\graphs\quickcart-demo.rl
 powershell -ExecutionPolicy Bypass -File tools\angio\start-demo.ps1 -Graph $env:LOCALAPPDATA\DevBuddy\graphs\quickcart-demo.rl
+#   add -Db postgres for a real database (Docker Desktop must be running; see below)
 # second window, once "Started QuickcartDemoApplication" shows:
-Set-Content -Encoding ascii body.json '{"cartId":1}'
+Set-Content -Encoding ascii $env:LOCALAPPDATA\DevBuddy\body.json '{"cartId":1}'
 java -jar runner\target\devbuddy-runner.jar angio measure --graph $env:LOCALAPPDATA\DevBuddy\graphs\quickcart-demo.rl `
-    --endpoint "POST /checkout" --base-url http://localhost:8080 --users 50 --duration 60s --body-file body.json
+    --endpoint "POST /checkout" --base-url http://localhost:8080 --users 50 --duration 60s `
+    --body-file $env:LOCALAPPDATA\DevBuddy\body.json
+# or find the breaking point (about 4 minutes):
+java -jar runner\target\devbuddy-runner.jar angio stepup --graph $env:LOCALAPPDATA\DevBuddy\graphs\quickcart-demo.rl `
+    --endpoint "POST /checkout" --base-url http://localhost:8080 --levels 10,25,50,100,200 --duration 30s `
+    --body-file $env:LOCALAPPDATA\DevBuddy\body.json
 ```
 
+`body.json` lives in the DevBuddy data folder, not in the repository.
+
 Use `--body-file` from PowerShell 5.1: it strips the double quotes from a JSON `--body`
-argument. Run a short warm-up first, because the first seconds after start include JIT warm-up.
+argument. Run a short warm-up first, because the first seconds after start include JIT warm-up
+(`stepup` does this itself).
+
+**`-Db postgres`.** In-memory H2 has no network cost, so the N+1 stays cheap on H2. With
+`-Db postgres` every one of a checkout's 53 database calls goes to a separate server.
+- The script checks Docker first. If it isn't running, it stops with "Docker is not running.
+  Start Docker Desktop and run this again."
+- It refuses to start when a container named `devbuddy-quickcart-pg` already exists, and prints
+  the command to remove it (`docker rm -f devbuddy-quickcart-pg`). It never removes it for you.
+- It starts `postgres:18.7-alpine3.24` pinned by digest, with `--rm`, the port on
+  `127.0.0.1:55432` only, and no host volumes.
+- It makes a new random password for every start. The password reaches docker and the app only
+  through environment variables. It is never printed or written to a file.
+- It waits for `pg_isready`, polled once a second for at most 60 s. This happens before the app
+  starts, so it adds nothing to the measurement.
+- It runs the app with `--spring.profiles.active=postgres`.
+- Ctrl+C or the app exiting stops the container, and `--rm` deletes it with its data.
+- Manual checks (there are no PowerShell tests): Docker stopped (or `DOCKER_HOST` pointed at a
+  missing pipe) gives the message above and exit 1; a leftover container is refused; after
+  stopping the app, `docker ps -a` no longer lists `devbuddy-quickcart-pg`.
+
+**H2 vs Postgres** (`stepup --levels 10,25,50,100,200 --duration 30s`, 2026-11-24, one Windows
+laptop): on H2 the average stays between 55 and 90 ms at every level and there is no breaking
+point up to 200 users. On Postgres the average goes from 159 ms to 2.3 s and the breaking point is
+about 25 users. The traces confirm which database each run used: every DB span has `db.system`
+`h2` or `postgresql`, respectively.
 
 ## facts.json (schemaVersion 4)
 
