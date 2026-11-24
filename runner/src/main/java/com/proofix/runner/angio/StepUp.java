@@ -1,0 +1,186 @@
+package com.proofix.runner.angio;
+
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+
+/**
+ * The step-up test's rules, kept free of I/O so they can be tested on synthetic results: which
+ * levels are allowed, when to stop early, where the breaking point is, and the plain-English text.
+ *
+ * <p><b>Breaking point:</b> the first level whose slowest 5% (client p95) is more than
+ * {@link #P95_FACTOR} times the first level's, or whose errors are at least {@link #ERROR_SHARE}
+ * of its requests (the first level counts too). A level where no request finished is a breaking
+ * point as well.
+ *
+ * <p><b>Early stop</b> (the next levels are not run): a level hit the request cap, more than
+ * {@link #STOP_ERROR_SHARE} of its requests failed, or no request finished.
+ */
+public final class StepUp {
+    private StepUp() {}
+
+    public static final int MAX_LEVELS = 10;
+    /** All levels plus the warm-up. */
+    public static final Duration MAX_TOTAL = Duration.ofMinutes(30);
+    public static final double P95_FACTOR = 2.0;
+    public static final double ERROR_SHARE = 0.01;
+    public static final double STOP_ERROR_SHARE = 0.20;
+
+    /** One measured level: the load result and what the traces showed (null when not read). */
+    public record Level(int users, LoadGenerator.Result load, TraceFile.Measure trace) {
+        public double errorShare() {
+            return load.requests() == 0 ? 0 : (double) load.errors() / load.requests();
+        }
+    }
+
+    /** {@code index} into the measured levels; {@code reason} reads after "Breaking point: about N users (". */
+    public record BreakingPoint(int index, int users, String reason) {}
+
+    /** {@code notRun}: the levels that were skipped. */
+    public record EarlyStop(int afterUsers, String reason, List<Integer> notRun) {}
+
+    /** Levels must be 1..MAX_USERS, strictly increasing, at most {@link #MAX_LEVELS} of them. */
+    public static void checkLevels(List<Integer> levels) throws AngioException {
+        if (levels.isEmpty()) throw new AngioException("give at least one level");
+        if (levels.size() > MAX_LEVELS) {
+            throw new AngioException("at most " + MAX_LEVELS + " levels (got " + levels.size() + ")");
+        }
+        int previous = 0;
+        for (int users : levels) {
+            if (users < 1 || users > LoadGenerator.MAX_USERS) {
+                throw new AngioException("each level must be between 1 and " + LoadGenerator.MAX_USERS + " users (got " + users + ")");
+            }
+            if (users <= previous) throw new AngioException("levels must go up, each higher than the one before");
+            previous = users;
+        }
+    }
+
+    /** The warm-up plus every level must fit in {@link #MAX_TOTAL}. */
+    public static void checkTotal(int levels, Duration perLevel, Duration warmup) throws AngioException {
+        Duration total = perLevel.multipliedBy(levels).plus(warmup);
+        if (total.compareTo(MAX_TOTAL) > 0) {
+            throw new AngioException("the whole step-up (warm-up plus all levels) must be at most "
+                    + MAX_TOTAL.toMinutes() + " minutes (got " + PlainSummary.duration(total) + ")");
+        }
+    }
+
+    /** Why the levels after this one should not run, or null to go on. */
+    public static String stopReason(Level l) {
+        if (l.load().requests() == 0) return "no request finished";
+        if (l.load().stoppedAtRequestCap()) return "it hit the " + LoadGenerator.MAX_REQUESTS + "-request limit";
+        if (l.errorShare() > STOP_ERROR_SHARE) {
+            return "more than " + percent(STOP_ERROR_SHARE) + " of requests failed (" + percent(l.errorShare()) + ")";
+        }
+        return null;
+    }
+
+    public static EarlyStop earlyStop(List<Level> measured, List<Integer> planned) {
+        if (measured.isEmpty()) return null;
+        Level last = measured.get(measured.size() - 1);
+        String reason = stopReason(last);
+        if (reason == null) return null;
+        List<Integer> notRun = new ArrayList<>(planned.subList(Math.min(measured.size(), planned.size()), planned.size()));
+        return new EarlyStop(last.users(), reason, List.copyOf(notRun));
+    }
+
+    /** The first level that breaks the rule, or null. */
+    public static BreakingPoint breakingPoint(List<Level> levels) {
+        if (levels.isEmpty()) return null;
+        long baseP95 = levels.get(0).load().latency().p95Nanos();
+        for (int i = 0; i < levels.size(); i++) {
+            Level l = levels.get(i);
+            if (l.load().requests() == 0) return new BreakingPoint(i, l.users(), "no request finished");
+            List<String> why = new ArrayList<>();
+            long p95 = l.load().latency().p95Nanos();
+            if (i > 0 && p95 > P95_FACTOR * baseP95) {
+                why.add("slowest 5% went from " + PlainSummary.time(baseP95) + " to " + PlainSummary.time(p95));
+            }
+            if (l.errorShare() >= ERROR_SHARE) {
+                why.add("errors reached " + percent(l.errorShare()) + " of requests");
+            }
+            if (!why.isEmpty()) return new BreakingPoint(i, l.users(), String.join(" and ", why));
+        }
+        return null;
+    }
+
+    /**
+     * The plain-English result, e.g.
+     * <pre>
+     * Step-up test on checkout (30 seconds per level):
+     *   10 users: avg 12 ms, slowest 5% 25 ms, 0 errors
+     *   ...
+     * Breaking point: about 50 users (slowest 5% went from 25 ms to 400 ms). Each checkout made 53 database calls.
+     * </pre>
+     */
+    public static String text(String path, Duration perLevel, List<Level> levels, BreakingPoint bp, EarlyStop stop) {
+        String thing = PlainSummary.noun(path);
+        StringBuilder s = new StringBuilder();
+        s.append("Step-up test on ").append(thing).append(" (").append(PlainSummary.duration(perLevel)).append(" per level):\n");
+        for (Level l : levels) {
+            s.append("  ").append(users(l.users())).append(": ");
+            if (l.load().requests() == 0) {
+                s.append("no request finished\n");
+                continue;
+            }
+            s.append("avg ").append(PlainSummary.time(l.load().latency().avgNanos()))
+                    .append(", slowest 5% ").append(PlainSummary.time(l.load().latency().p95Nanos()))
+                    .append(", ").append(l.load().errors()).append(l.load().errors() == 1 ? " error" : " errors");
+            if (l.load().errors() > 0) s.append(" (").append(percent(l.errorShare())).append(')');
+            s.append('\n');
+        }
+        if (stop != null) {
+            s.append("Stopped early after ").append(users(stop.afterUsers())).append(": ").append(stop.reason()).append('.');
+            if (!stop.notRun().isEmpty()) {
+                // a skipped level is always above the first, so at least 2 users
+                s.append(" Not run: ").append(join(stop.notRun())).append(" users.");
+            }
+            s.append('\n');
+        }
+        if (bp != null) {
+            s.append("Breaking point: about ").append(users(bp.users())).append(" (").append(bp.reason()).append(").");
+        } else {
+            int top = levels.isEmpty() ? 0 : levels.get(levels.size() - 1).users();
+            s.append("No breaking point found up to ").append(users(top)).append('.');
+        }
+        s.append(' ').append(dbCalls(thing, levels));
+        return s.toString();
+    }
+
+    /** From the level with the most traced requests; "about" when the levels or the requests disagree. */
+    static String dbCalls(String thing, List<Level> levels) {
+        Level best = null;
+        for (Level l : levels) {
+            if (l.trace() != null && l.trace().tracedRequests() > 0
+                    && (best == null || l.trace().tracedRequests() > best.trace().tracedRequests())) {
+                best = l;
+            }
+        }
+        if (best == null) return "Database calls could not be counted (no traces were recorded).";
+        long calls = Math.round(best.trace().dbCallsAvg());
+        boolean exact = best.trace().dbCallsMin() == best.trace().dbCallsMax();
+        for (Level l : levels) {
+            if (l.trace() != null && l.trace().tracedRequests() > 0 && Math.round(l.trace().dbCallsAvg()) != calls) exact = false;
+        }
+        String noun = thing.equals("the endpoint") ? "request" : thing;
+        return "Each " + noun + " made " + (exact ? "" : "about ") + calls + (calls == 1 ? " database call." : " database calls.");
+    }
+
+    static String percent(double share) {
+        double p = 100 * share;
+        return p == Math.rint(p) ? String.format(Locale.ROOT, "%.0f%%", p) : String.format(Locale.ROOT, "%.1f%%", p);
+    }
+
+    private static String users(int n) {
+        return n + (n == 1 ? " user" : " users");
+    }
+
+    private static String join(List<Integer> xs) {
+        StringBuilder b = new StringBuilder();
+        for (int i = 0; i < xs.size(); i++) {
+            if (i > 0) b.append(i == xs.size() - 1 ? " and " : ", ");
+            b.append(xs.get(i));
+        }
+        return b.toString();
+    }
+}
