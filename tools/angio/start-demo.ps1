@@ -1,7 +1,7 @@
 # Starts the QuickCart demo app with the pinned OpenTelemetry agent aimed at one endpoint.
 #
 #   powershell -ExecutionPolicy Bypass -File tools\angio\start-demo.ps1 -Graph C:\work\demo.rl
-#       [-Endpoint "POST /checkout"] [-ItemsPerCart 50] [-Db h2|postgres]
+#       [-Endpoint "POST /checkout"] [-ItemsPerCart 50] [-Db h2|postgres] [-PoolSize N] [-Sample 0.1]
 #
 # Steps: build the runner and demo jars if missing -> verify the agent jar against the pinned
 # SHA-256 (refuses to start on a mismatch) -> "angio aim" writes the agent config into
@@ -16,15 +16,27 @@
 #   - [SEC] a fresh random password per start, handed to docker and the app through environment
 #     variables of this process only: never printed, never written to a file, cleared on exit.
 # Ctrl+C or the app exiting stops the container.
+#
+# -PoolSize N (1-200; at most 90 with -Db postgres, whose container allows 100 connections): sets
+# HikariCP's maximum pool size for this start only, as the app argument
+# --spring.datasource.hikari.maximum-pool-size=N. No file is edited, and "scan" never sees it: the
+# graph keeps describing the code's own config. -Sample <ratio> (0.001-1.0): the share of requests
+# traced, passed to "angio aim --sample".
+# Just before the app starts, live\demo-start.json records {db, sampleRatio, poolSizeOverride,
+# poolEnvOverride} so "measure"/"stepup" state what the running app really got. It is deleted when
+# the app exits (and a leftover one when this script starts).
 # No [Parameter()] attributes on purpose: they would add PowerShell's common parameters, whose
 # "-db" alias of -Debug would clash with -Db. -Graph is therefore checked by hand below.
 param(
     [string]$Graph,
     [string]$Endpoint = 'POST /checkout',
     [ValidateRange(1, 10000)][int]$ItemsPerCart = 0,
-    [ValidateSet('h2', 'postgres')][string]$Db = 'h2'
+    [ValidateSet('h2', 'postgres')][string]$Db = 'h2',
+    [ValidateRange(0, 200)][int]$PoolSize = 0,
+    [string]$Sample = ''
 )
 $ErrorActionPreference = 'Stop'
+$Inv = [System.Globalization.CultureInfo]::InvariantCulture
 
 # Bump by hand: check with "docker buildx imagetools inspect <tag>" and update both parts together.
 $PgImage = 'postgres:18.7-alpine3.24@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71'
@@ -61,6 +73,22 @@ function Test-JarHasEntry([string]$jar, [string]$prefix) {
 }
 
 if (-not $Graph) { Exit-Start '-Graph <g.rl> is required (the graph from "scan --graph")' }
+if ($PoolSize -gt 90 -and $Db -eq 'postgres') {
+    Exit-Start '-PoolSize must be at most 90 with -Db postgres (the demo container allows 100 connections)'
+}
+if ($Sample) {
+    $ratio = 0.0
+    if ($Sample -notmatch '^\d{0,3}(\.\d{1,6})?$' -or
+            -not [double]::TryParse($Sample, [System.Globalization.NumberStyles]::Float, $Inv, [ref]$ratio) -or
+            $ratio -lt 0.001 -or $ratio -gt 1.0) {
+        Exit-Start '-Sample must be a number between 0.001 and 1.0, like 0.1'
+    }
+}
+
+$live = Join-Path $env:LOCALAPPDATA 'DevBuddy\angio\live'
+$demoStart = Join-Path $live 'demo-start.json'
+# A leftover from a start that did not clean up must never describe this one.
+Remove-Item -LiteralPath $demoStart -ErrorAction SilentlyContinue
 
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $runnerJar = Join-Path $root 'runner\target\devbuddy-runner.jar'
@@ -104,7 +132,9 @@ $agentJar = & java -jar $runnerJar angio verify-agent
 if ($LASTEXITCODE -ne 0) { Exit-Start 'agent jar check failed; run tools\angio\fetch-agent.ps1' }
 $agentJar = ($agentJar | Select-Object -Last 1).Trim()
 
-& java -jar $runnerJar angio aim --graph $Graph --endpoint $Endpoint | Out-Null
+$aimArgs = @('-jar', $runnerJar, 'angio', 'aim', '--graph', $Graph, '--endpoint', $Endpoint)
+if ($Sample) { $aimArgs += @('--sample', $Sample) }
+& java @aimArgs | Out-Null
 if ($LASTEXITCODE -ne 0) { Exit-Start 'angio aim failed' }
 
 $config = Join-Path $env:LOCALAPPDATA 'DevBuddy\angio\live\otel.yaml'
@@ -112,11 +142,35 @@ if (-not (Test-Path -LiteralPath $config)) { Exit-Start "agent config not found 
 
 $appArgs = @("-javaagent:$agentJar", "-Dotel.config.file=$config", '-jar', $demoJar)
 if ($ItemsPerCart -gt 0) { $appArgs += "--demo.items-per-cart=$ItemsPerCart" }
+if ($PoolSize -gt 0) { $appArgs += "--spring.datasource.hikari.maximum-pool-size=$PoolSize" }
+
+# The ratio aim just wrote into the agent config (what this app start uses).
+$settings = Get-Content -Raw -LiteralPath (Join-Path $live 'agent-settings.json') | ConvertFrom-Json
+$startRatio = [double]$settings.sampleRatio
+# An environment variable could also set the pool size; then the size in use is not known here.
+$poolEnv = [bool]($env:SPRING_DATASOURCE_HIKARI_MAXIMUMPOOLSIZE -or $env:SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE -or
+        ($env:SPRING_APPLICATION_JSON -and $env:SPRING_APPLICATION_JSON -match 'hikari'))
+
+function Write-DemoStart {
+    $override = if ($PoolSize -gt 0) { [string]$PoolSize } else { 'null' }
+    $json = '{"schemaVersion":1,"db":"' + $Db + '","sampleRatio":' + $startRatio.ToString('R', $Inv) +
+            ',"poolSizeOverride":' + $override + ',"poolEnvOverride":' + $poolEnv.ToString().ToLowerInvariant() + '}'
+    [System.IO.File]::WriteAllText($demoStart, $json + "`n", (New-Object System.Text.UTF8Encoding($false)))
+}
+
+$poolText = if ($PoolSize -gt 0) { "pool $PoolSize (set for this start)" } else { 'pool as configured in the code' }
 
 if ($Db -eq 'h2') {
-    Write-Output "starting the demo on http://127.0.0.1:8080 with agent $agentJar (Ctrl+C to stop)"
-    & java @appArgs
-    exit $LASTEXITCODE
+    $code = 1
+    try {
+        Write-DemoStart
+        Write-Output "starting the demo on http://127.0.0.1:8080 with agent $agentJar, sample $startRatio, $poolText (Ctrl+C to stop)"
+        & java @appArgs
+        $code = $LASTEXITCODE
+    } finally {
+        Remove-Item -LiteralPath $demoStart -ErrorAction SilentlyContinue
+    }
+    exit $code
 }
 
 # --- postgres ---------------------------------------------------------------------------------
@@ -157,12 +211,14 @@ try {
     if (-not $ready) { Exit-Start "Postgres was not ready after $PgReadySeconds seconds" }
 
     $appArgs += '--spring.profiles.active=postgres'
-    Write-Output "starting the demo on http://127.0.0.1:8080 against Postgres with agent $agentJar (Ctrl+C to stop)"
+    Write-DemoStart
+    Write-Output "starting the demo on http://127.0.0.1:8080 against Postgres with agent $agentJar, sample $startRatio, $poolText (Ctrl+C to stop)"
     & java @appArgs
     $code = $LASTEXITCODE
 } finally {
     Remove-Item Env:POSTGRES_PASSWORD -ErrorAction SilentlyContinue
     Remove-Item Env:DEMO_PG_PASSWORD -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $demoStart -ErrorAction SilentlyContinue
     if ($started) {
         Write-Output "stopping Postgres ($PgName) ..."
         $stop = Invoke-Docker @('stop', $PgName)

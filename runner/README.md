@@ -1,4 +1,4 @@
-# DevBuddy runner — `scan`, `ask` and `angio` (Builds 2B-0a, 2B-0b-1, 2B-0b-2, 2B-0c, 2B-1a, 2B-1b-1, 2B-1b-2)
+# DevBuddy runner — `scan`, `ask` and `angio` (Builds 2B-0a, 2B-0b-1, 2B-0b-2, 2B-0c, 2B-1a, 2B-1b-1, 2B-1b-2, 2B-1b-3)
 
 > **Quick start: run the angiogram demo.** See [Demo, end to end](#demo-end-to-end-windows-powershell):
 > scan the QuickCart demo, start it with `tools\angio\start-demo.ps1` (H2, or `-Db postgres`
@@ -278,7 +278,7 @@ time goes. `angio map` (2B-1b-2) then puts the measurements onto the graph; see 
 
 ```
 powershell -ExecutionPolicy Bypass -File tools\angio\fetch-agent.ps1        # once: download + verify the agent
-java -jar runner\target\devbuddy-runner.jar angio aim --graph <g.rl> --endpoint "POST /checkout"
+java -jar runner\target\devbuddy-runner.jar angio aim --graph <g.rl> --endpoint "POST /checkout" [--sample 0.1]
 java -jar runner\target\devbuddy-runner.jar angio measure --graph <g.rl> --endpoint "POST /checkout" \
         --base-url http://localhost:8080 --users 50 --duration 60s [--ramp-up 10s] [--body <json> | --body-file <f>]
 java -jar runner\target\devbuddy-runner.jar angio stepup --graph <g.rl> --endpoint "POST /checkout" \
@@ -474,6 +474,78 @@ For the controller, "on its own" is the time inside its span but outside the
 (getting a connection, the commit). At 50 users this is probably connection-pool wait, but that
 is a hypothesis, not yet measured (see later-list item 13).
 
+## The connection pool (2B-1b-3): measure the wait for a database connection
+
+- **On the graph (`scan`):** a `ConnectionPool:HikariCP` node appears when a dependency brings
+  HikariCP (`spring-boot-starter-data-jpa`, `-jdbc`, `-data-jdbc`, or `com.zaxxer:HikariCP`) and the
+  app has a relational datastore. It does not appear when `spring.datasource.type` names another
+  class.
+  - Properties: `kind`, `maxSize`, `maxSizeSource`.
+    - `configured`: the default profile's `spring.datasource.hikari.maximum-pool-size`, with its
+      file and line as evidence.
+    - `default`: HikariCP's own 10. The evidence is the dependency line with rule
+      `hikaricp-library-default`; the value is a library default, not read from the repo.
+    - `unresolved`: the setting exists but is not a literal number. No `maxSize` is stored.
+  - Other profiles' values go into `maxSizeByProfile`.
+  - `(ConnectionPool)-[:POOLS]->(Datastore)` edges follow the USES rule: CERTAIN for one relational
+    datastore, else POSSIBLE.
+  - Only the kebab-case key is read (no relaxed binding, no env vars).
+- **The dye (`aim`):** when the graph has that node, `aim` adds
+  `com.zaxxer.hikari.HikariDataSource[getConnection]` to the method include list.
+  - This is the `DataSource` entry point Hibernate calls. Its span covers the queue wait for a free
+    connection (and creating one if the pool must grow).
+  - The agent's own `jdbc-datasource` instrumentation is off by default in 2.33.1, so nothing else
+    traces it.
+  - `HikariPool.getConnection(long)` is internal and would double the spans.
+- **Measured:** `SpanMatcher` maps those spans to the pool node. Runs store
+  `(Run)-[:MEASURED_POOL {callsPerRequest, totalMsPerRequest, selfMsPerRequest, selfShare, spanCount}]->(ConnectionPool)`
+  and `Run.poolSize` / `poolSizeSource`.
+- **`ask hotspots`** shows the pool as a line of its own, for example: "Waiting for a database
+  connection (pool of 10, default): 80% of the time (1 wait per checkout, 333 ms per checkout)".
+  - When the start script overrode the size: "(pool of 50 in this run, set at start; the code's
+    config: 10, default)".
+  - When the run's size is not known: "...; size in this run not recorded".
+  - Graphs and runs from before 2B-1b-3 have no pool line.
+- **Sample ratio:** `aim --sample <ratio>` (0.001-1.0, default 0.02) writes it into `otel.yaml`
+  and `live\agent-settings.json`.
+  - `measure`/`stepup` read the ratio back. They prefer `live\demo-start.json` (what the running
+    app was started with), then `agent-settings.json`, and otherwise "assumed default". They warn
+    when the two files disagree.
+  - The summary says the ratio ("counted on 329 sampled requests, 10% of requests traced").
+- **`start-demo.ps1 -PoolSize N -Sample R`:**
+  - `-PoolSize` (1-200; at most 90 with `-Db postgres`) is passed only as the app argument
+    `--spring.datasource.hikari.maximum-pool-size=N` for that start. No file is edited, and `scan`
+    never sees it.
+  - `-Sample` goes to `aim --sample`.
+  - Just before launch the script writes `live\demo-start.json`
+    (`{db, sampleRatio, poolSizeOverride, poolEnvOverride}`) and deletes it when the app exits.
+    `poolEnvOverride` is true when a `SPRING_DATASOURCE_HIKARI_*` or `SPRING_APPLICATION_JSON`
+    variable could also set the size; the run then says "unknown".
+- **Manual checks for the script** (there are no PowerShell tests; checked 2026-11-25). Each of
+  these exits 1 before any build or Docker step, with a message:
+  - `-PoolSize 300`, `-PoolSize -1`;
+  - `-PoolSize 95 -Db postgres`;
+  - `-Sample 2`, `-Sample abc`, `-Sample 0.0001`.
+
+  After a run, `live\demo-start.json` is gone and `docker ps -a` no longer lists
+  `devbuddy-quickcart-pg`.
+
+**The experiment** (Postgres demo, `stepup --levels 10,25,50,100 --duration 30s`, `-Sample 0.1`,
+2026-11-25, one Windows laptop):
+
+| 50 users | A: pool 10 (default) | B: `-PoolSize 50` |
+|---|---|---|
+| average / slowest 5% | 420 ms / 499 ms | 213 ms / 257 ms |
+| waiting for a connection | **80%** (333 ms per checkout) | **0%** (<0.1 ms) |
+| Postgres (53 calls) | 18% (77 ms) | 95% (202 ms) |
+| controller's own time | 0.7% (2.8 ms) | 3% (6.9 ms) |
+| breaking point | about 25 users | about 50 users |
+
+The pool wait is the time that 2B-1b-2 could only show as the controller's "own time".
+A bigger pool removed the wait, but each checkout's database time went up 2.6x: the queue partly
+moved into Postgres. At 100 users with pool 50 the wait is back at 49%. A bigger pool confirms
+the cause but is not the fix. The fix is to hold a connection for fewer round trips (the N+1).
+
 ### Demo, end to end (Windows, PowerShell)
 
 ```
@@ -482,7 +554,8 @@ powershell -ExecutionPolicy Bypass -File tools\angio\fetch-agent.ps1
 mkdir $env:LOCALAPPDATA\DevBuddy\graphs -Force
 java -jar runner\target\devbuddy-runner.jar scan demo\quickcart-demo --graph $env:LOCALAPPDATA\DevBuddy\graphs\quickcart-demo.rl
 powershell -ExecutionPolicy Bypass -File tools\angio\start-demo.ps1 -Graph $env:LOCALAPPDATA\DevBuddy\graphs\quickcart-demo.rl
-#   add -Db postgres for a real database (Docker Desktop must be running; see below)
+#   add -Db postgres for a real database (Docker Desktop must be running; see below),
+#   -Sample 0.1 to trace 10% of requests, -PoolSize 50 to try another pool size for this start only
 # second window, once "Started QuickcartDemoApplication" shows:
 Set-Content -Encoding ascii $env:LOCALAPPDATA\DevBuddy\body.json '{"cartId":1}'
 java -jar runner\target\devbuddy-runner.jar angio measure --graph $env:LOCALAPPDATA\DevBuddy\graphs\quickcart-demo.rl `

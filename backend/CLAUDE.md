@@ -114,6 +114,7 @@ owner's Runs). No Gemini, sandbox, k6 or investigation yet.
   Demo app: `demo/quickcart-demo` (Boot 4.1.2, H2, `ANGIO-SLOW (N+1)` in `CheckoutService`).
   2B-1b-1: `angio stepup` (`StepUp`: breaking point) and `start-demo.ps1 -Db postgres` (pinned container, env-only password).
   2B-1b-2: `angio map` + `ask runs|hotspots`: Run nodes BESIDE the code graph (`RunStore`, temp copy + atomic replace; `SpanMatcher` attribute allowlist; run id = folder name only).
+  2B-1b-3: `ConnectionPool:HikariCP` node + POOLS (scan), `HikariDataSource[getConnection]` dyed, `MEASURED_POOL`; `aim --sample`, `start-demo.ps1 -PoolSize/-Sample` (runtime only, `live\demo-start.json`).
 - Fixtures: names the root `.gitignore` hides are stored as `__node_modules` / `__target` and
   renamed by `Fixtures.load`; no `.env` is committed (tests write a random canary).
 
