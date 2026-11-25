@@ -10,6 +10,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.proofix.runner.angio.PlainSummary;
 import com.proofix.runner.graph.Certainty;
 import com.proofix.runner.graph.GraphBuilder;
+import com.proofix.runner.graph.GraphModel;
 
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
@@ -57,6 +58,8 @@ public final class RunQueries {
                 r.put("avgMs", p.get("avgMs"));
                 r.put("p95Ms", p.get("p95Ms"));
                 r.put("tracedRequests", p.get("tracedRequests"));
+                r.put("poolSize", p.get("poolSize"));
+                r.put("poolSizeSource", p.get("poolSizeSource") == null ? "unknown" : p.get("poolSizeSource"));
                 runs.add(r);
             }
             runs.sort(Comparator.comparing((Map<String, Object> r) -> (String) r.get("startedAt"))
@@ -76,7 +79,9 @@ public final class RunQueries {
             s.append("  ").append(r.get("id")).append("  ").append(r.get("kind")).append("  ").append(r.get("endpoint"))
                     .append("  ").append(r.get("users")).append(" users, avg ").append(ms(r.get("avgMs")))
                     .append(", slowest 5% ").append(ms(r.get("p95Ms"))).append(", ").append(r.get("tracedRequests"))
-                    .append(" sampled requests\n");
+                    .append(" sampled requests");
+            if (r.get("poolSize") != null) s.append(", pool ").append(r.get("poolSize")).append(" (set at start)");
+            s.append('\n');
         }
         return s.toString().stripTrailing();
     }
@@ -127,9 +132,10 @@ public final class RunQueries {
             String id = (String) chosen.get("id");
             Map<String, Object> runOut = new LinkedHashMap<>();
             for (String k : List.of("id", "kind", "users", "durationSeconds", "startedAt", "sampleRatio", "tracedRequests",
-                    "requests", "avgMs", "p95Ms", "errors", "agentVersion", "unmatchedShare")) {
+                    "requests", "avgMs", "p95Ms", "errors", "agentVersion", "unmatchedShare", "poolSize")) {
                 runOut.put(k, chosen.get(k));
             }
+            runOut.put("poolSizeSource", chosen.get("poolSizeSource") == null ? "unknown" : chosen.get("poolSizeSource"));
             runOut.put("unmatchedByKind", parse((String) chosen.get("unmatchedByKind")));
             out.put("run", runOut);
             Map<String, Object> endpointSelf = new LinkedHashMap<>();
@@ -174,6 +180,22 @@ public final class RunQueries {
                     stores.add(ordered("kind", kind, "observedInRun", observedKinds.contains(kind)));
                 }
                 h.put("uses", stores);
+                hot.add(h);
+            }
+            for (List<Object> row : c.query("MATCH (r:" + RunStore.RUN + ")-[x:" + RunStore.MEASURED_POOL + "]->(p:"
+                    + GraphModel.CONNECTION_POOL + ") WHERE r.id = $id RETURN x, p", rid).rows()) {
+                Map<String, Object> x = ((Relationship) row.get(0)).properties();
+                Map<String, Object> p = ((Node) row.get(1)).properties();
+                Map<String, Object> h = new LinkedHashMap<>();
+                h.put("label", GraphModel.CONNECTION_POOL);
+                h.put("key", p.get("key"));
+                h.put("kind", p.get("kind"));
+                h.put("maxSize", p.get("maxSize"));
+                h.put("maxSizeSource", p.get("maxSizeSource"));
+                h.put("maxSizeByProfile", p.get("maxSizeByProfile"));
+                for (String k : List.of("callsPerRequest", "totalMsPerRequest", "selfMsPerRequest", "selfShare", "spanCount")) {
+                    h.put(k, x.get(k));
+                }
                 hot.add(h);
             }
             hot.sort(Comparator.comparing((Map<String, Object> h) -> -num(h.get("selfShare"))).thenComparing(h -> (String) h.get("key")));
@@ -240,6 +262,11 @@ public final class RunQueries {
             s.append("  ").append(++i).append(". ");
             if (h == null) {
                 s.append("The request itself, outside every traced call: ").append(pct(l[0])).append(" of the time\n");
+            } else if (GraphModel.CONNECTION_POOL.equals(h.get("label"))) {
+                s.append("Waiting for a database connection (").append(poolSize(h, run)).append("): ")
+                        .append(pct(h.get("selfShare"))).append(" of the time (")
+                        .append(waits(h.get("callsPerRequest"), per)).append(", ").append(ms(h.get("totalMsPerRequest")))
+                        .append(" per ").append(per).append(")\n");
             } else if ("Datastore".equals(h.get("label"))) {
                 s.append(display((String) h.get("kind"))).append(" (database calls): ").append(calls(h.get("callsPerRequest"), per))
                         .append(", ").append(pct(h.get("selfShare"))).append(" of the time\n");
@@ -293,6 +320,41 @@ public final class RunQueries {
         m.put(k1, v1);
         m.put(k2, v2);
         return m;
+    }
+
+    /**
+     * "pool of 10, default" / "pool of 20, configured" from the graph (the code's own config); when
+     * the start script overrode the size: "pool of 50 in this run, set at start; the code's config:
+     * 10, default"; when the run's size is not known: "...; size in this run not recorded".
+     */
+    static String poolSize(Map<String, Object> pool, Map<String, Object> run) {
+        String code;
+        if (pool.get("maxSize") instanceof Number n) code = n.longValue() + ", " + pool.get("maxSizeSource");
+        else code = "size not readable from the config";
+        String profiles = pool.get("maxSizeByProfile") instanceof String j && !j.equals("{}") ? "; other profiles: " + profilesText(j) : "";
+        Object source = run.get("poolSizeSource");
+        if ("start-script override".equals(source) && run.get("poolSize") instanceof Number used) {
+            return "pool of " + used.longValue() + " in this run, set at start; the code's config: " + code + profiles;
+        }
+        String base = pool.get("maxSize") instanceof Number ? "pool of " + code : code;
+        return base + profiles + ("not overridden at start".equals(source) ? "" : "; size in this run not recorded");
+    }
+
+    /** {"postgres":40,"test":null} -> "postgres 40, test not readable". */
+    private static String profilesText(String json) {
+        try {
+            List<String> parts = new ArrayList<>();
+            JSON.readTree(json).fields().forEachRemaining(e -> parts.add(e.getKey() + " "
+                    + (e.getValue().isIntegralNumber() ? e.getValue().asText() : "not readable")));
+            return String.join(", ", parts);
+        } catch (Exception e) {
+            return "not readable";
+        }
+    }
+
+    private static String waits(Object perRequest, String per) {
+        String c = calls(perRequest, per);
+        return c.replace(" calls per ", " waits per ").replace(" call per ", " wait per ");
     }
 
     private static String plural(String noun) {

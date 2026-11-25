@@ -46,6 +46,9 @@ public final class RunStore {
     public static final String RAN_AGAINST = "RAN_AGAINST";
     public static final String MEASURED = "MEASURED";
     public static final String OBSERVED_DATASTORE = "OBSERVED_DATASTORE";
+    public static final String MEASURED_POOL = "MEASURED_POOL";
+    /** Run.poolSizeSource values (as written by LiveSettings). */
+    public static final Set<String> POOL_SOURCES = Set.of("start-script override", "not overridden at start", "unknown");
     public static final String RULE = "angio-measured";
     /** A measure run folder name, or a step-up folder name plus "-users-NNN". */
     public static final Pattern RUN_ID = Pattern.compile("\\d{8}-\\d{6}-[0-9a-f]{6}(-users-\\d{3})?");
@@ -68,19 +71,36 @@ public final class RunStore {
     /** One OBSERVED_DATASTORE edge. */
     public record Observed(String datastoreKey, double callsPerRequest, double selfMsPerRequest, double selfShare) {}
 
+    /** One MEASURED_POOL edge: the waits for a connection, per traced request. */
+    public record Pooled(String poolKey, double callsPerRequest, double totalMsPerRequest, double selfMsPerRequest,
+                         double selfShare, long spanCount) {}
+
     /**
      * Everything stored for one run. {@code endpointSelf*}: the endpoint span's own time (on
-     * RAN_AGAINST). {@code unmatchedByKind}: span kind name -> share.
+     * RAN_AGAINST). {@code unmatchedByKind}: span kind name -> share. {@code poolSize}: the size the
+     * app's pool was set to at start (null unless known), {@code poolSizeSource} one of {@link #POOL_SOURCES}.
      */
     public record RunData(String id, String kind, String endpointKey, long users, double durationSeconds, String startedAt,
                           double sampleRatio, long tracedRequests, long requests, double avgMs, double p95Ms, long errors,
                           String agentVersion, double endpointSelfMsPerRequest, double endpointSelfShare,
                           List<Measured> measured, List<Observed> observed, double unmatchedShare,
-                          Map<String, Double> unmatchedByKind) {
+                          Map<String, Double> unmatchedByKind, List<Pooled> pooled, Long poolSize, String poolSizeSource) {
         public RunData {
             measured = List.copyOf(measured);
             observed = List.copyOf(observed);
             unmatchedByKind = Map.copyOf(unmatchedByKind);
+            pooled = List.copyOf(pooled);
+        }
+
+        /** A run without pool measurements (no ConnectionPool node, or made before 2B-1b-3). */
+        public RunData(String id, String kind, String endpointKey, long users, double durationSeconds, String startedAt,
+                       double sampleRatio, long tracedRequests, long requests, double avgMs, double p95Ms, long errors,
+                       String agentVersion, double endpointSelfMsPerRequest, double endpointSelfShare,
+                       List<Measured> measured, List<Observed> observed, double unmatchedShare,
+                       Map<String, Double> unmatchedByKind) {
+            this(id, kind, endpointKey, users, durationSeconds, startedAt, sampleRatio, tracedRequests, requests, avgMs, p95Ms,
+                    errors, agentVersion, endpointSelfMsPerRequest, endpointSelfShare, measured, observed, unmatchedShare,
+                    unmatchedByKind, List.of(), null, "unknown");
         }
     }
 
@@ -110,7 +130,11 @@ public final class RunStore {
             for (List<Object> r : c.query("MATCH (d:Datastore) RETURN d.kind").rows()) {
                 if (r.get(0) instanceof String k) kinds.add(k);
             }
-            return new SpanMatcher.Catalog(new SpanMatcher.EndpointRef((String) eps.get(0).get(0), m, path), methods, kinds);
+            Set<String> pools = new TreeSet<>();
+            for (List<Object> r : c.query("MATCH (p:" + GraphModel.CONNECTION_POOL + ") RETURN p.kind").rows()) {
+                if (r.get(0) instanceof String k) pools.add(k);
+            }
+            return new SpanMatcher.Catalog(new SpanMatcher.EndpointRef((String) eps.get(0).get(0), m, path), methods, kinds, pools);
         } catch (RelateException e) {
             throw new GraphStore.GraphStoreException("graph could not be read (" + e.getCode() + ")");
         }
@@ -190,6 +214,10 @@ public final class RunStore {
         if (r.agentVersion() == null || !r.agentVersion().matches("[0-9A-Za-z.\\-]{1,32}")) {
             throw new GraphStore.GraphStoreException("agent version is not a version");
         }
+        if (!POOL_SOURCES.contains(r.poolSizeSource())) throw new GraphStore.GraphStoreException("unknown pool size source");
+        if (r.poolSize() != null && (r.poolSize() < 1 || r.poolSize() > 10_000)) {
+            throw new GraphStore.GraphStoreException("pool size out of range");
+        }
         for (String k : r.unmatchedByKind().keySet()) {
             if (!k.matches("[A-Z]{1,16}")) throw new GraphStore.GraphStoreException("unmatched kinds must be span kind names");
         }
@@ -216,6 +244,8 @@ public final class RunStore {
         p.put("agentVersion", r.agentVersion());
         p.put("unmatchedShare", r.unmatchedShare());
         p.put("unmatchedByKind", json(new java.util.TreeMap<>(r.unmatchedByKind())));
+        if (r.poolSize() != null) p.put("poolSize", r.poolSize());
+        p.put("poolSizeSource", r.poolSizeSource());
         p.put("rule", RULE);
         c.query("CREATE (n:" + RUN + ") SET n += $props", Map.of("props", p));
         String evidence = json(evidence(r));
@@ -258,6 +288,22 @@ public final class RunStore {
         if (!rows.isEmpty()) {
             c.query("UNWIND $rows AS r MATCH (n:" + RUN + ") WHERE n.id = $id MATCH (d:" + GraphModel.DATASTORE + ") WHERE d.key = r.key "
                     + "CREATE (n)-[x:" + OBSERVED_DATASTORE + "]->(d) SET x += r.props", Map.of("id", r.id(), "rows", rows));
+        }
+        rows = new ArrayList<>();
+        for (Pooled o : r.pooled()) {
+            Map<String, Object> e = new HashMap<>();
+            e.put("callsPerRequest", o.callsPerRequest());
+            e.put("totalMsPerRequest", o.totalMsPerRequest());
+            e.put("selfMsPerRequest", o.selfMsPerRequest());
+            e.put("selfShare", o.selfShare());
+            e.put("spanCount", o.spanCount());
+            e.put("rule", RULE);
+            e.put("evidence", evidence);
+            rows.add(Map.of("key", o.poolKey(), "props", e));
+        }
+        if (!rows.isEmpty()) {
+            c.query("UNWIND $rows AS r MATCH (n:" + RUN + ") WHERE n.id = $id MATCH (p:" + GraphModel.CONNECTION_POOL + ") WHERE p.key = r.key "
+                    + "CREATE (n)-[x:" + MEASURED_POOL + "]->(p) SET x += r.props", Map.of("id", r.id(), "rows", rows));
         }
     }
 

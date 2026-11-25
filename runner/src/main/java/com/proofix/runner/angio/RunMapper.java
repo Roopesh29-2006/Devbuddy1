@@ -70,10 +70,14 @@ public final class RunMapper {
         double n = m.tracedRequests();
         List<RunStore.Measured> measured = new ArrayList<>();
         List<RunStore.Observed> observed = new ArrayList<>();
+        List<RunStore.Pooled> pooled = new ArrayList<>();
         for (RunMetrics.NodeStat x : m.nodes().values()) {
             if (x.target() == SpanMatcher.Target.METHOD) {
                 measured.add(new RunStore.Measured(x.key(), round(x.spans() / n), ms(x.totalNanos() / n), ms(x.selfNanos() / n),
                         round(m.share(x.selfNanos())), x.spans(), x.byName()));
+            } else if (x.target() == SpanMatcher.Target.POOL) {
+                pooled.add(new RunStore.Pooled(x.key(), round(x.spans() / n), ms(x.totalNanos() / n), ms(x.selfNanos() / n),
+                        round(m.share(x.selfNanos())), x.spans()));
             } else {
                 observed.add(new RunStore.Observed(x.key(), round(x.spans() / n), ms(x.selfNanos() / n), round(m.share(x.selfNanos()))));
             }
@@ -85,7 +89,20 @@ public final class RunMapper {
                 started.toString(), s.path("trace").path("sampleRatio").asDouble(0), m.tracedRequests(), s.path("requests").asLong(0),
                 lat.path("avg").asDouble(0), lat.path("p95").asDouble(0), s.path("errors").asLong(0),
                 s.path("agentVersion").asText(""), ms(m.endpointSelfNanos() / n), round(m.share(m.endpointSelfNanos())),
-                measured, observed, round(m.share(m.unmatchedSelfNanos())), byKind);
+                measured, observed, round(m.share(m.unmatchedSelfNanos())), byKind, pooled, poolSize(s), poolSource(s));
+    }
+
+    /** The pool size the start script set, only when load-summary.json says it was an override. */
+    static Long poolSize(JsonNode s) {
+        JsonNode v = s.path("app").path("poolSize");
+        return LiveSettings.POOL_OVERRIDE.equals(poolSource(s)) && v.isIntegralNumber() && v.asLong() >= 1
+                && v.asLong() <= LiveSettings.MAX_POOL ? v.asLong() : null;
+    }
+
+    /** One of the fixed LiveSettings values; anything else (or a run from before 2B-1b-3) is "unknown". */
+    static String poolSource(JsonNode s) {
+        String v = s.path("app").path("poolSizeSource").asText("");
+        return v.equals(LiveSettings.POOL_OVERRIDE) || v.equals(LiveSettings.POOL_NOT_OVERRIDDEN) ? v : LiveSettings.POOL_UNKNOWN;
     }
 
     /** Accepts only a run folder the angiogram made; see the class comment. */

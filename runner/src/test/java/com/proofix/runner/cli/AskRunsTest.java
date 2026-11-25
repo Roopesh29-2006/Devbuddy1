@@ -142,4 +142,25 @@ class AskRunsTest {
         graph = tmp.resolve("none.rl");
         assertEquals(AskCommand.GRAPH_UNREADABLE, ask("runs"));
     }
+
+    @Test
+    void hotspotsShowsThePoolLineFromStoredNumbers() throws Exception {
+        graph = SampleGraph.write(tmp.resolve("pool.rl"), true);
+        Path dir = Files.createDirectories(paths.runs().resolve(RUN));
+        for (String f : List.of("load-summary.json", "traces.jsonl")) {
+            Files.copy(Path.of("src/test/resources/angio/sample-run-pool").resolve(f), dir.resolve(f));
+        }
+        RunMapper.map(graph, dir, paths);
+        assertEquals(Cli.OK, ask("hotspots", "POST", "/checkout"));
+        JsonNode pool = null;
+        for (JsonNode h : json().get("hotspots")) if (h.get("label").asText().equals("ConnectionPool")) pool = h;
+        assertEquals("ConnectionPool:HikariCP", pool.get("key").asText());
+        assertEquals(0.015, pool.get("selfShare").asDouble());
+        assertEquals(10, pool.get("maxSize").asInt());
+        assertEquals(50, json().get("run").get("poolSize").asInt());
+        assertTrue(text().contains("Waiting for a database connection (pool of 50 in this run, set at start; the code's config: 10, default):"
+                + " 2% of the time (1 wait per checkout, 0.2 ms per checkout)\n"), text());
+        assertEquals(Cli.OK, ask("runs"));
+        assertTrue(text().endsWith("4 sampled requests, pool 50 (set at start)"), text());
+    }
 }

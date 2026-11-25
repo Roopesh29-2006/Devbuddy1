@@ -127,4 +127,16 @@ class SpanMatcherTest {
                 "urlPath", "codeNamespace", "codeFunction", "codeFunctionName", "dbSystem"), names);
         assertTrue(s.durationNanos() == 150);
     }
+
+    @Test
+    void thePoolsGetConnectionMatchesTheConnectionPoolOnlyWhenTheGraphHasIt() {
+        Span get = span(1, "com.zaxxer.hikari.HikariDataSource", "getConnection", null, null);
+        SpanMatcher.Matcher withPool = new SpanMatcher.Matcher(new Catalog(CATALOG.endpoint(), CATALOG.methods(),
+                CATALOG.datastoreKinds(), Set.of("HikariCP")));
+        assertEquals(new Match(Target.POOL, "ConnectionPool:HikariCP", false, null), withPool.match(get));
+        assertEquals(Target.POOL, withPool.match(span(1, null, null, "com.zaxxer.hikari.HikariDataSource.getConnection", null)).target(),
+                "new attribute names");
+        assertEquals(Target.UNMATCHED, withPool.match(span(1, "com.zaxxer.hikari.HikariDataSource", "close", null, null)).target());
+        assertEquals(new Match(Target.UNMATCHED, null, false, "INTERNAL"), M.match(get), "a graph without a pool node");
+    }
 }

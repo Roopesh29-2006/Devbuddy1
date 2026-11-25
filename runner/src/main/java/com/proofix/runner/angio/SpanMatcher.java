@@ -1,6 +1,8 @@
 package com.proofix.runner.angio;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.proofix.runner.graph.GraphModel;
+import com.proofix.runner.graph.GraphRules;
 import com.proofix.runner.graph.store.DyeAim;
 
 import java.util.ArrayList;
@@ -34,6 +36,9 @@ import java.util.TreeSet;
  *   (split on the last dot), or a bare name next to {@code code.namespace}. Several Method nodes
  *   with that class and name (overloads; the agent reports names only) -> the first by key,
  *   marked {@code by-name}. Names that are not plain Java identifiers are unmatched.</li>
+ *   <li>The connection pool's dyed method ({@link #POOL_METHODS}, e.g.
+ *   {@code HikariDataSource.getConnection}) -> the ConnectionPool node, when the graph has one;
+ *   checked before the Method lookup.</li>
  *   <li>Anything else is unmatched, recorded by span KIND only, never by name.</li>
  * </ol>
  */
@@ -75,14 +80,27 @@ public final class SpanMatcher {
      * What the graph offers to match against: the run's endpoint, all Method nodes and the kinds
      * of the Datastore nodes ({@code "POSTGRESQL"}, ...).
      */
-    public record Catalog(EndpointRef endpoint, List<MethodRef> methods, Set<String> datastoreKinds) {
+    public record Catalog(EndpointRef endpoint, List<MethodRef> methods, Set<String> datastoreKinds, Set<String> poolKinds) {
         public Catalog {
             methods = List.copyOf(methods);
             datastoreKinds = Collections.unmodifiableSet(new TreeSet<>(datastoreKinds));
+            poolKinds = Collections.unmodifiableSet(new TreeSet<>(poolKinds));
+        }
+
+        /** A graph without ConnectionPool nodes (made before Build 2B-1b-3, or with no JDBC pool). */
+        public Catalog(EndpointRef endpoint, List<MethodRef> methods, Set<String> datastoreKinds) {
+            this(endpoint, methods, datastoreKinds, Set.of());
         }
     }
 
-    public enum Target { ENDPOINT, METHOD, DATASTORE, UNMATCHED }
+    /**
+     * Pool class -> {ConnectionPool kind, method}: the dyed DataSource entry point whose span is the
+     * wait for a free connection ({@code DyeAim} adds it to the include list).
+     */
+    public static final Map<String, String[]> POOL_METHODS = Map.of(
+            GraphRules.HIKARI_DATASOURCE, new String[] {GraphRules.POOL_KIND, DyeAim.POOL_METHOD});
+
+    public enum Target { ENDPOINT, METHOD, DATASTORE, POOL, UNMATCHED }
 
     /**
      * A match. {@code key} is the node key (for UNMATCHED: null); {@code byName} is true when
@@ -123,6 +141,10 @@ public final class SpanMatcher {
             }
             String[] cm = classAndMethod(s);
             if (cm != null) {
+                String[] pool = POOL_METHODS.get(cm[0]);
+                if (pool != null && pool[1].equals(cm[1]) && catalog.poolKinds().contains(pool[0])) {
+                    return new Match(Target.POOL, GraphModel.CONNECTION_POOL + ":" + pool[0], false, null);
+                }
                 List<String> keys = byClassAndName.get(cm[0] + "\u0000" + cm[1]);
                 if (keys != null && !keys.isEmpty()) return new Match(Target.METHOD, keys.get(0), keys.size() > 1, null);
             }

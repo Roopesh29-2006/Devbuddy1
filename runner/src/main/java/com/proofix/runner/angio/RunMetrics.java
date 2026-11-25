@@ -212,7 +212,7 @@ public final class RunMetrics {
     private static void add(Span s, long self, Match m, Acc acc, boolean isRoot) {
         switch (m.target()) {
             case ENDPOINT -> acc.endpointSelf += self;
-            case METHOD, DATASTORE -> {
+            case METHOD, DATASTORE, POOL -> {
                 NodeAcc a = acc.nodes.computeIfAbsent(m.key(), k -> new NodeAcc());
                 a.target = m.target();
                 a.spans++;
