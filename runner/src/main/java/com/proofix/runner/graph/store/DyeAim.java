@@ -121,7 +121,7 @@ public final class DyeAim {
         }
     }
 
-    static boolean isIdentifier(String s) {
+    public static boolean isIdentifier(String s) {
         if (s == null || s.isEmpty() || !Character.isJavaIdentifierStart(s.charAt(0)) || s.charAt(0) == '$') return false;
         for (int i = 1; i < s.length(); i++) {
             char ch = s.charAt(i);
@@ -130,7 +130,7 @@ public final class DyeAim {
         return s.chars().allMatch(ch -> ch < 128);
     }
 
-    static boolean isQualifiedName(String s) {
+    public static boolean isQualifiedName(String s) {
         if (s == null || s.isEmpty()) return false;
         for (String part : s.split("\\.", -1)) {
             if (!isIdentifier(part)) return false;
