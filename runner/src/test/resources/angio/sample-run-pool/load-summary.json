@@ -1,0 +1,51 @@
+{
+  "schemaVersion": 1,
+  "endpoint": "POST /checkout",
+  "baseUrl": "http://localhost:8080",
+  "users": 50,
+  "durationSeconds": 60.0,
+  "rampUpSeconds": 0.0,
+  "startedAt": "2026-11-24T14:43:38Z",
+  "elapsedSeconds": 60.0,
+  "requests": 200,
+  "successes": 200,
+  "errors": 0,
+  "errorsByKind": {},
+  "requestsPerSecond": 3.333,
+  "latencyMs": {
+    "avg": 12.5,
+    "p50": 11.0,
+    "p95": 21.25,
+    "max": 40.0
+  },
+  "stoppedAtRequestCap": false,
+  "trace": {
+    "file": "traces.jsonl",
+    "bytes": 0,
+    "traceFileGrew": true,
+    "sampleRatio": 0.1,
+    "tracedRequests": 4,
+    "dbCallsPerRequest": {
+      "avg": 6.0,
+      "min": 6,
+      "max": 6
+    },
+    "serverLatencyMs": {
+      "avg": 10.0,
+      "p50": 10.0,
+      "p95": 10.0,
+      "max": 10.0
+    },
+    "badLines": 0,
+    "untrackedDbSpans": 0,
+    "sampleRatioSource": "start-script"
+  },
+  "dyedMethods": 4,
+  "agentVersion": "2.33.1",
+  "summary": "synthetic pool sample run for tests",
+  "app": {
+    "db": "postgres",
+    "poolSize": 50,
+    "poolSizeSource": "start-script override"
+  }
+}

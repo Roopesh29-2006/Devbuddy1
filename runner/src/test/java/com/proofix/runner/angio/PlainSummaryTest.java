@@ -57,7 +57,7 @@ class PlainSummaryTest {
                 trace(23950, 53, 53, 53), 0.1);
         assertEquals("Sent 10 virtual users to checkout for 60 seconds. Average checkout time: 2.0 ms (slowest 5%: 5.0 ms). "
                 + "Requests: 240000, about 4000 per second. Errors: 0. "
-                + "Each checkout made 53 database calls (counted on 23950 sampled requests).", s);
+                + "Each checkout made 53 database calls (counted on 23950 sampled requests, 10% of requests traced).", s);
     }
 
     @Test
@@ -66,7 +66,7 @@ class PlainSummaryTest {
                 trace(9000, 47.6, 20, 53), 0.1);
         assertEquals("Sent 10 virtual users to checkout for 60 seconds. Average checkout time: 2.0 ms (slowest 5%: 5.0 ms). "
                 + "Requests: 240000, about 4000 per second. Errors: 0. "
-                + "Each checkout made about 48 database calls (counted on 9000 sampled requests). "
+                + "Each checkout made about 48 database calls (counted on 9000 sampled requests, 10% of requests traced). "
                 + "Fewer traces arrived than expected (9000 of about 24000): the measuring agent may have dropped some, "
                 + "so the database count may be low.", s);
         // a short run with few expected traces is not flagged

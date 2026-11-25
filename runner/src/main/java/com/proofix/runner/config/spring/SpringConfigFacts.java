@@ -37,13 +37,18 @@ public final class SpringConfigFacts {
     public static final String CONTEXT_PATH = "server.servlet.context-path";
     public static final String DATASOURCE_URL = "spring.datasource.url";
     public static final String DATASOURCE_KIND = "spring.datasource.kind";
+    /** HikariCP's maximum pool size (kebab-case only; relaxed binding is never inferred). */
+    public static final String HIKARI_MAX_POOL = "spring.datasource.hikari.maximum-pool-size";
+    /** The DataSource implementation; a non-Hikari class means no HikariCP pool. */
+    public static final String DATASOURCE_TYPE = "spring.datasource.type";
     public static final String BASE_PATH = "management.endpoints.web.base-path";
     public static final String MGMT_PORT = "management.server.port";
     public static final String MGMT_BASE_PATH = "management.server.base-path";
     public static final String HEALTH_PATH = "health.path";
     public static final String HEALTH_EFFECTIVE = "health.effectivePath";
 
-    public static final List<String> PLAIN_KEYS = List.of(SERVER_PORT, CONTEXT_PATH, BASE_PATH, MGMT_PORT, MGMT_BASE_PATH);
+    public static final List<String> PLAIN_KEYS = List.of(SERVER_PORT, CONTEXT_PATH, BASE_PATH, MGMT_PORT, MGMT_BASE_PATH,
+            HIKARI_MAX_POOL, DATASOURCE_TYPE);
     public static final String ACTUATOR = "org.springframework.boot:spring-boot-starter-actuator";
     public static final String DEFAULT_BASE_PATH = "/actuator";
 

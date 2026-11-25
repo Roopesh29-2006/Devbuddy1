@@ -3,6 +3,7 @@ package com.proofix.runner.cli;
 import com.proofix.runner.angio.AgentConfig;
 import com.proofix.runner.angio.AngioException;
 import com.proofix.runner.angio.AngioPaths;
+import com.proofix.runner.angio.LiveSettings;
 import com.proofix.runner.angio.LoadGenerator;
 import com.proofix.runner.angio.OtelAgent;
 import com.proofix.runner.angio.PlainSummary;
@@ -147,12 +148,15 @@ final class AngioCommand {
 
     private static int aim(Map<String, String> o, AngioPaths p, PrintStream out, PrintStream err)
             throws Usage, DyeAim.AimException, GraphStore.GraphStoreException, AngioException, IOException {
-        only(o, "graph", "endpoint");
+        only(o, "graph", "endpoint", "sample");
         String[] ep = endpoint(o);
+        double ratio = o.containsKey("sample") ? AgentConfig.checkSample(ratio(o.get("sample"))) : AgentConfig.SAMPLE_RATIO;
         DyeAim.Aim aim = DyeAim.aim(Path.of(need(o, "graph")), ep[0], ep[1]);
-        String yaml = AgentConfig.yaml(aim, p.liveTraces());
+        String yaml = AgentConfig.yaml(aim, p.liveTraces(), ratio);
         Files.createDirectories(p.live());
         writeAtomically(p.agentConfig(), yaml.getBytes(StandardCharsets.UTF_8));
+        writeAtomically(p.live().resolve(LiveSettings.AGENT_SETTINGS),
+                LiveSettings.agentSettingsJson(ratio).getBytes(StandardCharsets.UTF_8));
         writeAtomically(p.live().resolve("include.txt"), (aim.includeSetting() + "\n").getBytes(StandardCharsets.UTF_8));
         out.println(aim.includeSetting());
         err.println("aim: " + aim.methodCount() + " method(s) in " + aim.methodsByClass().size() + " class(es) for "
@@ -161,6 +165,7 @@ final class AngioCommand {
             err.println("aim: " + aim.skippedAccessors().size() + " plain accessor(s) not dyed: "
                     + String.join(", ", aim.skippedAccessors()));
         }
+        err.println("aim: sample ratio " + ratio + " (" + PlainSummary.ratio(ratio) + " of requests traced)");
         err.println("aim: agent config " + p.agentConfig());
         return Cli.OK;
     }
@@ -222,7 +227,8 @@ final class AngioCommand {
         Files.createDirectories(p.runs());
         err.println("measure: " + users + " user(s) for " + PlainSummary.duration(duration) + " against "
                 + aim.method() + " " + aim.path() + " ...");
-        Measured r = measureLevel(spec, aim, p.liveTraces(), started -> newRunDir(p.runs(), started));
+        LiveSettings.Runtime rt = runtime(p, err, "measure");
+        Measured r = measureLevel(spec, aim, p.liveTraces(), rt, started -> newRunDir(p.runs(), started));
         out.println(r.summary());
         err.println("measure: run folder " + r.dir());
         return Cli.OK;
@@ -239,7 +245,8 @@ final class AngioCommand {
      * One measure: send the load, wait for the trace file to settle, copy the new trace lines and
      * write {@code load-summary.json} into the folder {@code dirFor} creates. The spec is validated.
      */
-    private static Measured measureLevel(LoadGenerator.Spec spec, DyeAim.Aim aim, Path live, LevelDir dirFor)
+    private static Measured measureLevel(LoadGenerator.Spec spec, DyeAim.Aim aim, Path live, LiveSettings.Runtime rt,
+                                         LevelDir dirFor)
             throws AngioException, IOException {
         long offset = size(live);
         LoadGenerator.Result load = new LoadGenerator().run(spec);
@@ -249,8 +256,8 @@ final class AngioCommand {
         Path traces = run.resolve("traces.jsonl");
         long copied = copyNewLines(live, offset, traces);
         TraceFile.Measure m = TraceFile.measure(traces, aim.method(), aim.path(), load.startedAtEpochMillis() * 1_000_000L);
-        String summary = PlainSummary.of(aim.path(), spec.users(), spec.duration(), load, m, AgentConfig.SAMPLE_RATIO);
-        Map<String, Object> json = summaryJson(spec, aim, load, m, traced, copied, summary);
+        String summary = PlainSummary.of(aim.path(), spec.users(), spec.duration(), load, m, rt.sampleRatio());
+        Map<String, Object> json = summaryJson(spec, aim, load, m, traced, copied, summary, rt);
         writeAtomically(run.resolve("load-summary.json"), FactsWriter.toBytesInOrder(json));
         return new Measured(run, new StepUp.Level(spec.users(), load, m), summary);
     }
@@ -289,6 +296,7 @@ final class AngioCommand {
         DyeAim.Aim aim = DyeAim.aim(Path.of(need(o, "graph")), ep[0], ep[1]); // the endpoint must be in the graph
 
         Path live = p.liveTraces();
+        LiveSettings.Runtime rt = runtime(p, err, "stepup");
         Files.createDirectories(p.stepups());
         Path parent = newRunDir(p.stepups(), System.currentTimeMillis());
         LoadGenerator.Result warmResult = null;
@@ -309,7 +317,7 @@ final class AngioCommand {
             err.println("stepup: " + s.users() + " user(s) for " + PlainSummary.duration(duration) + " against "
                     + aim.method() + " " + aim.path() + " ...");
             String folder = String.format(Locale.ROOT, "users-%03d", s.users());
-            Measured r = measureLevel(s, aim, live, started -> Files.createDirectory(parent.resolve(folder)));
+            Measured r = measureLevel(s, aim, live, rt, started -> Files.createDirectory(parent.resolve(folder)));
             measured.add(r.level());
             folders.add(folder);
             String reason = mapLevel(graph, r.dir(), p);
@@ -410,6 +418,24 @@ final class AngioCommand {
             return e.getMessage().contains("no traced requests") ? "the level has no traced requests" : "the level's run folder could not be read";
         } catch (RuntimeException e) {
             return "mapping failed unexpectedly";
+        }
+    }
+
+    /** Reads what the app was started with and prints its warnings. */
+    private static LiveSettings.Runtime runtime(AngioPaths p, PrintStream err, String cmd) {
+        LiveSettings.Runtime rt = LiveSettings.read(p.live());
+        for (String w : rt.warnings()) err.println(cmd + ": warning: " + w);
+        err.println(cmd + ": sample ratio " + rt.sampleRatio() + " (" + rt.sampleSource() + "), pool size "
+                + (rt.poolSize() == null ? rt.poolSizeSource() : rt.poolSize() + " (" + rt.poolSizeSource() + ")"));
+        return rt;
+    }
+
+    private static double ratio(String v) throws Usage {
+        try {
+            if (!v.matches("\\d{0,3}(\\.\\d{1,6})?") || v.isEmpty() || v.equals(".")) throw new NumberFormatException();
+            return Double.parseDouble(v);
+        } catch (NumberFormatException e) {
+            throw new Usage("--sample must be a decimal number like 0.1");
         }
     }
 
@@ -526,7 +552,8 @@ final class AngioCommand {
     }
 
     private static Map<String, Object> summaryJson(LoadGenerator.Spec spec, DyeAim.Aim aim, LoadGenerator.Result load,
-                                                   TraceFile.Measure m, boolean traced, long tracedBytes, String summary) {
+                                                   TraceFile.Measure m, boolean traced, long tracedBytes, String summary,
+                                                   LiveSettings.Runtime rt) {
         Map<String, Object> j = new LinkedHashMap<>();
         j.put("schemaVersion", 1);
         j.put("endpoint", aim.method() + " " + aim.path());
@@ -547,7 +574,8 @@ final class AngioCommand {
         t.put("file", "traces.jsonl");
         t.put("bytes", tracedBytes);
         t.put("traceFileGrew", traced);
-        t.put("sampleRatio", AgentConfig.SAMPLE_RATIO);
+        t.put("sampleRatio", rt.sampleRatio());
+        t.put("sampleRatioSource", rt.sampleSource());
         t.put("tracedRequests", m.tracedRequests());
         Map<String, Object> db = new LinkedHashMap<>();
         db.put("avg", round(m.dbCallsAvg()));
@@ -559,6 +587,11 @@ final class AngioCommand {
         t.put("untrackedDbSpans", m.untrackedSpans());
         j.put("trace", t);
         j.put("dyedMethods", aim.methodCount());
+        Map<String, Object> app = new LinkedHashMap<>();
+        app.put("db", rt.db());
+        app.put("poolSize", rt.poolSize());
+        app.put("poolSizeSource", rt.poolSizeSource());
+        j.put("app", app);
         j.put("agentVersion", OtelAgent.VERSION);
         j.put("summary", summary);
         return j;

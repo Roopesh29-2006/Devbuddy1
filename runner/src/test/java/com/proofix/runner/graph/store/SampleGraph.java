@@ -40,22 +40,35 @@ public final class SampleGraph {
         return new Node(key, GraphModel.METHOD, p, "method-declaration", List.of(ev()));
     }
 
+    public static final String POOL = "ConnectionPool:HikariCP";
+
     public static Path write(Path file) throws GraphStore.GraphStoreException {
+        return write(file, false);
+    }
+
+    /** {@code pool}: also the HikariCP ConnectionPool node (default size 10) and its POOLS edges, as a 2B-1b-3 scan writes. */
+    public static Path write(Path file, boolean pool) throws GraphStore.GraphStoreException {
         Map<String, Object> ep = new HashMap<>();
         ep.put("method", "POST");
         ep.put("path", "/checkout");
         ep.put("handler", PKG + "CheckoutController.checkout");
         ep.put("status", "KNOWN");
-        List<Node> nodes = List.of(method(CONTROLLER, "CheckoutController", "checkout"), method(SERVICE, "CheckoutService", "checkout"),
+        List<Node> nodes = new java.util.ArrayList<>(List.of(method(CONTROLLER, "CheckoutController", "checkout"), method(SERVICE, "CheckoutService", "checkout"),
                 method(FIND_BY_ID, "CartItemRepository", "findById"),
                 new Node(ENDPOINT, GraphModel.ENDPOINT, ep, "endpoint-fact", List.of(ev())),
                 new Node("Datastore:H2", GraphModel.DATASTORE, Map.of("kind", "H2"), "library-call", List.of(ev())),
-                new Node("Datastore:POSTGRESQL", GraphModel.DATASTORE, Map.of("kind", "POSTGRESQL"), "library-call", List.of(ev())));
-        List<Edge> edges = List.of(new Edge("HANDLED_BY", ENDPOINT, CONTROLLER, null, "handler-mapping", List.of(ev())),
+                new Node("Datastore:POSTGRESQL", GraphModel.DATASTORE, Map.of("kind", "POSTGRESQL"), "library-call", List.of(ev()))));
+        List<Edge> edges = new java.util.ArrayList<>(List.of(new Edge("HANDLED_BY", ENDPOINT, CONTROLLER, null, "handler-mapping", List.of(ev())),
                 new Edge("CALLS", CONTROLLER, SERVICE, Certainty.CERTAIN, "call", List.of(ev())),
                 new Edge("CALLS", SERVICE, FIND_BY_ID, Certainty.CERTAIN, "call", List.of(ev())),
                 new Edge("USES", FIND_BY_ID, "Datastore:H2", Certainty.POSSIBLE, "repository", List.of(ev())),
-                new Edge("USES", FIND_BY_ID, "Datastore:POSTGRESQL", Certainty.POSSIBLE, "repository", List.of(ev())));
+                new Edge("USES", FIND_BY_ID, "Datastore:POSTGRESQL", Certainty.POSSIBLE, "repository", List.of(ev()))));
+        if (pool) {
+            nodes.add(new Node(POOL, GraphModel.CONNECTION_POOL, Map.of("kind", "HikariCP", "maxSize", 10, "maxSizeSource", "default"),
+                    "spring-boot-default-pool", List.of(ev())));
+            edges.add(new Edge("POOLS", POOL, "Datastore:H2", Certainty.POSSIBLE, "pool-serves", List.of(ev())));
+            edges.add(new Edge("POOLS", POOL, "Datastore:POSTGRESQL", Certainty.POSSIBLE, "pool-serves", List.of(ev())));
+        }
         GraphStore.write(new GraphModel(nodes, edges, 0, true, List.of()), file);
         return file;
     }

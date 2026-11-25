@@ -24,6 +24,23 @@ public final class GraphRules {
     /** Service kinds (from the service facts) that a RELATIONAL repository can use. */
     public static final Set<String> RELATIONAL_KINDS = Set.of("POSTGRESQL", "MYSQL", "MARIADB", "H2");
 
+    /**
+     * Dependencies (groupId:artifactId) that give the app a HikariCP connection pool -> the rule
+     * name. The Spring Boot JDBC/JPA starters bring HikariCP as Spring Boot's default pool.
+     */
+    public static final Map<String, String> POOL_DEPENDENCIES = Map.of(
+            "org.springframework.boot:spring-boot-starter-data-jpa", "spring-boot-default-pool",
+            "org.springframework.boot:spring-boot-starter-jdbc", "spring-boot-default-pool",
+            "org.springframework.boot:spring-boot-starter-data-jdbc", "spring-boot-default-pool",
+            "com.zaxxer:HikariCP", "hikaricp-dependency");
+
+    public static final String POOL_KIND = "HikariCP";
+    /** The DataSource class of the pool (spring.datasource.type value, and the class the agent dyes). */
+    public static final String HIKARI_DATASOURCE = "com.zaxxer.hikari.HikariDataSource";
+    /** HikariCP's own default maximumPoolSize (a library default, not read from the repository). */
+    public static final int HIKARI_DEFAULT_MAX_POOL = 10;
+    public static final String RULE_POOL_DEFAULT = "hikaricp-library-default";
+
     /** Service kinds that are Datastore nodes; every other kind is an ExternalService node. */
     public static final Set<String> DATASTORE_KINDS = Set.of("POSTGRESQL", "MYSQL", "MARIADB", "H2", "MONGODB", "REDIS");
 

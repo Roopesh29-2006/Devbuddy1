@@ -19,8 +19,9 @@ Improvements that are wanted but not scheduled. Security items live in
    counts onto the Method / Datastore nodes `trace` shows.
 3. **Endpoints with path variables** (`/orders/{id}`): `measure` refuses them. It needs a way
    to fill in values (from the plan or seeded data) and to match `http.route` templates.
-4. **Configurable sample ratio.** 2% is a constant (`AgentConfig.SAMPLE_RATIO`). Slow apps may
-   want more. `aim --sample` would need `measure` to read the ratio back from the live folder.
+4. **Configurable sample ratio.** DONE in 2B-1b-3: `aim --sample <0.001-1.0>` (default 0.02),
+   `start-demo.ps1 -Sample`; measure/stepup read it back (`LiveSettings`) and the summary says the
+   real ratio ("10% of requests traced").
 5. **Retention for trace files.** The live trace file grows forever and run folders are never
    deleted (about 400 MB per 60 s demo run). Add rotation of the live file and a `runs` cleanup.
 6. **Dye on Spring Data interfaces.** Method instrumentation of repository interface methods
@@ -64,13 +65,14 @@ Improvements that are wanted but not scheduled. Security items live in
 
 ## Runner angiogram: measurements on the map (Build 2B-1b-2)
 
-13. **Measure the transaction boundary.** In the demo, most of a checkout's time is the
-    controller's own time: inside `CheckoutController.checkout` but outside the
-    `CheckoutService.checkout` span (80% on Postgres at 50 users, 69-71% on H2). That gap
-    includes Spring's `@Transactional` proxy (getting a connection, the commit). Our hypothesis is
-    Hikari connection-pool wait (default pool 10, 50 users), but it is not measured. Options:
-    enable the agent's Hikari/JDBC pool instrumentation or metrics for the run, or dye
-    `TransactionInterceptor.invoke`. Then the map can say "waiting for a database connection".
+13. **Measure the transaction boundary.** MEASURED in 2B-1b-3 (`HikariDataSource.getConnection`
+    dyed, `MEASURED_POOL`). Postgres demo, 50 users, 2026-11-25: with the default pool of 10 the
+    wait for a connection is 80% of checkout time (333 ms of 418 ms); the controller's own time
+    dropped to 0.7% (2.8 ms). With `-PoolSize 50` the wait is 0.0%, the average checkout went from
+    420 ms to 213 ms and the breaking point from about 25 to about 50 users, but Postgres's own
+    time per checkout rose from 77 ms to 202 ms (the queue partly moved into the database). Still
+    open: the remaining 2.8 ms of controller own time (probably the commit round trip and the
+    proxy; not measured: the agent's JDBC transaction spans are off), and the H2 runs (not re-run).
 14. **Overloads are matched by name to the first key.** The agent reports method names only, so
     `price(int)` and `price(long)` both land on the first overload (`match: "by-name"`). A
     `code.lineno` from the agent, if allowlisted later, could pick the right one.
@@ -85,3 +87,23 @@ Improvements that are wanted but not scheduled. Security items live in
     color on the graph view. Nothing draws it yet.
 18. **Datastore detection (item 9) can now use the observed edge.** `OBSERVED_DATASTORE` says
     which datastore a run really hit. Item 9's profile-aware rule could prefer it when one exists.
+
+## Runner angiogram: the connection pool (Build 2B-1b-3)
+
+19. **The real fix is fewer round trips, not a bigger pool.** Run B shows a larger pool moves the
+    queue into Postgres (DB time per checkout 77 -> 202 ms at 50 users; at 100 users the pool wait
+    is back at 49%). The N+1 in `CheckoutService` (53 round trips while holding a connection) is
+    what holds connections long. A "fix and verify" step should re-measure with the N+1 removed.
+20. **`ask trace` does not show the ConnectionPool.** `POOLS` starts at the pool, not at a Method, so
+    the endpoint's trace answer never reaches it. Option: add "the endpoint's datastore is pooled by
+    ConnectionPool:HikariCP" to `trace` answers.
+21. **Only HikariCP, one pool per graph.** Other pools (DBCP2, Tomcat JDBC, c3p0), several
+    datasources, and multi-module repos with different pool sizes share one `ConnectionPool:HikariCP`
+    node or get none. Relaxed binding (`maximumPoolSize`, env vars) is not read by the scan (by
+    design), so a size set that way shows as the default.
+22. **Measure Postgres server-side waits.** When the pool is large, the time moves into "Postgres
+    (database calls)". Whether that is lock waits, CPU or I/O inside Postgres needs
+    `pg_stat_activity` wait events, which the angiogram does not read yet.
+23. **`demo-start.json` assumes one app per live folder.** Two apps started from the same data folder,
+    or an app started by hand while the file exists from another start, would mislabel a run's pool
+    size. The script deletes the file at start and on exit; it is not locked.

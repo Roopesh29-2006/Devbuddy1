@@ -32,11 +32,27 @@ public final class AgentConfig {
      * (latency, errors, requests) always cover every request.
      */
     public static final double SAMPLE_RATIO = 0.02;
+    /** Bounds of {@code aim --sample}. */
+    public static final double MIN_SAMPLE = 0.001;
+    public static final double MAX_SAMPLE = 1.0;
 
     /** Path characters that need no escaping in a file URI or in YAML. */
     private static final Pattern SAFE_PATH = Pattern.compile("[A-Za-z0-9:/._-]+");
 
     public static String yaml(DyeAim.Aim aim, Path traceFile) throws AngioException {
+        return yaml(aim, traceFile, SAMPLE_RATIO);
+    }
+
+    /** The share of requests traced must be in [{@link #MIN_SAMPLE}, {@link #MAX_SAMPLE}]. */
+    public static double checkSample(double ratio) throws AngioException {
+        if (!(ratio >= MIN_SAMPLE && ratio <= MAX_SAMPLE)) {
+            throw new AngioException("--sample must be between " + MIN_SAMPLE + " and " + MAX_SAMPLE + " (got " + ratio + ")");
+        }
+        return ratio;
+    }
+
+    public static String yaml(DyeAim.Aim aim, Path traceFile, double sampleRatio) throws AngioException {
+        checkSample(sampleRatio);
         String uri = fileUri(traceFile);
         StringBuilder y = new StringBuilder();
         y.append("# Written by devbuddy-runner angio aim for ").append(aim.method()).append(' ')
@@ -45,7 +61,7 @@ public final class AgentConfig {
         y.append("resource:\n  attributes:\n    - name: service.name\n      value: angio-target\n");
         y.append("tracer_provider:\n");
         y.append("  sampler:\n    parent_based:\n      root:\n        trace_id_ratio_based:\n          ratio: ")
-                .append(SAMPLE_RATIO).append('\n');
+                .append(sampleRatio).append('\n');
         y.append("  processors:\n    - batch:\n");
         y.append("        schedule_delay: ").append(SCHEDULE_DELAY_MS).append('\n');
         y.append("        max_queue_size: ").append(MAX_QUEUE).append('\n');

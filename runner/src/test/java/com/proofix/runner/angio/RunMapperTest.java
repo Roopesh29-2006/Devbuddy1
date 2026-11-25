@@ -165,4 +165,43 @@ class RunMapperTest {
         assertThrows(com.proofix.runner.graph.store.DyeAim.AimException.class, () -> RunMapper.map(graph, run, paths));
         assertThrows(GraphStore.GraphStoreException.class, () -> RunMapper.map(tmp.resolve("none.rl"), run, paths));
     }
+
+    @Test
+    void poolSpansMapToTheConnectionPoolAndSharesStillSumToHundred() throws Exception {
+        Path g = SampleGraph.write(tmp.resolve("pool.rl"), true);
+        Path run = Files.createDirectories(paths.runs().resolve(RUN_ID));
+        for (String f : List.of("load-summary.json", "traces.jsonl")) {
+            Files.copy(Path.of("src/test/resources/angio/sample-run-pool").resolve(f), run.resolve(f));
+        }
+        RunStore.RunData d = RunMapper.map(g, run, paths).run();
+        assertEquals(List.of(new RunStore.Pooled(SampleGraph.POOL, 1.0, 0.15, 0.15, 0.015, 4)), d.pooled());
+        assertEquals(50L, d.poolSize());
+        assertEquals("start-script override", d.poolSizeSource());
+        assertEquals(0.1, d.sampleRatio());
+        RunStore.Measured controller = d.measured().stream().filter(x -> x.methodKey().equals(SampleGraph.CONTROLLER)).findFirst().orElseThrow();
+        assertEquals(0.25, controller.selfMsPerRequest(), "the wait moved out of the controller's own time");
+        double sum = d.endpointSelfShare() + d.unmatchedShare() + d.observed().get(0).selfShare() + d.pooled().get(0).selfShare()
+                + d.measured().stream().mapToDouble(RunStore.Measured::selfShare).sum();
+        assertEquals(1.0, sum, 0.005);
+    }
+
+    @Test
+    void poolSpansOnAGraphWithoutAPoolNodeAreUnmatchedNotLost() throws Exception {
+        Path run = Files.createDirectories(paths.runs().resolve(RUN_ID));
+        for (String f : List.of("load-summary.json", "traces.jsonl")) {
+            Files.copy(Path.of("src/test/resources/angio/sample-run-pool").resolve(f), run.resolve(f));
+        }
+        RunStore.RunData d = RunMapper.map(graph, run, paths).run();
+        assertEquals(List.of(), d.pooled());
+        assertEquals(0.055, d.unmatchedByKind().get("INTERNAL"), 1e-9, "helper 4% + getConnection 1.5%");
+    }
+
+    @Test
+    void anOldRunOnAPoolGraphHasNoPoolLineAndAnUnknownPoolSize() throws Exception {
+        Path g = SampleGraph.write(tmp.resolve("pool.rl"), true);
+        RunMapper.map(g, copySample(paths.runs().resolve(RUN_ID)), paths);
+        Map<String, Object> hot = RunQueries.hotspots(g, "POST", "/checkout", RUN_ID);
+        assertFalse(((String) hot.get("summary")).contains("Waiting for a database connection"));
+        assertEquals("unknown", ((Map<?, ?>) hot.get("run")).get("poolSizeSource"));
+    }
 }

@@ -247,3 +247,17 @@ rule currently covers only `.properties`, `.yml/.yaml`, `.json` and `.env`.
     agent version are read. `baseUrl` is never copied. A hand-edited summary can still store
     wrong numbers (not a confidentiality risk). The start time and agent version are pattern-
     checked before storing.
+
+## Runner angiogram: the connection pool (Build 2B-1b-3)
+
+32. **`live\demo-start.json` is trusted input for two labels only.** `LiveSettings` reads at most
+    64 KB, no links, and only `db` (h2|postgres), `sampleRatio` (0.001-1.0), `poolSizeOverride`
+    (1-200) and `poolEnvOverride`. Anything else is ignored with a warning. A local process that
+    can write the data folder could mislabel a run (wrong pool size in the text), not leak data.
+33. **The pool override is runtime only.** `-PoolSize` reaches the app as a command-line Spring
+    property for that start. No repository file is edited, and `scan` never reads it. With
+    `-Db postgres` it is capped at 90 so the throwaway container (100 connections) keeps headroom.
+34. **The dyed Hikari method is a fixed constant.** `com.zaxxer.hikari.HikariDataSource[getConnection]`
+    comes from `GraphRules`/`DyeAim`, not from the repo, and is added only when the scan found a
+    HikariCP pool. Its spans carry only `code.namespace`/`code.function`, which are already on the
+    span allowlist. No connection URL, user or pool name is read.

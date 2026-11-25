@@ -38,9 +38,9 @@ public final class GraphStore {
 
     /** Labels and relationship types are fixed text (they cannot be parameters). */
     private static final List<String> NODE_LABELS = List.of(GraphModel.ENDPOINT, GraphModel.METHOD,
-            GraphModel.DATASTORE, GraphModel.EXTERNAL, GraphModel.SETTING);
+            GraphModel.DATASTORE, GraphModel.EXTERNAL, GraphModel.SETTING, GraphModel.CONNECTION_POOL);
     private static final List<String> EDGE_TYPES = List.of(GraphModel.HANDLED_BY, GraphModel.CALLS,
-            GraphModel.USES, GraphModel.NEEDS);
+            GraphModel.USES, GraphModel.NEEDS, GraphModel.POOLS);
 
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final SecureRandom RANDOM = new SecureRandom();

@@ -74,4 +74,18 @@ class AgentConfigTest {
         assertTrue(e.getMessage().contains("devbuddy.data.dir"), e.getMessage());
         assertThrows(AngioException.class, () -> AgentConfig.fileUri(Path.of("café", "t.jsonl")));
     }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void theSampleRatioIsConfigurableWithinBounds() throws Exception {
+        Path traces = Path.of("target", "angio-live", "traces.jsonl");
+        Map<String, Object> doc = new Yaml(new SafeConstructor(new LoaderOptions())).load(AgentConfig.yaml(aim(), traces, 0.1));
+        assertEquals(Map.of("ratio", 0.1), at(doc, "tracer_provider", "sampler", "parent_based", "root", "trace_id_ratio_based"));
+        doc = new Yaml(new SafeConstructor(new LoaderOptions())).load(AgentConfig.yaml(aim(), traces, 1.0));
+        assertEquals(Map.of("ratio", 1.0), at(doc, "tracer_provider", "sampler", "parent_based", "root", "trace_id_ratio_based"));
+        assertEquals(0.001, AgentConfig.checkSample(0.001));
+        for (double bad : new double[] {0.0009, 0, -0.1, 1.0001, Double.NaN, Double.POSITIVE_INFINITY}) {
+            assertThrows(AngioException.class, () -> AgentConfig.yaml(aim(), traces, bad), String.valueOf(bad));
+        }
+    }
 }

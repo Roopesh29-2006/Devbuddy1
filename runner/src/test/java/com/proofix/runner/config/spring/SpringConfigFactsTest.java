@@ -66,6 +66,21 @@ class SpringConfigFactsTest {
     }
 
     @Test
+    void hikariPoolSizeAndDataSourceTypeArePerProfileFacts() {
+        Run r = ConfigHarness.run(repo(false,
+                RES + "application.properties", "spring.datasource.hikari.maximum-pool-size=12\n",
+                RES + "application-postgres.properties", "spring.datasource.type=com.zaxxer.hikari.HikariDataSource\n"
+                        + "spring.datasource.hikari.maximum-pool-size=${POOL:30}\n"));
+        Fact def = r.one(".", "spring.datasource.hikari.maximum-pool-size", "default");
+        assertEquals("12", def.value());
+        assertEquals(FactStatus.KNOWN, def.status());
+        assertTrue(cites(def, RES + "application.properties", 1));
+        Fact pg = r.one(".", "spring.datasource.hikari.maximum-pool-size", "postgres");
+        assertEquals(FactStatus.DEFAULTED, pg.status(), "a placeholder is not a literal size");
+        assertEquals("com.zaxxer.hikari.HikariDataSource", r.one(".", "spring.datasource.type", "postgres").value());
+    }
+
+    @Test
     void envVarsSecretsAndCanary() {
         String c1 = canary();
         String c2 = canary();

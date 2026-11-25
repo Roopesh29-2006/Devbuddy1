@@ -50,7 +50,8 @@ public final class PlainSummary {
                     .append(trace.dbCallsMin() == trace.dbCallsMax() ? "" : "about ")
                     .append(calls).append(calls == 1 ? " database call" : " database calls");
             if (sampleRatio < 1.0) {
-                s.append(" (counted on ").append(trace.tracedRequests()).append(" sampled requests)");
+                s.append(" (counted on ").append(trace.tracedRequests()).append(" sampled requests, ")
+                        .append(ratio(sampleRatio)).append(" of requests traced)");
             } else if (trace.tracedRequests() < TRACED_ENOUGH * load.requests()) {
                 s.append(" (from ").append(trace.tracedRequests()).append(" of ").append(load.requests())
                         .append(" requests traced)");
@@ -67,6 +68,12 @@ public final class PlainSummary {
             s.append(" The run stopped early at the ").append(LoadGenerator.MAX_REQUESTS).append("-request limit.");
         }
         return s.toString();
+    }
+
+    /** "2%", "0.1%", "10%". */
+    public static String ratio(double r) {
+        String s = String.format(Locale.ROOT, "%.3f", 100 * r).replaceAll("0+$", "").replaceAll("\\.$", "");
+        return s + "%";
     }
 
     /** The last literal path segment as a word ("/api/checkout" -> "checkout"), else "the endpoint". */
