@@ -3,6 +3,8 @@ package com.proofix.runner.graph.store;
 import ai.relatedb.Database;
 import ai.relatedb.RelateException;
 import com.proofix.runner.graph.GraphBuilder;
+import com.proofix.runner.graph.GraphModel;
+import com.proofix.runner.graph.GraphRules;
 
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
@@ -37,6 +39,9 @@ public final class DyeAim {
     private static final int PATH_LEN = GraphBuilder.MAX_DEPTH + 1;
     /** Methods in one include list at most; more is refused rather than silently cut. */
     public static final int MAX_METHODS = 2_000;
+
+    /** HikariDataSource's DataSource entry point: covers the queue wait for a free connection. */
+    public static final String POOL_METHOD = "getConnection";
 
     private static final Pattern ACCESSOR = Pattern.compile("(get|is)[A-Z0-9_][A-Za-z0-9_$]*");
 
@@ -103,6 +108,14 @@ public final class DyeAim {
                 });
                 if (!keep.isEmpty()) frozen.put(cls, Collections.unmodifiableSortedSet(keep));
             });
+            // The connection pool is library code, so no Method node reaches it: when the graph has a
+            // HikariCP pool, its getConnection (the wait for a free connection) is dyed as well.
+            if (!c.query("MATCH (p:" + GraphModel.CONNECTION_POOL + ") WHERE p.kind = $kind RETURN p.key",
+                    Map.of("kind", GraphRules.POOL_KIND)).rows().isEmpty()) {
+                SortedSet<String> pool = new TreeSet<>(frozen.getOrDefault(GraphRules.HIKARI_DATASOURCE, new TreeSet<>()));
+                pool.add(POOL_METHOD);
+                frozen.put(GraphRules.HIKARI_DATASOURCE, Collections.unmodifiableSortedSet(pool));
+            }
             Aim aim = new Aim(m, path, Collections.unmodifiableSortedMap(frozen),
                     Collections.unmodifiableSortedSet(skipped), deep);
             if (aim.methodCount() > MAX_METHODS) {

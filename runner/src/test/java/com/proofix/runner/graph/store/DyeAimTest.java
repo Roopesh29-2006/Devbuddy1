@@ -8,6 +8,7 @@ import com.proofix.runner.graph.GraphModel.Node;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -155,5 +156,24 @@ class DyeAimTest {
     @Test
     void missingGraphIsAStoreError() {
         assertThrows(GraphStore.GraphStoreException.class, () -> DyeAim.aim(tmp.resolve("none.rl"), "GET", "/x"));
+    }
+
+    @Test
+    void theHikariPoolIsDyedOnlyWhenTheGraphHasThePoolNode() throws Exception {
+        String handler = method("shop.CheckoutController", "checkout", "Request");
+        endpoint("POST", "/checkout", handler);
+        DyeAim.Aim without = DyeAim.aim(write(), "POST", "/checkout");
+        assertEquals("shop.CheckoutController[checkout]", without.includeSetting());
+
+        Map<String, Object> p = new HashMap<>();
+        p.put("kind", "HikariCP");
+        p.put("maxSize", 10);
+        p.put("maxSizeSource", "default");
+        nodes.add(new Node("ConnectionPool:HikariCP", GraphModel.CONNECTION_POOL, p, "spring-boot-default-pool",
+                List.of(ev("pom.xml", 3))));
+        Files.delete(tmp.resolve("g.rl"));
+        DyeAim.Aim with = DyeAim.aim(write(), "POST", "/checkout");
+        assertEquals("com.zaxxer.hikari.HikariDataSource[getConnection];shop.CheckoutController[checkout]", with.includeSetting());
+        assertEquals(2, with.methodCount());
     }
 }

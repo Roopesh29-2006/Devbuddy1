@@ -201,7 +201,7 @@ class AngioCliTest {
         assertEquals("POST /checkout", j.get("endpoint").asText());
         String summary = out.toString(StandardCharsets.UTF_8).trim();
         assertTrue(summary.startsWith("Sent 3 virtual users to checkout for 500 ms.")
-                && summary.matches(".*Each checkout made 2 database calls \\(counted on \\d+ sampled requests\\)\\."), summary);
+                && summary.matches(".*Each checkout made 2 database calls \\(counted on \\d+ sampled requests, 2% of requests traced\\)\\."), summary);
         assertEquals(0.02, j.get("trace").get("sampleRatio").asDouble());
         assertEquals(summary, j.get("summary").asText());
     }
@@ -368,5 +368,50 @@ class AngioCliTest {
         assertEquals("the level has no traced requests", level.get("mapReason").asText());
         assertTrue(stderr().contains("stepup: users-002 not mapped: the level has no traced requests"), stderr());
         org.junit.jupiter.api.Assertions.assertArrayEquals(before, Files.readAllBytes(graph), "the graph is untouched");
+    }
+
+    @Test
+    void aimSampleIsWrittenAndMeasureReadsItBack() throws Exception {
+        assertEquals(Cli.USAGE_ERROR, run("angio", "aim", "--graph", graph.toString(), "--endpoint", "POST /checkout", "--sample", "ten"));
+        assertEquals(AngioCommand.REFUSED, run("angio", "aim", "--graph", graph.toString(), "--endpoint", "POST /checkout", "--sample", "2"));
+        assertEquals(AngioCommand.REFUSED, run("angio", "aim", "--graph", graph.toString(), "--endpoint", "POST /checkout", "--sample", "0.0001"));
+        assertEquals(Cli.OK, run("angio", "aim", "--graph", graph.toString(), "--endpoint", "POST /checkout", "--sample", "0.1"), stderr());
+        assertTrue(Files.readString(paths.agentConfig()).contains("ratio: 0.1\n"));
+        assertEquals("{\"schemaVersion\":1,\"sampleRatio\":0.1}\n", Files.readString(paths.live().resolve("agent-settings.json")));
+        assertTrue(stderr().contains("aim: sample ratio 0.1 (10% of requests traced)"), stderr());
+
+        assertEquals(Cli.OK, run("angio", "measure", "--graph", graph.toString(), "--endpoint", "POST /checkout", "--base-url", base,
+                "--users", "1", "--duration", "300ms"), stderr());
+        JsonNode s = onlyRun();
+        assertEquals(0.1, s.get("trace").get("sampleRatio").asDouble());
+        assertEquals("aim", s.get("trace").get("sampleRatioSource").asText());
+        assertEquals("unknown", s.get("app").get("poolSizeSource").asText());
+        assertTrue(s.get("app").get("poolSize").isNull());
+        assertTrue(s.get("summary").asText().contains("10% of requests traced"), s.get("summary").asText());
+    }
+
+    @Test
+    void theStartScriptsMetadataWinsAndStatesThePoolSize() throws Exception {
+        Files.createDirectories(paths.live());
+        Files.writeString(paths.live().resolve("agent-settings.json"), "{\"schemaVersion\":1,\"sampleRatio\":0.2}");
+        Files.writeString(paths.live().resolve("demo-start.json"),
+                "\uFEFF{\"db\":\"postgres\",\"sampleRatio\":0.1,\"poolSizeOverride\":50,\"poolEnvOverride\":false}");
+        assertEquals(Cli.OK, run("angio", "measure", "--graph", graph.toString(), "--endpoint", "POST /checkout", "--base-url", base,
+                "--users", "1", "--duration", "300ms"), stderr());
+        JsonNode s = onlyRun();
+        assertEquals(0.1, s.get("trace").get("sampleRatio").asDouble());
+        assertEquals("start-script", s.get("trace").get("sampleRatioSource").asText());
+        assertEquals(50, s.get("app").get("poolSize").asInt());
+        assertEquals("start-script override", s.get("app").get("poolSizeSource").asText());
+        assertEquals("postgres", s.get("app").get("db").asText());
+        assertTrue(stderr().contains("measure: warning: the app was started with sample ratio 0.1 but aim has since written 0.2"), stderr());
+    }
+
+    private JsonNode onlyRun() throws Exception {
+        Path run;
+        try (Stream<Path> st = Files.list(paths.runs())) {
+            run = st.findFirst().orElseThrow();
+        }
+        return new ObjectMapper().readTree(run.resolve("load-summary.json").toFile());
     }
 }
