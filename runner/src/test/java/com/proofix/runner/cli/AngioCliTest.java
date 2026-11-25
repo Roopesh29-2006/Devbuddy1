@@ -9,6 +9,7 @@ import com.proofix.runner.graph.GraphModel;
 import com.proofix.runner.graph.GraphModel.Edge;
 import com.proofix.runner.graph.GraphModel.Node;
 import com.proofix.runner.graph.store.GraphStore;
+import com.proofix.runner.graph.store.RunQueries;
 import com.proofix.runner.graph.store.SampleGraph;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.AfterEach;
@@ -44,6 +45,8 @@ class AngioCliTest {
     private HttpServer server;
     private String base;
     private final AtomicInteger hits = new AtomicInteger();
+    /** False: the stand-in agent writes no traces (a level with nothing to map). */
+    private volatile boolean writeTraces = true;
     private final ByteArrayOutputStream out = new ByteArrayOutputStream();
     private final ByteArrayOutputStream err = new ByteArrayOutputStream();
 
@@ -98,6 +101,7 @@ class AngioCliTest {
 
     /** Stands in for the agent: one SERVER span and two DB spans per request, appended as one line. */
     private synchronized void appendTrace(int n) {
+        if (!writeTraces) return;
         long now = System.currentTimeMillis() * 1_000_000L;
         String trace = String.format("%032x", n);
         String db = "{\"traceId\":\"" + trace + "\",\"kind\":3,\"attributes\":[{\"key\":\"db.system\",\"value\":{\"stringValue\":\"h2\"}}]}";
@@ -324,5 +328,45 @@ class AngioCliTest {
         assertTrue(stderr().contains("map: run 20261124-144338-4d7902 (measure) on POST /checkout: 3 method(s), 1 datastore(s) measured;"
                 + " unmatched spans by kind: CLIENT 4, INTERNAL 4"), stderr());
         assertFalse(text.contains("SQLCANARY") || stderr().contains("SQLCANARY"));
+    }
+
+    @Test
+    void stepupMapsEveryLevelOntoTheGraph() throws Exception {
+        assertEquals(Cli.OK, stepup("--levels", "1,3", "--duration", "300ms", "--warmup", "0s"), stderr());
+        Path parent;
+        try (Stream<Path> s = Files.list(paths.stepups())) {
+            parent = s.findFirst().orElseThrow();
+        }
+        String id = parent.getFileName().toString();
+        JsonNode j = new ObjectMapper().readTree(parent.resolve("stepup-summary.json").toFile());
+        for (JsonNode l : j.get("levels")) {
+            assertTrue(l.get("mapped").asBoolean(), l.toString());
+            assertTrue(l.get("mapReason").isNull(), l.toString());
+        }
+        assertTrue(stderr().contains("stepup: users-001 mapped onto the graph"), stderr());
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> runs = (List<Map<String, Object>>) RunQueries.runs(graph).get("runs");
+        assertEquals(List.of(id + "-users-001", id + "-users-003"), runs.stream().map(r -> r.get("id")).sorted().toList());
+        for (Map<String, Object> r : runs) {
+            assertEquals("stepup-level", r.get("kind"));
+            assertEquals("POST /checkout", r.get("endpoint"));
+        }
+        assertEquals(List.of(1L, 3L), runs.stream().map(r -> (Long) r.get("users")).sorted().toList());
+    }
+
+    @Test
+    void aLevelThatCannotBeMappedStillCompletesTheStepup() throws Exception {
+        writeTraces = false;
+        byte[] before = Files.readAllBytes(graph);
+        assertEquals(Cli.OK, stepup("--levels", "2", "--duration", "300ms", "--warmup", "0s"), stderr());
+        Path parent;
+        try (Stream<Path> s = Files.list(paths.stepups())) {
+            parent = s.findFirst().orElseThrow();
+        }
+        JsonNode level = new ObjectMapper().readTree(parent.resolve("stepup-summary.json").toFile()).get("levels").get(0);
+        assertFalse(level.get("mapped").asBoolean());
+        assertEquals("the level has no traced requests", level.get("mapReason").asText());
+        assertTrue(stderr().contains("stepup: users-002 not mapped: the level has no traced requests"), stderr());
+        org.junit.jupiter.api.Assertions.assertArrayEquals(before, Files.readAllBytes(graph), "the graph is untouched");
     }
 }

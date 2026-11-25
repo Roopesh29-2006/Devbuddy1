@@ -15,7 +15,9 @@ public record CliOptions(Path repoPath, Path out, Path graph, Limits limits) {
                     + " [--max-marker-bytes N]\n"
                     + "       devbuddy-runner ask <graph.rl> uses|needs|impacted-by <NAME>\n"
                     + "       devbuddy-runner ask <graph.rl> trace <METHOD> <PATH>\n"
-                    + "       devbuddy-runner angio aim|measure|verify-agent ... (run 'angio' alone for details)";
+                    + "       devbuddy-runner ask <graph.rl> runs\n"
+                    + "       devbuddy-runner ask <graph.rl> hotspots <METHOD> <PATH> [--run <id>|latest]\n"
+                    + "       devbuddy-runner angio aim|measure|stepup|map|verify-agent ... (run 'angio' alone for details)";
 
     public static final class UsageException extends Exception {
         public UsageException(String message) {

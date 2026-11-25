@@ -1,4 +1,4 @@
-# DevBuddy runner — `scan`, `ask` and `angio` (Builds 2B-0a, 2B-0b-1, 2B-0b-2, 2B-0c, 2B-1a, 2B-1b-1)
+# DevBuddy runner — `scan`, `ask` and `angio` (Builds 2B-0a, 2B-0b-1, 2B-0b-2, 2B-0c, 2B-1a, 2B-1b-1, 2B-1b-2)
 
 > **Quick start: run the angiogram demo.** See [Demo, end to end](#demo-end-to-end-windows-powershell):
 > scan the QuickCart demo, start it with `tools\angio\start-demo.ps1` (H2, or `-Db postgres`
@@ -20,7 +20,9 @@ java -jar runner/target/devbuddy-runner.jar scan <repoPath> [--out facts.json] [
         [--max-depth N] [--max-files N] [--max-marker-bytes N]
 java -jar runner/target/devbuddy-runner.jar ask <graph.rl> uses|needs|impacted-by <NAME>
 java -jar runner/target/devbuddy-runner.jar ask <graph.rl> trace <METHOD> <PATH>
-java -jar runner/target/devbuddy-runner.jar angio aim|measure|stepup|verify-agent ...   (see "angio" below)
+java -jar runner/target/devbuddy-runner.jar ask <graph.rl> runs
+java -jar runner/target/devbuddy-runner.jar ask <graph.rl> hotspots <METHOD> <PATH> [--run <id>|latest]
+java -jar runner/target/devbuddy-runner.jar angio aim|measure|stepup|map|verify-agent ...   (see "angio" below)
 ```
 
 Without `--out`, the JSON goes to stdout. A one-line summary and warning codes go to stderr.
@@ -250,12 +252,16 @@ Spring type names match by simple name. When the fully qualified name is known i
 
 `ask <graph.rl> <question> [args]` answers deterministically (no AI) from a graph written by `scan --graph`. It opens the file read-only, never writes it, and prints JSON on stdout.
 
+**Who writes the graph file:** `scan --graph` creates it; `angio map` and `angio stepup` add measured runs to it (temp copy + atomic replace, see "Measurements on the map"); `ask`, `angio aim` and `angio measure` only read it.
+
 | Question | Answers |
 |---|---|
 | `uses <KIND>` | endpoints whose handler reaches a Datastore or ExternalService of that kind |
 | `needs <SETTING>` | endpoints whose handler reaches a method that NEEDS the setting |
 | `trace <METHOD> <PATH>` | every method, datastore, external service and setting reachable from that endpoint (path as in facts.json, e.g. `/api/orders/{id}`) |
 | `impacted-by <KIND or SETTING>` | `uses` and `needs` together, worded "what breaks if X fails" |
+| `runs` | every mapped run, oldest first: id, kind, endpoint, users, avgMs, p95Ms, tracedRequests (see "Measurements on the map") |
+| `hotspots <METHOD> <PATH> [--run <id>\|latest]` | where that endpoint's time went in one run (default: the latest by start time) |
 
 - **Paths:** fixed Cypher with bound parameters: `allShortestPaths((e)-[:HANDLED_BY|CALLS*1..26]->(m))`, then the `USES`/`NEEDS` edge. Only endpoints have `HANDLED_BY` and nothing points at them, so this is HANDLED_BY then CALLS*0..25. The engine stops on cycles.
 - **One answer per (endpoint, target):** the shortest path, then the one whose weakest certainty is strongest, then node-key order.
@@ -268,7 +274,7 @@ Spring type names match by simple name. When the fully qualified name is known i
 ## `angio` (2B-1a): measure one endpoint under load
 
 The "angiogram" sends virtual users to an app running **on this machine** and measures where the
-time goes. This step only measures. Mapping the measurements onto graph nodes comes later.
+time goes. `angio map` (2B-1b-2) then puts the measurements onto the graph; see "Measurements on the map".
 
 ```
 powershell -ExecutionPolicy Bypass -File tools\angio\fetch-agent.ps1        # once: download + verify the agent
@@ -278,6 +284,7 @@ java -jar runner\target\devbuddy-runner.jar angio measure --graph <g.rl> --endpo
 java -jar runner\target\devbuddy-runner.jar angio stepup --graph <g.rl> --endpoint "POST /checkout" \
         --base-url http://localhost:8080 --levels 10,25,50,100,200 --duration 30s [--warmup 10s] [--ramp-up 5s] \
         [--body <json> | --body-file <f>]
+java -jar runner\target\devbuddy-runner.jar angio map --graph <g.rl> --run <run folder>
 java -jar runner\target\devbuddy-runner.jar angio verify-agent [<agent.jar>]
 ```
 
@@ -362,7 +369,10 @@ java -jar runner\target\devbuddy-runner.jar angio verify-agent [<agent.jar>]
   3. Runs a `measure` at each level in order, into
      `%LOCALAPPDATA%\DevBuddy\angio\stepups\<yyyyMMdd-HHmmss>-<6 hex>\users-010\` (and so on),
      each with `load-summary.json` and `traces.jsonl`, as `measure` writes them.
-  4. Writes `stepup-summary.json` next to the level folders and prints the result.
+  4. Maps each level onto the graph right after it is measured (as `angio map`, kind
+     `stepup-level`). A level that cannot be mapped never stops the step-up: its entry in
+     `stepup-summary.json` gets `mapped: false` and a fixed `mapReason`.
+  5. Writes `stepup-summary.json` next to the level folders and prints the result.
   - **Breaking point rule** (printed with the reason): the first level where the slowest 5% (p95)
     is more than 2x the first level's p95, or where errors are at least 1% of requests. Errors on
     the first level count too. A level where no request finished is a breaking point. If no
@@ -386,8 +396,83 @@ java -jar runner\target\devbuddy-runner.jar angio verify-agent [<agent.jar>]
   yet.
 - **Exit codes:** 0 ok (a step-up with a breaking point is still 0), 2 usage (including
   `--levels` that aren't comma-separated whole numbers), 3 graph missing or unreadable, 4 data
-  folder not writable, 5 refused (loopback rule, caps, level rules, the 30-minute step-up limit,
-  agent check, unknown endpoint, path variables), 1 unexpected.
+  folder (or, for `map`, the graph file) not writable, 5 refused (loopback rule, caps, level rules,
+  the 30-minute step-up limit, agent check, unknown endpoint, path variables, a `--run` folder
+  outside the data folder), 1 unexpected.
+
+## Measurements on the map (2B-1b-2): `angio map`, `ask runs`, `ask hotspots`
+
+`angio map --graph <g.rl> --run <run folder>` reads a run folder (`load-summary.json` +
+`traces.jsonl`), matches every span of the endpoint's sampled requests to a graph node, and stores
+the result **beside** the code graph. Existing nodes, edges and their evidence are never changed.
+Nothing is deleted except an earlier copy of the same run.
+
+- **Which folders:** a measure run folder directly in `...\angio\runs\`, or a level folder
+  (`users-NNN`) of a step-up in `...\angio\stepups\<id>\`. No part of the way may be a link or
+  junction (exit 5 otherwise). The **run id is the folder name only** (a step-up level:
+  `<stepup folder>-users-050`); no path, user name or host name is ever stored.
+- **Span allowlist (`SpanMatcher.read`):** trace/span/parent id, kind, start/end time,
+  `http.request.method`/`http.method`, `http.route`/`url.path`/`http.target`, `code.namespace`,
+  `code.function`, `code.function.name`, `db.system`/`db.system.name`. Nothing else is read: not
+  the span name, `db.statement`, `server.address`, `db.connection_string`, `db.user`,
+  `process.command_line` or `host.name`.
+- **Matching:**
+  - The endpoint's SERVER span (method + route) -> its `Endpoint`.
+  - Spans with a db system -> a `Datastore`, through a fixed table (`postgresql`, `h2`, `mysql`,
+    `mariadb`, `mongodb`, `redis`). An unknown system is unmatched.
+  - Spans with code attributes (dyed methods and the agent's Spring Data spans, old or new
+    attribute names) -> the `Method` with that class and name. When several overloads share the
+    name, the first by key is used and the match is marked `"by-name"`.
+  - Everything else is unmatched, counted by span **kind** only (never by name).
+- **Numbers (`RunMetrics`):** per trace, the tree under the endpoint's SERVER span that started in
+  the run's window.
+  - Total = a span's duration. Self = its duration minus the merged time of its direct children
+    (clipped, never below 0).
+  - Spans not reachable from the root count as unmatched.
+  - Sums per node are divided by the traced requests. `selfShare` = self time / the endpoint's
+    server time.
+  - Endpoint + nodes + unmatched shares add up to about 100% (exactly, for sequential spans).
+- **Stored shape.** The store version stays 1; `ask trace|uses|needs` and `aim` give the same
+  answers after a mapping.
+
+| Element | Properties |
+|---|---|
+| `Run` node | `id`, `kind` (`measure`\|`stepup-level`), `users`, `durationSeconds`, `startedAt`, `sampleRatio`, `tracedRequests`, `requests`, `avgMs`, `p95Ms`, `errors`, `agentVersion`, `unmatchedShare`, `unmatchedByKind` (JSON, kind -> share), `rule` |
+| `(Run)-[:RAN_AGAINST]->(Endpoint)` | `selfMsPerRequest`, `selfShare` (the request outside every traced call) |
+| `(Run)-[:MEASURED]->(Method)` | `callsPerRequest`, `totalMsPerRequest`, `selfMsPerRequest`, `selfShare`, `spanCount`, `match` (`exact`\|`by-name`) |
+| `(Run)-[:OBSERVED_DATASTORE]->(Datastore)` | `callsPerRequest`, `selfMsPerRequest`, `selfShare`. A datastore the run did not hit gets no edge ("possible, not seen in this run") |
+
+  Every new edge has `rule: "angio-measured"` and `evidence`
+  `{"rule":"angio-measured","runId":..,"samples":<traced requests>}`.
+- **Writing:**
+  - The `.rl` file is copied to `.<name>.<random>.tmp.rl` next to it.
+  - The run is written in one transaction. It first removes that run id's own Run node and
+    edges, so mapping twice never duplicates.
+  - The copy then replaces the original atomically. On any failure the temp file is removed and
+    the original is untouched.
+  - **On Windows the replace fails while another program (for example a running `ask`) has the
+    graph open.** `map` then exits 4 with "another program may have it open (close it and try
+    again). The graph was not changed".
+- **`ask <g> hotspots`** prints JSON on stdout and the plain-English summary on stderr. Every
+  number in it is a stored property. Lines are ranked by self time (the real culprit). A method's
+  datastores come from its `USES` edges, tagged with whether this run observed them.
+
+Real output (the demo, the 2026-11-24 step-up's 50-user level, graph from a fresh `scan`):
+
+```
+Where checkout time goes (50 users, Postgres, based on 38 sampled checkouts):
+  1. CheckoutController.checkout: 1 call per checkout, 80% of the time on its own (647 ms per checkout including what it calls)
+  2. Postgres (database calls): 53 calls per checkout, 19% of the time
+  3. CartItemRepository.findById: 50 calls per checkout, 1% of the time on its own (110 ms per checkout including what it calls) -> H2 (possible, not seen in this run), Postgres (observed)
+  ...
+Unmatched: 0%.
+Database: the map said possibly H2 or POSTGRESQL; this run observed POSTGRESQL.
+```
+
+For the controller, "on its own" is the time inside its span but outside the
+`CheckoutService.checkout` span. That includes Spring's transaction proxy around the service
+(getting a connection, the commit). At 50 users this is probably connection-pool wait, but that
+is a hypothesis, not yet measured (see later-list item 13).
 
 ### Demo, end to end (Windows, PowerShell)
 
@@ -407,6 +492,11 @@ java -jar runner\target\devbuddy-runner.jar angio measure --graph $env:LOCALAPPD
 java -jar runner\target\devbuddy-runner.jar angio stepup --graph $env:LOCALAPPDATA\DevBuddy\graphs\quickcart-demo.rl `
     --endpoint "POST /checkout" --base-url http://localhost:8080 --levels 10,25,50,100,200 --duration 30s `
     --body-file $env:LOCALAPPDATA\DevBuddy\body.json
+# put a measure run on the map (the folder measure printed; stepup maps its levels itself):
+java -jar runner\target\devbuddy-runner.jar angio map --graph $env:LOCALAPPDATA\DevBuddy\graphs\quickcart-demo.rl `
+    --run $env:LOCALAPPDATA\DevBuddy\angio\runs\<run folder>
+java -jar runner\target\devbuddy-runner.jar ask $env:LOCALAPPDATA\DevBuddy\graphs\quickcart-demo.rl runs
+java -jar runner\target\devbuddy-runner.jar ask $env:LOCALAPPDATA\DevBuddy\graphs\quickcart-demo.rl hotspots POST /checkout
 ```
 
 `body.json` lives in the DevBuddy data folder, not in the repository.

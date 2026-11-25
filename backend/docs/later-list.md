@@ -61,3 +61,27 @@ Improvements that are wanted but not scheduled. Security items live in
 12. **A pre-existing flaky test.** `LoadGeneratorTest.connectionFailuresAreIoErrors` failed once
     in the full suite (`requests() > 0` was false) and passed 3 of 3 runs on its own.
     Investigate (Windows connection-refused timing, or port reuse after `server.stop(0)`).
+
+## Runner angiogram: measurements on the map (Build 2B-1b-2)
+
+13. **Measure the transaction boundary.** In the demo, most of a checkout's time is the
+    controller's own time: inside `CheckoutController.checkout` but outside the
+    `CheckoutService.checkout` span (80% on Postgres at 50 users, 69-71% on H2). That gap
+    includes Spring's `@Transactional` proxy (getting a connection, the commit). Our hypothesis is
+    Hikari connection-pool wait (default pool 10, 50 users), but it is not measured. Options:
+    enable the agent's Hikari/JDBC pool instrumentation or metrics for the run, or dye
+    `TransactionInterceptor.invoke`. Then the map can say "waiting for a database connection".
+14. **Overloads are matched by name to the first key.** The agent reports method names only, so
+    `price(int)` and `price(long)` both land on the first overload (`match: "by-name"`). A
+    `code.lineno` from the agent, if allowlisted later, could pick the right one.
+15. **Recursive methods count their time twice in `totalMsPerRequest`.** A span whose ancestor is
+    the same method adds its duration again. Self time is correct. Fix: skip the total of a span
+    whose ancestor matched the same node.
+16. **Orphan spans are counted against the endpoint's time.** A span whose parent is not in the
+    trace is unmatched, and its self time goes into the unmatched share even though it may run
+    outside the request's server span (async work). None appeared in the demo runs. If they do,
+    report them apart and keep them out of the share.
+17. **Ranking colors in a UI.** `selfShare` is stored for every node per run, ready for a heat
+    color on the graph view. Nothing draws it yet.
+18. **Datastore detection (item 9) can now use the observed edge.** `OBSERVED_DATASTORE` says
+    which datastore a run really hit. Item 9's profile-aware rule could prefer it when one exists.

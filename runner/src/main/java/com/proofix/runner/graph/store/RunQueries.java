@@ -295,9 +295,10 @@ public final class RunQueries {
         return DISPLAY.getOrDefault(kind, kind);
     }
 
-    private static String calls(Object perRequest, String per) {
-        double v = num(perRequest);
-        String n = v == Math.rint(v) ? String.format(Locale.ROOT, "%.0f", v) : String.format(Locale.ROOT, "%.1f", v);
+    /** "53 calls per checkout" (one decimal only when it is not a whole number at that precision). */
+    static String calls(Object perRequest, String per) {
+        String n = String.format(Locale.ROOT, "%.1f", num(perRequest));
+        if (n.endsWith(".0")) n = n.substring(0, n.length() - 2);
         return n + (n.equals("1") ? " call per " : " calls per ") + per;
     }
 
@@ -308,7 +309,9 @@ public final class RunQueries {
     }
 
     static String ms(Object ms) {
-        return PlainSummary.time(Math.round(num(ms) * 1e6));
+        double v = num(ms);
+        if (v > 0 && v < 0.05) return "<0.1 ms";
+        return PlainSummary.time(Math.round(v * 1e6));
     }
 
     private static double num(Object o) {

@@ -223,3 +223,27 @@ rule currently covers only `.properties`, `.yml/.yaml`, `.json` and `.env`.
     `postgres:18.7-alpine3.24@sha256:0115267a...`. Security fixes in newer 18.x images arrive
     only when someone re-checks with `docker buildx imagetools inspect` and updates the tag and
     the digest together. Re-check before each demo-related release.
+
+## Runner angiogram: measurements on the map (Build 2B-1b-2, `angio map`)
+
+28. **The graph file now holds measurements and may be committed.** Only allowlisted fields are
+    stored. Run id = folder name (checked against `\d{8}-\d{6}-[0-9a-f]{6}(-users-\d{3})?`), kind,
+    counts, times, shares, the agent version and unmatched shares by span kind. No paths, host
+    names, SQL text, span names, user names or command lines. `SpanMatcher.read` never reads other
+    attributes (`forbiddenAttributesNeverReachTheRecord`, and
+    `forbiddenAttributeValuesReachNeitherTheGraphNorTheOutput` with canaries in SQL, host, user,
+    user agent and command line). Timing data can still reveal how a system is built and how
+    fast it is: treat a committed graph with runs as you would a benchmark result.
+29. **`angio map` writes next to the graph file.** It creates a temp copy in the graph's folder
+    and replaces the original. The graph path is the user's choice, as for `scan --graph`. The
+    run folder must be inside the DevBuddy data folder, with no links or junctions on the way
+    (`aLinkedRunFolderIsRefused`; on Windows machines without symlink rights that test is
+    skipped).
+30. **A replace failure keeps the original.** If another process holds the file (Windows), the
+    move fails, the temp copy is deleted, and the message carries no path or graph content
+    (`aFailedReplaceLeavesTheOriginalAndNoTempFile`, `aGraphOpenElsewhereIsEitherReplacedOrLeftUntouched`).
+31. **`load-summary.json` is trusted for the fixed fields only.** It is capped at 1 MB. Only
+    endpoint, users, duration, start time, requests, errors, latency avg/p95, sample ratio and
+    agent version are read. `baseUrl` is never copied. A hand-edited summary can still store
+    wrong numbers (not a confidentiality risk). The start time and agent version are pattern-
+    checked before storing.

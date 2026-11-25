@@ -302,6 +302,8 @@ final class AngioCommand {
 
         List<StepUp.Level> measured = new ArrayList<>();
         List<String> folders = new ArrayList<>();
+        List<String> notMapped = new ArrayList<>(); // per level: null = mapped, else the fixed reason
+        Path graph = Path.of(need(o, "graph"));
         StepUp.EarlyStop stop = null;
         for (LoadGenerator.Spec s : specs) {
             err.println("stepup: " + s.users() + " user(s) for " + PlainSummary.duration(duration) + " against "
@@ -310,14 +312,17 @@ final class AngioCommand {
             Measured r = measureLevel(s, aim, live, started -> Files.createDirectory(parent.resolve(folder)));
             measured.add(r.level());
             folders.add(folder);
+            String reason = mapLevel(graph, r.dir(), p);
+            notMapped.add(reason);
+            err.println("stepup: " + folder + (reason == null ? " mapped onto the graph" : " not mapped: " + reason));
             stop = StepUp.earlyStop(measured, levels);
             if (stop != null) break;
         }
 
         StepUp.BreakingPoint bp = StepUp.breakingPoint(measured);
         String text = StepUp.text(aim.path(), duration, measured, bp, stop);
-        Map<String, Object> json = stepupJson(base, aim, levels, duration, ramp, warmup, warmResult, measured, folders, bp,
-                stop, text);
+        Map<String, Object> json = stepupJson(base, aim, levels, duration, ramp, warmup, warmResult, measured, folders,
+                notMapped, bp, stop, text);
         writeAtomically(parent.resolve("stepup-summary.json"), FactsWriter.toBytesInOrder(json));
         out.println(text);
         err.println("stepup: folder " + parent);
@@ -326,7 +331,7 @@ final class AngioCommand {
 
     private static Map<String, Object> stepupJson(String baseUrl, DyeAim.Aim aim, List<Integer> levels, Duration duration,
                                                   Duration ramp, Duration warmup, LoadGenerator.Result warm,
-                                                  List<StepUp.Level> measured, List<String> folders,
+                                                  List<StepUp.Level> measured, List<String> folders, List<String> notMapped,
                                                   StepUp.BreakingPoint bp, StepUp.EarlyStop stop, String text) {
         Map<String, Object> j = new LinkedHashMap<>();
         j.put("schemaVersion", 1);
@@ -355,6 +360,8 @@ final class AngioCommand {
             m.put("tracedRequests", l.trace().tracedRequests());
             m.put("dbCallsPerRequestAvg", round(l.trace().dbCallsAvg()));
             m.put("stoppedAtRequestCap", l.load().stoppedAtRequestCap());
+            m.put("mapped", notMapped.get(i) == null);
+            m.put("mapReason", notMapped.get(i));
             ls.add(m);
         }
         j.put("levels", ls);
@@ -383,6 +390,27 @@ final class AngioCommand {
         j.put("agentVersion", OtelAgent.VERSION);
         j.put("summary", text);
         return j;
+    }
+
+    /**
+     * Maps one step-up level onto the graph. A failure never stops the step-up: it returns a
+     * fixed reason (no graph content, no path) and the level is recorded as {@code mapped: false}.
+     */
+    static String mapLevel(Path graph, Path levelDir, AngioPaths p) {
+        try {
+            RunMapper.map(graph, levelDir, p);
+            return null;
+        } catch (RunStore.WriteException e) {
+            return "the graph file could not be replaced (another program may have it open)";
+        } catch (GraphStore.GraphStoreException e) {
+            return "the graph could not be read";
+        } catch (DyeAim.AimException e) {
+            return "the endpoint is not in the graph";
+        } catch (AngioException e) {
+            return e.getMessage().contains("no traced requests") ? "the level has no traced requests" : "the level's run folder could not be read";
+        } catch (RuntimeException e) {
+            return "mapping failed unexpectedly";
+        }
     }
 
     /** "10,25,50": whole numbers only; the caps are checked by {@link StepUp#checkLevels}. */
