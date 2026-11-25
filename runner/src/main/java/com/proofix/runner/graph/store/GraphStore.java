@@ -46,7 +46,7 @@ public final class GraphStore {
     private static final SecureRandom RANDOM = new SecureRandom();
 
     /** Fixed-text failure; never carries graph content or Relate messages. */
-    public static final class GraphStoreException extends Exception {
+    public static class GraphStoreException extends Exception {
         public GraphStoreException(String message) {
             super(message);
         }

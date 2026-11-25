@@ -6,11 +6,15 @@ import com.proofix.runner.angio.AngioPaths;
 import com.proofix.runner.angio.LoadGenerator;
 import com.proofix.runner.angio.OtelAgent;
 import com.proofix.runner.angio.PlainSummary;
+import com.proofix.runner.angio.RunMapper;
 import com.proofix.runner.angio.StepUp;
 import com.proofix.runner.angio.TraceFile;
 import com.proofix.runner.facts.FactsWriter;
 import com.proofix.runner.graph.store.DyeAim;
+import com.proofix.runner.graph.store.GraphQueries;
 import com.proofix.runner.graph.store.GraphStore;
+import com.proofix.runner.graph.store.RunQueries;
+import com.proofix.runner.graph.store.RunStore;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -51,11 +55,19 @@ import java.util.regex.Pattern;
  *   --levels 10,25,50,100,200 --duration 30s [--warmup 10s] [--ramp-up 5s] [--body | --body-file]}
  *   runs a warm-up once, then a measure at each level in order (same rules and caps), saves one
  *   folder per level and {@code stepup-summary.json}, and prints the breaking point.</li>
+ *   <li>{@code map --graph g.rl --run <run folder>} puts a measure run (or a step-up level
+ *   folder) onto the graph as a Run node beside the code graph and prints where the time went.
+ *   {@code stepup} maps every level the same way by itself.</li>
  *   <li>{@code verify-agent [jar]} checks the agent jar against the pins.</li>
  * </ul>
- * Writes only below the DevBuddy data folder; the graph is opened read-only; no process is
- * started. Exit codes: 0 ok, 2 usage, 3 graph unreadable, 4 output unwritable, 5 refused
- * (loopback rule, caps, agent check, unknown endpoint), 1 unexpected failure.
+ * Writes run folders only below the DevBuddy data folder; no process is started. The graph:
+ * {@code scan} creates it; {@code map} and {@code stepup} write to it (a temp copy next to it,
+ * then an atomic replace; if the replace fails, for example because another program has the
+ * file open on Windows, the command fails with a clear message and the original is untouched);
+ * {@code aim}, {@code measure} and {@code ask} only read it. Existing code-graph nodes and edges
+ * are never changed. Exit codes: 0 ok, 2 usage, 3 graph unreadable, 4 output (or graph)
+ * unwritable, 5 refused (loopback rule, caps, agent check, unknown endpoint, run folder outside
+ * the data folder), 1 unexpected failure.
  */
 final class AngioCommand {
     private AngioCommand() {}
@@ -70,6 +82,7 @@ final class AngioCommand {
                     + "       devbuddy-runner angio stepup --graph <g.rl> --endpoint \"<METHOD> <PATH>\" --base-url <url>"
                     + " --levels 10,25,50,100,200 --duration 30s [--warmup 10s] [--ramp-up 5s]"
                     + " [--body <json> | --body-file <file>]\n"
+                    + "       devbuddy-runner angio map --graph <g.rl> --run <run folder>\n"
                     + "       devbuddy-runner angio verify-agent [<agent.jar>]";
 
     /** How long to wait for the agent's last export after the load stops. */
@@ -104,6 +117,7 @@ final class AngioCommand {
                 case "aim" -> aim(options(args), p, out, err);
                 case "measure" -> measure(options(args), p, out, err);
                 case "stepup" -> stepup(options(args), p, out, err);
+                case "map" -> map(options(args), p, out, err);
                 case "verify-agent" -> verifyAgent(args, p, out, err);
                 default -> throw new Usage("unknown angio command");
             };
@@ -111,9 +125,12 @@ final class AngioCommand {
             err.println("error: " + e.getMessage());
             err.println(USAGE);
             return Cli.USAGE_ERROR;
-        } catch (DyeAim.AimException | AngioException e) {
+        } catch (DyeAim.AimException | AngioException | GraphQueries.QuestionException e) {
             err.println("error: " + e.getMessage());
             return REFUSED;
+        } catch (RunStore.WriteException e) {
+            err.println("error: " + e.getMessage());
+            return Cli.OUTPUT_UNWRITABLE;
         } catch (GraphStore.GraphStoreException e) {
             err.println("error: " + e.getMessage());
             return GRAPH_UNREADABLE;
@@ -146,6 +163,33 @@ final class AngioCommand {
         }
         err.println("aim: agent config " + p.agentConfig());
         return Cli.OK;
+    }
+
+    // --- map --------------------------------------------------------------------------------
+
+    private static int map(Map<String, String> o, AngioPaths p, PrintStream out, PrintStream err)
+            throws Usage, DyeAim.AimException, GraphStore.GraphStoreException, AngioException, GraphQueries.QuestionException {
+        only(o, "graph", "run");
+        Path graph = Path.of(need(o, "graph"));
+        RunMapper.Mapped r = RunMapper.map(graph, Path.of(need(o, "run")), p);
+        Map<String, Object> hot = RunQueries.hotspots(graph, r.method(), r.path(), r.run().id());
+        out.println(hot.get("summary"));
+        err.println(mapLine(r));
+        return Cli.OK;
+    }
+
+    /** The console line after a mapping: what was stored and the unmatched spans by kind (counts). */
+    static String mapLine(RunMapper.Mapped r) {
+        StringBuilder s = new StringBuilder("map: run ").append(r.run().id()).append(" (").append(r.run().kind()).append(") on ")
+                .append(r.method()).append(' ').append(r.path()).append(": ").append(r.run().measured().size()).append(" method(s), ")
+                .append(r.run().observed().size()).append(" datastore(s) measured");
+        List<String> kinds = new ArrayList<>();
+        r.metrics().unmatchedSpansByKind().forEach((k, v) -> kinds.add(k + " " + v));
+        s.append("; unmatched spans by kind: ").append(kinds.isEmpty() ? "none" : String.join(", ", kinds));
+        if (r.metrics().orphanSpans() > 0) s.append(" (").append(r.metrics().orphanSpans()).append(" without a parent in the request)");
+        if (r.metrics().badLines() > 0) s.append("; ").append(r.metrics().badLines()).append(" unreadable trace line(s) skipped");
+        if (r.metrics().untrackedSpans() > 0) s.append("; ").append(r.metrics().untrackedSpans()).append(" span(s) over the memory bound skipped");
+        return s.toString();
     }
 
     // --- verify-agent -----------------------------------------------------------------------
@@ -258,6 +302,8 @@ final class AngioCommand {
 
         List<StepUp.Level> measured = new ArrayList<>();
         List<String> folders = new ArrayList<>();
+        List<String> notMapped = new ArrayList<>(); // per level: null = mapped, else the fixed reason
+        Path graph = Path.of(need(o, "graph"));
         StepUp.EarlyStop stop = null;
         for (LoadGenerator.Spec s : specs) {
             err.println("stepup: " + s.users() + " user(s) for " + PlainSummary.duration(duration) + " against "
@@ -266,14 +312,17 @@ final class AngioCommand {
             Measured r = measureLevel(s, aim, live, started -> Files.createDirectory(parent.resolve(folder)));
             measured.add(r.level());
             folders.add(folder);
+            String reason = mapLevel(graph, r.dir(), p);
+            notMapped.add(reason);
+            err.println("stepup: " + folder + (reason == null ? " mapped onto the graph" : " not mapped: " + reason));
             stop = StepUp.earlyStop(measured, levels);
             if (stop != null) break;
         }
 
         StepUp.BreakingPoint bp = StepUp.breakingPoint(measured);
         String text = StepUp.text(aim.path(), duration, measured, bp, stop);
-        Map<String, Object> json = stepupJson(base, aim, levels, duration, ramp, warmup, warmResult, measured, folders, bp,
-                stop, text);
+        Map<String, Object> json = stepupJson(base, aim, levels, duration, ramp, warmup, warmResult, measured, folders,
+                notMapped, bp, stop, text);
         writeAtomically(parent.resolve("stepup-summary.json"), FactsWriter.toBytesInOrder(json));
         out.println(text);
         err.println("stepup: folder " + parent);
@@ -282,7 +331,7 @@ final class AngioCommand {
 
     private static Map<String, Object> stepupJson(String baseUrl, DyeAim.Aim aim, List<Integer> levels, Duration duration,
                                                   Duration ramp, Duration warmup, LoadGenerator.Result warm,
-                                                  List<StepUp.Level> measured, List<String> folders,
+                                                  List<StepUp.Level> measured, List<String> folders, List<String> notMapped,
                                                   StepUp.BreakingPoint bp, StepUp.EarlyStop stop, String text) {
         Map<String, Object> j = new LinkedHashMap<>();
         j.put("schemaVersion", 1);
@@ -311,6 +360,8 @@ final class AngioCommand {
             m.put("tracedRequests", l.trace().tracedRequests());
             m.put("dbCallsPerRequestAvg", round(l.trace().dbCallsAvg()));
             m.put("stoppedAtRequestCap", l.load().stoppedAtRequestCap());
+            m.put("mapped", notMapped.get(i) == null);
+            m.put("mapReason", notMapped.get(i));
             ls.add(m);
         }
         j.put("levels", ls);
@@ -339,6 +390,27 @@ final class AngioCommand {
         j.put("agentVersion", OtelAgent.VERSION);
         j.put("summary", text);
         return j;
+    }
+
+    /**
+     * Maps one step-up level onto the graph. A failure never stops the step-up: it returns a
+     * fixed reason (no graph content, no path) and the level is recorded as {@code mapped: false}.
+     */
+    static String mapLevel(Path graph, Path levelDir, AngioPaths p) {
+        try {
+            RunMapper.map(graph, levelDir, p);
+            return null;
+        } catch (RunStore.WriteException e) {
+            return "the graph file could not be replaced (another program may have it open)";
+        } catch (GraphStore.GraphStoreException e) {
+            return "the graph could not be read";
+        } catch (DyeAim.AimException e) {
+            return "the endpoint is not in the graph";
+        } catch (AngioException e) {
+            return e.getMessage().contains("no traced requests") ? "the level has no traced requests" : "the level's run folder could not be read";
+        } catch (RuntimeException e) {
+            return "mapping failed unexpectedly";
+        }
     }
 
     /** "10,25,50": whole numbers only; the caps are checked by {@link StepUp#checkLevels}. */

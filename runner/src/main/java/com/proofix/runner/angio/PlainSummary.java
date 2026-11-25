@@ -70,7 +70,7 @@ public final class PlainSummary {
     }
 
     /** The last literal path segment as a word ("/api/checkout" -> "checkout"), else "the endpoint". */
-    static String noun(String path) {
+    public static String noun(String path) {
         String[] parts = path.split("/");
         for (int i = parts.length - 1; i >= 0; i--) {
             String p = parts[i];
@@ -81,7 +81,7 @@ public final class PlainSummary {
         return "the endpoint";
     }
 
-    static String time(long nanos) {
+    public static String time(long nanos) {
         double ms = nanos / 1e6;
         if (ms < 9.95) return String.format(Locale.ROOT, "%.1f ms", ms);
         if (ms < 999.5) return String.format(Locale.ROOT, "%.0f ms", ms);
