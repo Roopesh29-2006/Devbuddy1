@@ -116,7 +116,7 @@ class AskRunsTest {
         assertEquals(7.5, repo.get("totalMsPerRequest").asDouble());
         assertEquals("exact", repo.get("match").asText());
         assertEquals("[{\"kind\":\"H2\",\"observedInRun\":false},{\"kind\":\"POSTGRESQL\",\"observedInRun\":true}]", repo.get("uses").toString());
-        assertEquals("[{\"certainty\":\"POSSIBLE\",\"kind\":\"H2\"},{\"certainty\":\"POSSIBLE\",\"kind\":\"POSTGRESQL\"}]",
+        assertEquals("[{\"kind\":\"H2\",\"certainty\":\"POSSIBLE\"},{\"kind\":\"POSTGRESQL\",\"certainty\":\"POSSIBLE\"}]",
                 j.get("mapDatastores").toString());
         assertEquals(List.of("POSTGRESQL"), List.of(j.get("observedDatastores").get(0).asText()));
         String t = text();

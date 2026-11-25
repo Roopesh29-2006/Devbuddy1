@@ -171,7 +171,7 @@ public final class RunQueries {
                 }
                 List<Map<String, Object>> stores = new ArrayList<>();
                 for (String kind : usesByMethod.getOrDefault((String) row.get(1), List.of()).stream().sorted().toList()) {
-                    stores.add(Map.of("kind", kind, "observedInRun", observedKinds.contains(kind)));
+                    stores.add(ordered("kind", kind, "observedInRun", observedKinds.contains(kind)));
                 }
                 h.put("uses", stores);
                 hot.add(h);
@@ -199,7 +199,7 @@ public final class RunQueries {
             best.merge((String) row.get(0), cert, (a, b) -> a == Certainty.CERTAIN || b == Certainty.CERTAIN ? Certainty.CERTAIN : a);
         }
         List<Map<String, Object>> out = new ArrayList<>();
-        best.forEach((k, v) -> out.add(Map.of("kind", k, "certainty", v.name())));
+        best.forEach((k, v) -> out.add(ordered("kind", k, "certainty", v.name())));
         return out;
     }
 
@@ -285,6 +285,14 @@ public final class RunQueries {
         s.append("; this run ").append(observed.isEmpty() ? "observed no database calls" : "observed " + String.join(" and ", observed))
                 .append('.');
         return s.toString();
+    }
+
+    /** A two-entry map in this key order (Map.of has no stable order, and the JSON must be deterministic). */
+    private static Map<String, Object> ordered(String k1, Object v1, String k2, Object v2) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put(k1, v1);
+        m.put(k2, v2);
+        return m;
     }
 
     private static String plural(String noun) {
