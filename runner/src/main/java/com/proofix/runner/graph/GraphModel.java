@@ -24,11 +24,13 @@ public record GraphModel(List<Node> nodes, List<Edge> edges, int unresolvedCalls
     public static final String DATASTORE = "Datastore";
     public static final String EXTERNAL = "ExternalService";
     public static final String SETTING = "Setting";
+    public static final String CONNECTION_POOL = "ConnectionPool";
 
     public static final String HANDLED_BY = "HANDLED_BY";
     public static final String CALLS = "CALLS";
     public static final String USES = "USES";
     public static final String NEEDS = "NEEDS";
+    public static final String POOLS = "POOLS";
 
     public GraphModel {
         nodes = nodes.stream().sorted(Comparator.comparing(Node::key)).toList();

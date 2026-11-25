@@ -1,6 +1,9 @@
 package com.proofix.runner.graph;
 
+import com.proofix.runner.config.spring.ConfigDocs;
+import com.proofix.runner.config.spring.SpringConfigFacts;
 import com.proofix.runner.facts.model.Endpoint;
+import com.proofix.runner.facts.model.FactStatus;
 import com.proofix.runner.facts.model.EnvVarFact;
 import com.proofix.runner.facts.model.Fact;
 import com.proofix.runner.facts.model.FactEntry;
@@ -83,6 +86,7 @@ public final class GraphBuilder {
             }
         }
         repositoryUses();
+        connectionPool();
         libraryNodes();
         endpoints();
         markDepth();
@@ -254,6 +258,86 @@ public final class GraphBuilder {
                 edge(GraphModel.USES, n.key(), GraphModel.storeKey(GraphModel.DATASTORE, kind), c, "repository", all);
             });
         }
+    }
+
+    /**
+     * A HikariCP ConnectionPool node when a dependency brings HikariCP (GraphRules.POOL_DEPENDENCIES)
+     * and the app has a relational datastore, unless spring.datasource.type names another class.
+     * maxSize: the default profile's spring.datasource.hikari.maximum-pool-size ("configured"; not a
+     * literal whole number: "unresolved", no maxSize), else HikariCP's default 10 ("default", cited
+     * on the dependency with rule hikaricp-library-default). Other profiles' values go into
+     * maxSizeByProfile. POOLS edges to every relational Datastore: CERTAIN for one, else POSSIBLE.
+     */
+    private void connectionPool() {
+        List<FactEvidence> deps = new ArrayList<>();
+        Map<String, Fact> maxByProfile = new TreeMap<>();
+        boolean otherType = false;
+        for (FactEntry f : in.facts()) {
+            if (!(f instanceof Fact fact)) continue;
+            if (fact.name().equals("dependency") && fact.value() != null) {
+                String[] gav = fact.value().split(":");
+                String rule = gav.length >= 2 ? GraphRules.POOL_DEPENDENCIES.get(gav[0] + ":" + gav[1]) : null;
+                if (rule != null && !fact.evidence().isEmpty()) {
+                    FactEvidence e = fact.evidence().get(0);
+                    deps.add(new FactEvidence(rule, e.path(), e.line(), e.commitSha(), e.sha256()));
+                }
+            } else if (fact.name().equals(SpringConfigFacts.HIKARI_MAX_POOL)) {
+                maxByProfile.put(fact.profile() == null ? ConfigDocs.DEFAULT_PROFILE : fact.profile(), fact);
+            } else if (fact.name().equals(SpringConfigFacts.DATASOURCE_TYPE) && fact.status() == FactStatus.KNOWN
+                    && !GraphRules.HIKARI_DATASOURCE.equals(fact.value())) {
+                otherType = true;
+            }
+        }
+        Map<String, List<FactEvidence>> stores = new TreeMap<>();
+        for (FactEntry f : in.facts()) {
+            if (f instanceof Fact fact && fact.name().equals("service") && GraphRules.RELATIONAL_KINDS.contains(fact.value())) {
+                stores.computeIfAbsent(fact.value(), k -> new ArrayList<>()).addAll(fact.evidence());
+            }
+        }
+        if (deps.isEmpty() || stores.isEmpty() || otherType) return;
+
+        List<FactEvidence> evidence = new ArrayList<>(deps);
+        Map<String, Object> props = new HashMap<>();
+        props.put("kind", GraphRules.POOL_KIND);
+        Fact own = maxByProfile.remove(ConfigDocs.DEFAULT_PROFILE);
+        if (own == null) {
+            props.put("maxSize", GraphRules.HIKARI_DEFAULT_MAX_POOL);
+            props.put("maxSizeSource", "default");
+            FactEvidence d = deps.get(0);
+            evidence.add(new FactEvidence(GraphRules.RULE_POOL_DEFAULT, d.path(), d.line(), d.commitSha(), d.sha256()));
+        } else {
+            Integer v = poolSize(own);
+            props.put("maxSize", v);
+            props.put("maxSizeSource", v == null ? "unresolved" : "configured");
+            evidence.addAll(own.evidence());
+        }
+        if (!maxByProfile.isEmpty()) {
+            StringBuilder json = new StringBuilder("{");
+            maxByProfile.forEach((profile, fact) -> {
+                if (json.length() > 1) json.append(',');
+                Integer v = poolSize(fact);
+                json.append('"').append(profile.replace("\\", "\\\\").replace("\"", "\\\"")).append("\":").append(v == null ? "null" : v);
+                evidence.addAll(fact.evidence());
+            });
+            props.put("maxSizeByProfile", json.append('}').toString());
+        }
+        String key = GraphModel.CONNECTION_POOL + ":" + GraphRules.POOL_KIND;
+        nodes.put(key, new Node(key, GraphModel.CONNECTION_POOL, props, deps.get(0).rule(), evidence));
+        Certainty c = stores.size() == 1 ? Certainty.CERTAIN : Certainty.POSSIBLE;
+        stores.forEach((kind, ev) -> {
+            String store = GraphModel.storeKey(GraphModel.DATASTORE, kind);
+            if (!nodes.containsKey(store)) return;
+            List<FactEvidence> all = new ArrayList<>(ev);
+            all.addAll(deps);
+            edge(GraphModel.POOLS, key, store, c, "pool-serves", all);
+        });
+    }
+
+    /** A literal whole number 1..100000, else null (placeholder, secret, not a number). */
+    private static Integer poolSize(Fact f) {
+        if (f.status() != FactStatus.KNOWN || f.value() == null || !f.value().trim().matches("\\d{1,6}")) return null;
+        int v = Integer.parseInt(f.value().trim());
+        return v >= 1 && v <= 100_000 ? v : null;
     }
 
     /** STRIPE, HTTP_OUT, or a REDIS without a dependency fact: nodes known only from the calls. */
