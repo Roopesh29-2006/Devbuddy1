@@ -23,13 +23,20 @@ import java.util.Optional;
 public abstract class AgentTool extends BaseTool {
 
     /** One parameter: its name, JSON type, description, and whether it is required. */
-    public record Param(String name, Type.Known type, String description, boolean required, Type.Known itemType) {
+    public record Param(String name, Type.Known type, String description, boolean required, Type.Known itemType,
+                        Schema schema) {
         public static Param of(String name, Type.Known type, String description, boolean required) {
-            return new Param(name, type, description, required, null);
+            return new Param(name, type, description, required, null, null);
         }
 
         public static Param list(String name, Type.Known itemType, String description, boolean required) {
-            return new Param(name, Type.Known.ARRAY, description, required, itemType);
+            return new Param(name, Type.Known.ARRAY, description, required, itemType, null);
+        }
+
+        /** A parameter with its own (nested) schema; {@code schema}'s description is replaced by {@code description}. */
+        public static Param schema(String name, Schema schema, String description, boolean required) {
+            return new Param(name, schema.type().map(t -> t.knownEnum()).orElse(Type.Known.OBJECT), description, required,
+                    null, schema.toBuilder().description(description).build());
         }
     }
 
@@ -72,6 +79,11 @@ public abstract class AgentTool extends BaseTool {
         Map<String, Schema> props = new LinkedHashMap<>();
         List<String> required = new ArrayList<>();
         for (Param p : params()) {
+            if (p.schema() != null) {
+                props.put(p.name(), p.schema());
+                if (p.required()) required.add(p.name());
+                continue;
+            }
             Schema.Builder b = Schema.builder().type(p.type()).description(p.description());
             if (p.itemType() != null) b.items(Schema.builder().type(p.itemType()));
             props.put(p.name(), b.build());
