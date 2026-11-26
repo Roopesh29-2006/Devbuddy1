@@ -1,0 +1,254 @@
+package com.proofix.agent.tools;
+
+import com.google.genai.types.Type;
+import com.proofix.agent.approval.Approver;
+import com.proofix.agent.budget.Budget;
+import com.proofix.runner.angio.AngioException;
+import com.proofix.runner.angio.LatencyStats;
+import com.proofix.runner.angio.PlainSummary;
+import com.proofix.runner.angio.StepUp;
+import com.proofix.runner.angio.StepUpRun;
+import com.proofix.runner.graph.store.DyeAim;
+import com.proofix.runner.graph.store.GraphStore;
+
+import java.io.IOException;
+import java.io.PrintStream;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * {@code run_stepup(page, levels, secondsPerLevel)}: the one action tool. In this order, all in
+ * our code:
+ * <ol>
+ *   <li>the runner's checks ({@link StepUpRun#prepare}: levels within the caps, loopback, the page
+ *       on the map) and ours ({@link #MIN_SECONDS}-{@link #MAX_SECONDS} s per level);</li>
+ *   <li>the chat's {@link Budget} (5 tests, 10 minutes), before asking;</li>
+ *   <li>the {@link Approver}: only a yes runs the test, a no costs nothing;</li>
+ *   <li>the step-up, with progress lines and the budget checked again before every level.</li>
+ * </ol>
+ * The result holds per-level numbers, the breaking point, the run ids and what the rate limiter
+ * did; no folder or path.
+ */
+public final class StepUpTool extends AgentTool {
+
+    public static final int MIN_SECONDS = 5;
+    public static final int MAX_SECONDS = 120;
+    /** Warm-up before the first level, not counted (the runner's default). */
+    public static final Duration WARMUP = StepUpRun.DEFAULT_WARMUP;
+    /** Rough extra time per level: the wait for the last traces and the mapping. */
+    static final Duration PER_LEVEL_OVERHEAD = Duration.ofSeconds(3);
+
+    private final Path graph;
+    private final String baseUrl;
+    private final byte[] body;
+    private final Budget budget;
+    private final Approver approver;
+    private final StepUpExecutor executor;
+    private final PrintStream progress;
+
+    public StepUpTool(Path graph, String baseUrl, byte[] body, Budget budget, Approver approver, StepUpExecutor executor,
+                      PrintStream progress) {
+        super("run_stepup", "Runs a step-up load test on one page of the app on this machine: each level sends that many "
+                + "virtual users for secondsPerLevel seconds, and the test finds the breaking point. The person is asked "
+                + "first and may say no. Each test counts toward the chat's budget of " + Budget.MAX_TESTS + " tests and "
+                + Budget.MAX_TIME.toMinutes() + " minutes. Rate-limited answers (HTTP 429, or 503 with Retry-After) are "
+                + "counted as rateLimited, never as errors or a breaking point.");
+        this.graph = graph;
+        this.baseUrl = baseUrl;
+        this.body = body;
+        this.budget = budget;
+        this.approver = approver;
+        this.executor = executor;
+        this.progress = progress;
+    }
+
+    @Override
+    public List<Param> params() {
+        return List.of(
+                Param.of("page", Type.Known.STRING, "The page, for example \"POST /checkout\".", true),
+                Param.list("levels", Type.Known.INTEGER, "Virtual users per level, going up, for example [10, 25, 50, 100]. "
+                        + "At most " + StepUp.MAX_LEVELS + " levels, each 1 to 200.", true),
+                Param.of("secondsPerLevel", Type.Known.INTEGER, "How long each level runs, " + MIN_SECONDS + " to "
+                        + MAX_SECONDS + " seconds.", true));
+    }
+
+    /** Warm-up + every level + the per-level overhead. */
+    static Duration estimate(int levels, int secondsPerLevel) {
+        return WARMUP.plus(Duration.ofSeconds(secondsPerLevel).plus(PER_LEVEL_OVERHEAD).multipliedBy(levels));
+    }
+
+    @Override
+    protected Map<String, Object> call(Map<String, Object> args) throws ToolException {
+        Names.Page page = Names.page(string(args, "page", true));
+        List<Integer> levels = integers(args, "levels");
+        int seconds = integer(args, "secondsPerLevel");
+        if (seconds < MIN_SECONDS || seconds > MAX_SECONDS) {
+            throw new ToolException("secondsPerLevel must be between " + MIN_SECONDS + " and " + MAX_SECONDS);
+        }
+        Duration perLevel = Duration.ofSeconds(seconds);
+        StepUpRun.Prepared prepared;
+        try {
+            prepared = StepUpRun.prepare(new StepUpRun.Request(graph, baseUrl, page.method(), page.path(),
+                    page.method().equals("GET") ? null : body, levels, perLevel, WARMUP, Duration.ZERO));
+        } catch (AngioException e) {
+            throw new ToolException("not run: " + e.getMessage());
+        } catch (DyeAim.AimException e) {
+            throw new ToolException("not run: page " + page + " is not on the code map (see list_pages)");
+        } catch (GraphStore.GraphStoreException e) {
+            throw new ToolException("not run: the code map could not be read (" + e.getMessage() + ")");
+        }
+
+        Duration estimate = estimate(levels.size(), seconds);
+        String refusal = budget.refusal(estimate);
+        if (refusal != null) {
+            Map<String, Object> out = new LinkedHashMap<>();
+            out.put("ran", false);
+            out.put("refused", refusal);
+            out.put("budget", budgetJson());
+            out.put("note", "No more load tests in this chat. Report with what is known and list what is still unknown.");
+            return out;
+        }
+
+        Approver.Proposal proposal = new Approver.Proposal(page.toString(), levels, seconds, estimate);
+        if (!approver.approve(proposal)) {
+            Map<String, Object> out = new LinkedHashMap<>();
+            out.put("ran", false);
+            out.put("approved", false);
+            out.put("note", "The person said no to this test. Continue without it, or say what cannot be known without it.");
+            out.put("budget", budgetJson());
+            return out;
+        }
+
+        budget.start();
+        List<Integer> skippedForBudget = new ArrayList<>();
+        StepUpRun.Result result;
+        try {
+            result = executor.run(prepared, new Progress(page, skippedForBudget));
+        } catch (AngioException e) {
+            throw new ToolException("the test stopped: " + e.getMessage());
+        } catch (IOException e) {
+            throw new ToolException("the test could not save its results");
+        } finally {
+            budget.finish();
+        }
+        return resultJson(page, seconds, result, skippedForBudget);
+    }
+
+    private Map<String, Object> budgetJson() {
+        Map<String, Object> b = new LinkedHashMap<>();
+        b.put("testsLeft", budget.testsLeft());
+        b.put("secondsLeft", budget.timeLeft().toSeconds());
+        return b;
+    }
+
+    private Map<String, Object> resultJson(Names.Page page, int seconds, StepUpRun.Result r, List<Integer> skippedForBudget) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("ran", true);
+        out.put("page", page.toString());
+        out.put("secondsPerLevel", seconds);
+        List<Map<String, Object>> levels = new ArrayList<>();
+        for (int i = 0; i < r.levels().size(); i++) {
+            StepUp.Level l = r.levels().get(i);
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("users", l.users());
+            m.put("requests", l.load().requests());
+            m.put("avgMs", ms(l.load().latency().avgNanos()));
+            m.put("p95Ms", ms(l.load().latency().p95Nanos()));
+            m.put("errors", l.load().errors());
+            m.put("errorShare", Math.round(l.errorShare() * 10_000) / 10_000.0);
+            m.put("rateLimited", l.load().rateLimited());
+            m.put("runId", r.runIds().get(i));
+            if (r.runIds().get(i) == null) m.put("notOnTheMap", r.notMapped().get(i));
+            levels.add(m);
+        }
+        out.put("levels", levels);
+        if (r.breakingPoint() == null) {
+            out.put("breakingPoint", null);
+        } else {
+            Map<String, Object> bp = new LinkedHashMap<>();
+            bp.put("users", r.breakingPoint().users());
+            bp.put("reason", r.breakingPoint().reason());
+            out.put("breakingPoint", bp);
+        }
+        if (r.earlyStop() != null) {
+            Map<String, Object> s = new LinkedHashMap<>();
+            s.put("afterUsers", r.earlyStop().afterUsers());
+            s.put("reason", r.earlyStop().reason());
+            s.put("notRun", r.earlyStop().notRun());
+            out.put("stoppedEarly", s);
+        }
+        if (!skippedForBudget.isEmpty()) {
+            out.put("notRunTimeBudget", skippedForBudget);
+            out.put("budgetNote", "the " + Budget.MAX_TIME.toMinutes() + "-minute testing budget ran out before these levels");
+        }
+        Integer limitedAt = StepUp.rateLimitedFrom(r.levels());
+        if (limitedAt != null) {
+            Map<String, Object> rl = new LinkedHashMap<>();
+            rl.put("atUsers", limitedAt);
+            rl.put("note", "the app's rate limiter kicked in from " + limitedAt + " users: its protection working, not the app "
+                    + "breaking. Say so, and list \"tested with the rate limiter on\" under the report's limits.");
+            out.put("rateLimiterSeen", rl);
+        }
+        out.put("runIds", r.runIds().stream().filter(java.util.Objects::nonNull).toList());
+        out.put("budget", budgetJson());
+        return out;
+    }
+
+    static double ms(long nanos) {
+        return Math.round(nanos / 1e5) / 10.0;
+    }
+
+    /** Progress lines in the chat, and the time budget before each level. */
+    private final class Progress implements StepUpRun.Listener {
+        private final Names.Page page;
+        private final List<Integer> skippedForBudget;
+
+        Progress(Names.Page page, List<Integer> skippedForBudget) {
+            this.page = page;
+            this.skippedForBudget = skippedForBudget;
+        }
+
+        @Override
+        public void warmup(int users, Duration d) {
+            progress.println("Warming up " + page + " with " + users(users) + " for " + PlainSummary.duration(d) + " (not counted)...");
+        }
+
+        @Override
+        public boolean beforeLevel(int users, Duration d) {
+            if (!budget.fits(d)) {
+                if (skippedForBudget.isEmpty()) {
+                    progress.println("Stopping: the " + Budget.MAX_TIME.toMinutes() + "-minute testing budget would run out.");
+                }
+                skippedForBudget.add(users);
+                return false;
+            }
+            progress.print("Testing " + users(users) + "... ");
+            progress.flush();
+            return true;
+        }
+
+        @Override
+        public void levelDone(StepUp.Level l, String folder, String runId, String mapReason) {
+            progress.println(line(l));
+        }
+    }
+
+    /** "done: avg 305 ms, 0 errors" (+ ", 812 rate-limited"). */
+    static String line(StepUp.Level l) {
+        if (l.load().requests() == 0) return "done: no request finished";
+        if (l.allRateLimited()) return "done: every request was rate-limited (" + l.load().rateLimited() + ")";
+        LatencyStats lat = l.load().latency();
+        StringBuilder s = new StringBuilder("done: avg ").append(PlainSummary.time(lat.avgNanos())).append(", ")
+                .append(l.load().errors()).append(l.load().errors() == 1 ? " error" : " errors");
+        if (l.load().rateLimited() > 0) s.append(", ").append(l.load().rateLimited()).append(" rate-limited");
+        return s.toString();
+    }
+
+    private static String users(int n) {
+        return n + (n == 1 ? " user" : " users");
+    }
+}

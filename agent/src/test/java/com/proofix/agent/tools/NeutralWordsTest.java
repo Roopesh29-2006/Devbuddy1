@@ -21,7 +21,10 @@ class NeutralWordsTest {
 
     /** Every tool the agent has (kept in step with DevBuddyAgent's list). */
     static List<AgentTool> everyTool() {
-        return new ArrayList<>(ReadTools.all(Path.of("unused.rl")));
+        List<AgentTool> all = new ArrayList<>(ReadTools.all(Path.of("unused.rl")));
+        all.add(new StepUpTool(Path.of("unused.rl"), "http://127.0.0.1:8080", null,
+                new com.proofix.agent.budget.Budget(java.time.Clock.systemUTC()), p -> false, (p, l) -> null, System.out));
+        return all;
     }
 
     static List<String> offenders(String text) {
@@ -49,7 +52,7 @@ class NeutralWordsTest {
 
     @Test
     void theToolListIsFixed() {
-        assertEquals(List.of("list_pages", "describe_page", "list_runs", "run_hotspots"),
+        assertEquals(List.of("list_pages", "describe_page", "list_runs", "run_hotspots", "run_stepup"),
                 everyTool().stream().map(AgentTool::name).toList());
     }
 

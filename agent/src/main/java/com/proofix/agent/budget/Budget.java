@@ -1,0 +1,92 @@
+package com.proofix.agent.budget;
+
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+
+/**
+ * The per-chat test budget, enforced in code: at most {@link #MAX_TESTS} load tests and
+ * {@link #MAX_TIME} of testing. Time is measured with the injected clock (tests use a fake one;
+ * nothing ever waits on it). A declined test costs nothing.
+ */
+public final class Budget {
+
+    public static final int MAX_TESTS = 5;
+    public static final Duration MAX_TIME = Duration.ofMinutes(10);
+
+    private final Clock clock;
+    private int testsUsed;
+    private Duration timeUsed;
+    private Instant testStartedAt;
+
+    public Budget(Clock clock) {
+        this(clock, 0, Duration.ZERO);
+    }
+
+    /** A resumed chat keeps what it already used. */
+    public Budget(Clock clock, int testsUsed, Duration timeUsed) {
+        this.clock = clock;
+        this.testsUsed = Math.max(0, testsUsed);
+        this.timeUsed = timeUsed.isNegative() ? Duration.ZERO : timeUsed;
+    }
+
+    public synchronized int testsUsed() {
+        return testsUsed;
+    }
+
+    public synchronized Duration timeUsed() {
+        return timeUsed.plus(runningFor());
+    }
+
+    public synchronized int testsLeft() {
+        return Math.max(0, MAX_TESTS - testsUsed);
+    }
+
+    public synchronized Duration timeLeft() {
+        Duration left = MAX_TIME.minus(timeUsed());
+        return left.isNegative() ? Duration.ZERO : left;
+    }
+
+    public synchronized boolean exhausted() {
+        return testsLeft() == 0 || timeLeft().isZero();
+    }
+
+    /** Why a test estimated to take {@code estimate} may not start, or null when it fits. */
+    public synchronized String refusal(Duration estimate) {
+        if (testsLeft() == 0) return "the budget of " + MAX_TESTS + " load tests per chat is used up";
+        if (timeLeft().isZero()) return "the budget of " + MAX_TIME.toMinutes() + " minutes of testing per chat is used up";
+        if (estimate.compareTo(timeLeft()) > 0) {
+            return "this test would take about " + seconds(estimate) + " s but only " + seconds(timeLeft())
+                    + " s of the " + MAX_TIME.toMinutes() + "-minute testing budget are left";
+        }
+        return null;
+    }
+
+    /** Counts the test and starts its clock. */
+    public synchronized void start() {
+        if (testStartedAt != null) throw new IllegalStateException("a test is already running");
+        testsUsed++;
+        testStartedAt = clock.instant();
+    }
+
+    /** True when {@code next} more testing still fits in the time budget (checked before each level). */
+    public synchronized boolean fits(Duration next) {
+        return timeUsed().plus(next).compareTo(MAX_TIME) <= 0;
+    }
+
+    /** Stops the running test's clock and adds its time. */
+    public synchronized void finish() {
+        timeUsed = timeUsed.plus(runningFor());
+        testStartedAt = null;
+    }
+
+    private Duration runningFor() {
+        if (testStartedAt == null) return Duration.ZERO;
+        Duration d = Duration.between(testStartedAt, clock.instant());
+        return d.isNegative() ? Duration.ZERO : d;
+    }
+
+    static long seconds(Duration d) {
+        return (d.toMillis() + 999) / 1000;
+    }
+}
