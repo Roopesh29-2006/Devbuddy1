@@ -15,7 +15,8 @@ users, why, and proves a fix under the same load. Later: a Capacity Diff on ever
 Java 21, Spring Boot 4.1.2. Auth (JWT), projects, GitHub repo snapshots, Maven/Gradle parsers
 (unused), 821 tests. Build 1 (Run model) done: orchestrator skeleton with a fake worker.
 Build 2A done: runner keys and the runner API (a separate runner claims and advances its
-owner's Runs). No Gemini, sandbox, k6 or investigation yet.
+owner's Runs). The backend has no Gemini, sandbox, k6 or investigation yet; Build 2B-2a adds a
+local chat agent (`agent/`, Gemini via Google ADK) that runs on the user's machine.
 
 ## Run model (`com.proofix.backend.run`, migration V2)
 - A Run is one analysis of one repo: QUEUED -> ANALYZING -> AWAITING_PLAN_OK -> TESTING ->
@@ -117,6 +118,32 @@ owner's Runs). No Gemini, sandbox, k6 or investigation yet.
   2B-1b-3: `ConnectionPool:HikariCP` node + POOLS (scan), `HikariDataSource[getConnection]` dyed, `MEASURED_POOL`; `aim --sample`, `start-demo.ps1 -PoolSize/-Sample` (runtime only, `live\demo-start.json`).
 - Fixtures: names the root `.gitignore` hides are stored as `__node_modules` / `__target` and
   renamed by `Fixtures.load`; no `.env` is committed (tests write a random canary).
+- 2B-2a (runner side): **429, or 503 with Retry-After = `rateLimited`**: never errors or in the
+  times, never a breaking point (a fully limited level stops early), on the Run node. Never dodge
+  a limiter (no extra headers, no retries; `RateLimitTest`). The step-up loop is `angio.StepUpRun`
+  (listener: progress + skip remaining levels), one run `angio.Measurement`; `GraphQueries.pages|
+  pools|existingKeys`; `runner/mvnw install` also installs `devbuddy-runner:lib` for the agent.
+
+## Agent (`agent/`, Build 2B-2a): `chat`
+- Standalone Maven module beside `runner/` (own mvnw). Deps: `devbuddy-runner:lib`, Google ADK
+  `com.google.adk:google-adk` 1.15.0, jackson-bom 2.23.0 (aligned to Relate; `DependencyVersionsTest`).
+  The runner never depends on the agent; the agent never touches Relate (`ModuleBoundaryTest`).
+  `java -jar agent/target/devbuddy-agent.jar chat --graph g.rl --base-url http://localhost:8080
+  [--body-file f] [--model m]`, `chat --list`, `chat --resume <id> ...`. Details: `agent/README.md`.
+- Gemini via ADK, model `--model` > `DEVBUDDY_MODEL` > `gemini-2.5-flash`. Key only from
+  `GOOGLE_API_KEY` (passed explicitly, Gemini API mode); missing -> one line, exit 2. **Never
+  print, log or save the key.** Only network: the Gemini API (ADK's OpenTelemetry stays no-op).
+- Fixed tools, neutral words (`NeutralWordsTest`): `list_pages`, `describe_page`, `list_runs`,
+  `run_hotspots` (read-only, wrap GraphQueries/RunQueries, no evidence/file names passed on),
+  `run_stepup` (caps via `StepUpRun.prepare` + 5-120 s/level -> `Budget` 5 tests / 10 min,
+  injected clock, re-checked per level -> `Approver` y/n in OUR code -> step-up with progress),
+  `submit_report` (structured report, two shapes; `ReportValidator` checks every evidence ref
+  EXISTS, sends back once, then prints UNVERIFIED; adds "tested with the rate limiter on";
+  renderer shows readable names, never raw keys). Value checking (evidence guard) is 2B-2b.
+- Saved chats: `<data folder>/chats/<id>.json` (`%LOCALAPPDATA%\DevBuddy\chats`), never in a git
+  tree; every string through `Redact` (key, absolute paths); graph by file name only, no base URL.
+- Model 429/5xx: 3 retries (2/4/8 s, injected sleeper), then one line, chat saved, exit 5.
+  Max 30 model calls per question. Tests: `ScriptedLlm` (ADK `BaseLlm`), no real AI or network.
 
 ## Rules
 - Make no change outside the task I give you; show the plan before editing.

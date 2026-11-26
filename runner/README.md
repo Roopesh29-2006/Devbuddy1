@@ -27,6 +27,9 @@ java -jar runner/target/devbuddy-runner.jar angio aim|measure|stepup|map|verify-
 
 Without `--out`, the JSON goes to stdout. A one-line summary and warning codes go to stderr.
 
+`runner/mvnw install` also installs `devbuddy-runner:lib` (the runner's own classes, unshaded) for
+the chat agent in `agent/` (see `agent/README.md`). The runner never depends on the agent.
+
 | Exit | Meaning |
 |---|---|
 | 0 | success (warnings allowed) |
@@ -381,6 +384,25 @@ java -jar runner\target\devbuddy-runner.jar angio verify-agent [<agent.jar>]
     fail, or none finish, the later levels are not run, and the output says why and which ones.
   - The DB-call count comes from the level with the most traced requests and says "about" when
     the levels disagree.
+  - **Rate limits (2B-2a).** All virtual users come from one machine, so an app with a rate limiter
+    answers some of them with HTTP **429**, or **503 with a `Retry-After` header**.
+    - These answers are counted as `rateLimited` (by kind `429`/`503`). They are not errors, not
+      successes, and not in the times: the average, p95 and error share cover only the requests the
+      app answered. A plain 503 (no `Retry-After`), other 5xx, timeouts and I/O errors stay errors.
+    - They are **never a breaking point**. A level the limiter answered entirely is skipped by the
+      rule and stops the step-up early ("every request was rate-limited (the app's limiter is
+      protecting it)"); the p95 baseline is the first level the app answered.
+    - The text adds "N rate-limited" per level and a closing line: "The app's rate limiter answered
+      some requests from N users on: its protection working, not the app breaking."
+    - `load-summary.json` gets `rateLimited` and `rateLimitedByKind`, `stepup-summary.json` gets a
+      per-level `rateLimited` and `rateLimitedFromUsers`, and the `Run` node gets `rateLimited`
+      (absent on runs mapped before 2B-2a). `ask runs` and `ask hotspots` show it.
+    - **DevBuddy never tries to get around a limiter:** no extra headers (no `X-Forwarded-For` or
+      similar; only `Content-Type` with a body), no varied source, no retries. Each user keeps its
+      closed loop unchanged (`Retry-After` is not used to pace or dodge). `RateLimitTest` checks this.
+  - **Shared code.** The step-up itself is `angio.StepUpRun` (the CLI and the chat agent run the
+    same code; a listener sees progress and may skip the remaining levels), and one measured run
+    is `angio.Measurement`.
   - For example, from the demo on Postgres (2026-11-24, one Windows laptop):
     ```
     Step-up test on checkout (30 seconds per level):
@@ -437,7 +459,7 @@ Nothing is deleted except an earlier copy of the same run.
 
 | Element | Properties |
 |---|---|
-| `Run` node | `id`, `kind` (`measure`\|`stepup-level`), `users`, `durationSeconds`, `startedAt`, `sampleRatio`, `tracedRequests`, `requests`, `avgMs`, `p95Ms`, `errors`, `agentVersion`, `unmatchedShare`, `unmatchedByKind` (JSON, kind -> share), `rule` |
+| `Run` node | `id`, `kind` (`measure`\|`stepup-level`), `users`, `durationSeconds`, `startedAt`, `sampleRatio`, `tracedRequests`, `requests`, `avgMs`, `p95Ms`, `errors`, `rateLimited` (2B-2a; absent on older runs), `agentVersion`, `unmatchedShare`, `unmatchedByKind` (JSON, kind -> share), `rule` |
 | `(Run)-[:RAN_AGAINST]->(Endpoint)` | `selfMsPerRequest`, `selfShare` (the request outside every traced call) |
 | `(Run)-[:MEASURED]->(Method)` | `callsPerRequest`, `totalMsPerRequest`, `selfMsPerRequest`, `selfShare`, `spanCount`, `match` (`exact`\|`by-name`) |
 | `(Run)-[:OBSERVED_DATASTORE]->(Datastore)` | `callsPerRequest`, `selfMsPerRequest`, `selfShare`. A datastore the run did not hit gets no edge ("possible, not seen in this run") |
