@@ -142,8 +142,13 @@ local chat agent (`agent/`, Gemini via Google ADK) that runs on the user's machi
   renderer shows readable names, never raw keys). Value checking (evidence guard) is 2B-2b.
 - Saved chats: `<data folder>/chats/<id>.json` (`%LOCALAPPDATA%\DevBuddy\chats`), never in a git
   tree; every string through `Redact` (key, absolute paths); graph by file name only, no base URL.
-- Model 429/5xx: 3 retries (2/4/8 s, injected sleeper), then one line, chat saved, exit 5.
-  Max 30 model calls per question. Tests: `ScriptedLlm` (ADK `BaseLlm`), no real AI or network.
+- Model failures (`ModelErrors`, whole cause chain): one redacted line with Google's HTTP status and
+  message, saved as a notice, chat stops. Key rejected (400 API_KEY_INVALID/401/403) or 404 -> exit 2;
+  other 400 -> 1; 429/5xx -> 3 retries (2/4/8 s, injected sleeper) then 5. `--debug`: redacted cause
+  chain to stderr. `chat --check`: one real call with all six declarations, prints one OK line.
+  Declarations must pass `DeclarationRules` (Gemini refuses an OBJECT with empty properties: a tool
+  without parameters sends none). Max 30 model calls per question. Tests: `ScriptedLlm` (ADK
+  `BaseLlm`), no real AI or network.
 
 ## Rules
 - Make no change outside the task I give you; show the plan before editing.

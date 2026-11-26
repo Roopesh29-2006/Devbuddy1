@@ -33,8 +33,8 @@ public final class RetryingLlm extends BaseLlm {
     public static final class ModelUnavailableException extends RuntimeException {
         private final boolean rateLimited;
 
-        public ModelUnavailableException(boolean rateLimited, int code) {
-            super("the model API answered " + code + " " + (RETRIES + 1) + " times");
+        public ModelUnavailableException(boolean rateLimited, int code, Throwable last) {
+            super("the model API answered " + code + " " + (RETRIES + 1) + " times", last);
             this.rateLimited = rateLimited;
         }
 
@@ -71,7 +71,7 @@ public final class RetryingLlm extends BaseLlm {
                 } catch (RuntimeException e) {
                     ApiException a = retryable(e);
                     if (a == null) throw e;
-                    if (attempt >= RETRIES) throw new ModelUnavailableException(a.code() == 429, a.code());
+                    if (attempt >= RETRIES) throw new ModelUnavailableException(a.code() == 429, a.code(), a);
                     sleeper.sleep(WAITS.get(attempt));
                 }
             }

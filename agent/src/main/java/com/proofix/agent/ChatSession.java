@@ -12,6 +12,8 @@ import com.google.genai.types.Part;
 import com.proofix.agent.approval.Approver;
 import com.proofix.agent.budget.Budget;
 import com.proofix.agent.chats.ChatStore;
+import com.proofix.agent.chats.Redact;
+import com.proofix.agent.model.ModelErrors;
 import com.proofix.agent.model.RetryingLlm;
 import com.proofix.agent.report.ReportTool;
 import com.proofix.agent.report.ReportValidator;
@@ -39,14 +41,11 @@ public final class ChatSession {
     static final String APP = "devbuddy";
     static final String USER = "local";
 
-    public enum Outcome { ANSWERED, MODEL_RATE_LIMITED, MODEL_UNAVAILABLE, CALL_LIMIT, FAILED }
+    /** FAILED: the question could not be answered; {@link #lastFailure()} says why. */
+    public enum Outcome { ANSWERED, CALL_LIMIT, FAILED }
 
-    public static String rateLimitedLine(String id) {
-        return "Gemini is rate-limiting your key; your chat is saved, resume with chat --resume " + id;
-    }
-
-    public static String unavailableLine(String id) {
-        return "Gemini is not answering right now (server errors); your chat is saved, resume with chat --resume " + id;
+    public static String savedSuffix(String id) {
+        return "; your chat is saved, resume with chat --resume " + id;
     }
 
     private final PrintStream out;
@@ -56,14 +55,23 @@ public final class ChatSession {
     private final InMemoryRunner runner;
     private final Session session;
     private String context;
+    private final String modelName;
+    private final Redact redact;
+    private final PrintStream debug;
+    private ModelErrors.Failure lastFailure;
 
     /**
      * {@code model} is wrapped in {@link RetryingLlm} by the caller; {@code context} (or null) is
-     * the earlier conversation of a resumed chat, sent once with the first question.
+     * the earlier conversation of a resumed chat, sent once with the first question. {@code debug}
+     * (or null) gets the redacted cause chain of a failure.
      */
     public ChatSession(Path graph, String baseUrl, byte[] body, BaseLlm model, Approver approver, StepUpExecutor executor,
-                       Budget budget, PrintStream out, ChatStore.Chat chat, String context) {
+                       Budget budget, PrintStream out, ChatStore.Chat chat, String context, String modelName, Redact redact,
+                       PrintStream debug) {
         this.out = out;
+        this.modelName = modelName;
+        this.redact = redact;
+        this.debug = debug;
         this.chat = chat;
         this.budget = budget;
         this.context = context;
@@ -115,23 +123,58 @@ public final class ChatSession {
                     .blockingForEach(this::onEvent);
             return Outcome.ANSWERED;
         } catch (RuntimeException e) {
-            RetryingLlm.ModelUnavailableException down = find(e, RetryingLlm.ModelUnavailableException.class);
-            if (down != null) {
-                String line = down.rateLimited() ? rateLimitedLine(chat.id()) : unavailableLine(chat.id());
-                save("notice", map("text", line));
-                out.println(line);
-                return down.rateLimited() ? Outcome.MODEL_RATE_LIMITED : Outcome.MODEL_UNAVAILABLE;
-            }
             if (find(e, LlmCallsLimitExceededException.class) != null) {
                 String line = "DevBuddy stopped: this question used its " + MAX_MODEL_CALLS + " model calls. Ask again, or ask something narrower.";
                 save("notice", map("text", line));
                 out.println(line);
                 return Outcome.CALL_LIMIT;
             }
-            String line = "DevBuddy stopped unexpectedly (" + e.getClass().getSimpleName() + "); your chat is saved, resume with chat --resume " + chat.id();
+            lastFailure = ModelErrors.classify(e, modelName, redact);
+            String line = lastFailure.line() + savedSuffix(chat.id());
             save("notice", map("text", line));
             out.println(line);
+            if (debug != null) debug.print(ModelErrors.trace(e, redact));
             return Outcome.FAILED;
+        }
+    }
+
+    /** Why the last question failed (null when none did). */
+    public ModelErrors.Failure lastFailure() {
+        return lastFailure;
+    }
+
+    /** The prompt of {@code chat --check}: one call, no tool needed. */
+    static final String CHECK_PROMPT = "This is a connection check. Reply with the single word ok and do not call any tool.";
+
+    /**
+     * {@code chat --check}: one minimal real model call through the same agent, instruction and six
+     * tool declarations as a chat (no graph, no app, nothing saved). Null when it worked.
+     */
+    public static ModelErrors.Failure check(BaseLlm model, String modelName, Redact redact, PrintStream debug) {
+        PrintStream nowhere = new PrintStream(java.io.OutputStream.nullOutputStream());
+        Path noGraph = Path.of("devbuddy-check-no-graph.rl");
+        Budget budget = new Budget(java.time.Clock.systemUTC());
+        List<AgentTool> tools = new ArrayList<>(ReadTools.all(noGraph));
+        tools.add(new StepUpTool(noGraph, "http://127.0.0.1:1", null, budget, p -> false, (p, l) -> {
+            throw new IllegalStateException("no test runs during a check");
+        }, nowhere));
+        tools.add(new ReportTool(new ReportValidator(noGraph), nowhere, (r, v, t) -> { }));
+        List<String> bad = new ArrayList<>();
+        for (AgentTool t : tools) bad.addAll(com.proofix.agent.tools.DeclarationRules.check(t.declaration().orElseThrow()));
+        if (!bad.isEmpty()) {
+            return new ModelErrors.Failure(ModelErrors.Kind.OTHER, 0, "DevBuddy's tool declarations break Gemini's rules: "
+                    + String.join("; ", bad));
+        }
+        InMemoryRunner runner = new InMemoryRunner(DevBuddyAgent.build(model, tools), APP);
+        Session session = runner.sessionService().createSession(APP, USER).blockingGet();
+        try {
+            runner.runAsync(USER, session.id(), Content.fromParts(Part.fromText(CHECK_PROMPT)),
+                    RunConfig.builder().setMaxLlmCalls(3).build()).blockingForEach(e -> { });
+            return null;
+        } catch (RuntimeException e) {
+            if (find(e, LlmCallsLimitExceededException.class) != null) return null; // it answered, with tools: still OK
+            if (debug != null) debug.print(ModelErrors.trace(e, redact));
+            return ModelErrors.classify(e, modelName, redact);
         }
     }
 

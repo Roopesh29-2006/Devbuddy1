@@ -6,10 +6,23 @@ every load test, and ends with a report in one of two shapes.
 
 ```
 agent\mvnw.cmd -f agent\pom.xml package        (after runner\mvnw.cmd -f runner\pom.xml install)
+java -jar agent\target\devbuddy-agent.jar chat --check [--model <name>]
 java -jar agent\target\devbuddy-agent.jar chat --graph <g.rl> --base-url <url> [--body-file <f>] [--model <name>]
 java -jar agent\target\devbuddy-agent.jar chat --resume <id> --graph <g.rl> --base-url <url> [--body-file <f>] [--model <name>]
 java -jar agent\target\devbuddy-agent.jar chat --list
 ```
+
+**Run `chat --check` first, right after setting `GOOGLE_API_KEY`** (see "The API key" below).
+- It makes one minimal real Gemini call: the agent's instruction, all six tool declarations and
+  "reply ok". No graph or app is needed (`--graph` is accepted and ignored), and nothing is saved.
+- Before the call it checks every declaration against Gemini's rules locally (`DeclarationRules`).
+- On success it prints exactly one line:
+  `Gemini key, model gemini-2.5-flash and DevBuddy's 6 tools: OK`.
+- On failure it prints the same plain line and exits with the same code as a chat (see "When
+  Gemini fails"). The key is never printed.
+
+Add `--debug` to any chat or check to print the cause chain of a model failure, with stack frames,
+to stderr. Every message is passed through `Redact`, so the key and absolute paths never appear.
 
 - `--graph`: a code map written by the runner's `scan --graph` (the same `.rl` file `angio` uses).
 - `--base-url`: the app on this machine. Only `localhost`, `127.0.0.1` or `[::1]` are accepted
@@ -160,26 +173,38 @@ database connection pool`), never raw node keys. The keys stay in the JSON refer
 
 ## When Gemini fails
 
-A 429 or 5xx from the Gemini API is retried **3 times**, waiting 2, 4 and 8 s. If it still fails,
-DevBuddy prints one line, keeps the chat saved and exits **5**:
+DevBuddy searches the whole cause chain of the failure (the real call arrives wrapped). It prints
+**one plain line** with Google's HTTP status and message, passed through `Redact` so the key and
+paths never appear. In a chat, the line ends with "; your chat is saved, resume with chat --resume
+<id>". The chat then stops (no new `you>` prompt), and the same line is saved in the chat file as a
+`notice`. `chat --check` prints the same line without that ending.
 
-```
-Gemini is rate-limiting your key; your chat is saved, resume with chat --resume <id>
-```
+| Gemini answered | Line | Retried | Exit |
+|---|---|---|---|
+| 400 with `API_KEY_INVALID` / "API key not valid", 401, 403 | `Gemini rejected the key in GOOGLE_API_KEY (HTTP 400 INVALID_ARGUMENT: <Google's message>)` | no | 2 |
+| 404 | `Gemini has no model <name> for this key (HTTP 404 NOT_FOUND); try --model gemini-flash-latest` | no | 2 |
+| other 400 | `Gemini refused the request (HTTP 400 <status>): <Google's message> (ClientException)` | no | 1 |
+| 429 | `Gemini is rate-limiting your key` | 3 times (2, 4, 8 s) | 5 |
+| 5xx | `Gemini is not answering right now (server errors) (HTTP 503 UNAVAILABLE)` | 3 times (2, 4, 8 s) | 5 |
+| anything else | `DevBuddy stopped unexpectedly: <root exception type>: <message>` | no | 1 |
 
-(For server errors: "Gemini is not answering right now (server errors); ...".) Other model errors
-are not retried; the chat is saved and the reason is named.
+The model's 30-call limit per question is not a failure: DevBuddy says so and the chat goes on.
+
+**Real-run note (2B-2a, fixed).** The first real run failed every question, because `list_pages`
+declared an OBJECT with empty `properties`, which Gemini refuses with HTTP 400. Tools without
+parameters now send none. `DeclarationRulesTest` checks every declaration against Gemini's rules,
+and `chat --check` runs the same check before its call.
 
 ## Exit codes
 
 | Code | Meaning |
 |---|---|
-| 0 | done |
-| 2 | usage error, or `GOOGLE_API_KEY` missing |
+| 0 | done (`chat --check`: OK) |
+| 1 | unexpected failure, or Gemini refused the request (HTTP 400) |
+| 2 | usage error, `GOOGLE_API_KEY` missing, the key rejected (400 API_KEY_INVALID, 401, 403), or the model not found (404) |
 | 3 | code map missing or unreadable |
 | 4 | the chat could not be saved or opened |
-| 5 | model unavailable after the retries (chat saved) |
-| 1 | unexpected failure |
+| 5 | model unavailable: 429 or 5xx after the retries (chat saved) |
 
 ## Module rules
 

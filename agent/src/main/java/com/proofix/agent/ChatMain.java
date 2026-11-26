@@ -4,6 +4,8 @@ import com.google.adk.models.BaseLlm;
 import com.proofix.agent.approval.ConsoleApprover;
 import com.proofix.agent.budget.Budget;
 import com.proofix.agent.chats.ChatStore;
+import com.proofix.agent.chats.Redact;
+import com.proofix.agent.model.ModelErrors;
 import com.proofix.agent.model.RetryingLlm;
 import com.proofix.agent.tools.StepUpExecutor;
 import com.proofix.runner.angio.AngioException;
@@ -23,10 +25,11 @@ import java.util.function.Function;
 import java.util.function.UnaryOperator;
 
 /**
- * {@code java -jar devbuddy-agent.jar chat ...}. Exit codes: 0 done, 1 unexpected failure,
- * 2 usage error or no API key, 3 graph missing or unreadable, 4 the chat could not be saved or
- * opened, 5 model unavailable (the model API kept answering 429 or 5xx after the retries; the
- * chat is saved and can be resumed).
+ * {@code java -jar devbuddy-agent.jar chat ...}. Exit codes: 0 done; 1 unexpected failure, or
+ * the model API refused the request (HTTP 400); 2 usage error, no API key, the key rejected
+ * (400 API_KEY_INVALID, 401, 403) or the model not found (404); 3 graph missing or unreadable;
+ * 4 the chat could not be saved or opened; 5 model unavailable (429 or 5xx after the retries).
+ * After a failed question the chat is saved and can be resumed.
  */
 public final class ChatMain {
     private ChatMain() {}
@@ -79,6 +82,9 @@ public final class ChatMain {
             e.err().println(ApiKey.MISSING);
             return USAGE_ERROR;
         }
+        Redact redact = new Redact(key.get().value());
+        PrintStream debug = options.debug() ? e.err() : null;
+        if (options.mode() == ChatOptions.Mode.CHECK) return check(options, e, key.get(), redact, debug);
         try {
             GraphQueries.pages(options.graph()); // the map must be readable before anything is sent anywhere
         } catch (GraphStore.GraphStoreException x) {
@@ -105,7 +111,7 @@ public final class ChatMain {
         Budget budget = new Budget(e.clock(), chat.testsUsed(), chat.timeUsed());
         BaseLlm model = new RetryingLlm(e.model().apply(options.model()), e.sleeper());
         ChatSession session = new ChatSession(options.graph(), options.baseUrl(), options.body(), model,
-                new ConsoleApprover(e.in(), out), e.executor(), budget, out, chat, context);
+                new ConsoleApprover(e.in(), out), e.executor(), budget, out, chat, context, options.model(), redact, debug);
 
         out.println("DevBuddy chat " + chat.id() + " (model " + options.model() + ", map " + options.graph().getFileName() + ")");
         out.println(DevBuddyAgent.DATA_NOTICE);
@@ -127,12 +133,29 @@ public final class ChatMain {
             }
             if (line == null || line.isBlank() || line.strip().toLowerCase(Locale.ROOT).matches("exit|quit")) break;
             ChatSession.Outcome outcome = session.ask(line.strip());
-            if (outcome == ChatSession.Outcome.MODEL_RATE_LIMITED || outcome == ChatSession.Outcome.MODEL_UNAVAILABLE) {
-                return MODEL_UNAVAILABLE;
+            if (outcome == ChatSession.Outcome.FAILED) {
+                return session.lastFailure().exitCode(); // its line already said the chat is saved; no new prompt
             }
         }
         out.println("Chat saved: " + chat.id() + " (reopen with chat --resume " + chat.id() + ")");
         return OK;
+    }
+
+    /** The line {@code chat --check} prints when the call worked. */
+    public static String checkOk(String model) {
+        return "Gemini key, model " + model + " and DevBuddy's " + ChatSession.toolNames().size() + " tools: OK";
+    }
+
+    /** One minimal real call with all six tool declarations; one line out, the error table's exit code. */
+    private static int check(ChatOptions options, Environment e, ApiKey key, Redact redact, PrintStream debug) {
+        BaseLlm model = new RetryingLlm(e.model().apply(options.model()), e.sleeper());
+        ModelErrors.Failure f = ChatSession.check(model, options.model(), redact, debug);
+        if (f == null) {
+            e.out().println(checkOk(options.model()));
+            return OK;
+        }
+        e.out().println(f.line());
+        return f.exitCode();
     }
 
     private static int list(Environment e) {

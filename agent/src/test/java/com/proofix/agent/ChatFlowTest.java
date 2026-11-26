@@ -190,9 +190,10 @@ class ChatFlowTest {
     @Test
     void otherModelErrorsAreNotRetried() throws Exception {
         ScriptedLlm model = new ScriptedLlm().fail(new ClientException(400, "INVALID_ARGUMENT", "bad"));
-        assertEquals(ChatMain.OK, chat(model, "How is checkout?\n\n"));
+        assertEquals(ChatMain.INTERNAL_ERROR, chat(model, "How is checkout?\n\n"));
         assertEquals(List.of(), slept);
-        assertTrue(output().contains("DevBuddy stopped unexpectedly (ClientException); your chat is saved"), output());
+        assertTrue(output().contains("Gemini refused the request (HTTP 400 INVALID_ARGUMENT): bad (ClientException); your chat is saved"),
+                output());
     }
 
     @Test
