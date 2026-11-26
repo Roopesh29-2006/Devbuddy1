@@ -59,6 +59,11 @@ class RunStoreTest {
 
     /** POST /checkout -> CheckoutService.checkout -> CartItemRepository.findById -USES(POSSIBLE)-> H2, POSTGRESQL. */
     static Path writeGraph(Path file) throws Exception {
+        GraphStore.write(new GraphModel(writeGraphNodes(), writeGraphEdges(), 0, true, List.of()), file);
+        return file;
+    }
+
+    static List<GraphModel.Node> writeGraphNodes() {
         Map<String, Object> ep = new HashMap<>();
         ep.put("method", "POST");
         ep.put("path", "/checkout");
@@ -68,12 +73,14 @@ class RunStoreTest {
                 new GraphModel.Node(EP, GraphModel.ENDPOINT, ep, "endpoint-fact", List.of(ev())),
                 new GraphModel.Node("Datastore:H2", GraphModel.DATASTORE, Map.of("kind", "H2"), "library-call", List.of(ev())),
                 new GraphModel.Node("Datastore:POSTGRESQL", GraphModel.DATASTORE, Map.of("kind", "POSTGRESQL"), "library-call", List.of(ev())));
-        List<Edge> edges = List.of(new Edge("HANDLED_BY", EP, SVC, null, "handler-mapping", List.of(ev())),
+        return nodes;
+    }
+
+    static List<Edge> writeGraphEdges() {
+        return List.of(new Edge("HANDLED_BY", EP, SVC, null, "handler-mapping", List.of(ev())),
                 new Edge("CALLS", SVC, REPO, Certainty.CERTAIN, "call", List.of(ev())),
                 new Edge("USES", REPO, "Datastore:H2", Certainty.POSSIBLE, "repository", List.of(ev())),
                 new Edge("USES", REPO, "Datastore:POSTGRESQL", Certainty.POSSIBLE, "repository", List.of(ev())));
-        GraphStore.write(new GraphModel(nodes, edges, 0, true, List.of()), file);
-        return file;
     }
 
     static RunStore.RunData run(String id, double repoShare) {

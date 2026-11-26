@@ -289,4 +289,96 @@ public final class GraphQueries {
             return JSON.createArrayNode();
         }
     }
+
+    // --- small read-only lookups for the chat agent (2B-2a) ---------------------------------
+
+    /**
+     * Every endpoint on the map, by path then method: {@code key}, {@code method}, {@code path}
+     * (null when unresolved), {@code handler}, {@code status}.
+     */
+    public static Map<String, Object> pages(java.nio.file.Path graph) throws GraphStore.GraphStoreException {
+        try (Database db = openReadOnly(graph); Database.Connection c = db.connect()) {
+            Map<String, Object> out = new LinkedHashMap<>();
+            out.put("graph", info(c));
+            List<Map<String, Object>> pages = new ArrayList<>();
+            for (List<Object> row : c.query("MATCH (e:" + GraphModel.ENDPOINT + ") RETURN e").rows()) {
+                Map<String, Object> p = ((Node) row.get(0)).properties();
+                Map<String, Object> e = new LinkedHashMap<>();
+                e.put("key", p.get("key"));
+                e.put("method", p.get("method"));
+                e.put("path", p.get("path"));
+                e.put("handler", p.get("handler"));
+                e.put("status", p.get("status"));
+                pages.add(e);
+            }
+            pages.sort(Comparator.comparing((Map<String, Object> e) -> (String) e.get("path"), Comparator.nullsLast(Comparator.naturalOrder()))
+                    .thenComparing(e -> String.valueOf(e.get("method"))).thenComparing(e -> (String) e.get("key")));
+            out.put("pages", pages);
+            return out;
+        } catch (RelateException e) {
+            throw new GraphStore.GraphStoreException("graph could not be read (" + e.getCode() + ")");
+        }
+    }
+
+    /**
+     * Every connection pool on the map, by key: {@code key}, {@code kind}, {@code maxSize},
+     * {@code maxSizeSource}, and the datastores it serves ({@code serves}: kind + certainty).
+     */
+    public static List<Map<String, Object>> pools(java.nio.file.Path graph) throws GraphStore.GraphStoreException {
+        try (Database db = openReadOnly(graph); Database.Connection c = db.connect()) {
+            info(c);
+            Map<String, Map<String, Object>> pools = new TreeMap<>();
+            for (List<Object> row : c.query("MATCH (p:" + GraphModel.CONNECTION_POOL + ") RETURN p").rows()) {
+                Map<String, Object> p = ((Node) row.get(0)).properties();
+                Map<String, Object> o = new LinkedHashMap<>();
+                o.put("key", p.get("key"));
+                o.put("kind", p.get("kind"));
+                o.put("maxSize", p.get("maxSize"));
+                o.put("maxSizeSource", p.get("maxSizeSource"));
+                o.put("serves", new ArrayList<Map<String, Object>>());
+                pools.put((String) p.get("key"), o);
+            }
+            for (List<Object> row : c.query("MATCH (p:" + GraphModel.CONNECTION_POOL + ")-[x:" + GraphModel.POOLS + "]->(d:"
+                    + GraphModel.DATASTORE + ") RETURN p.key, d.kind, x.certainty ORDER BY d.kind").rows()) {
+                Map<String, Object> o = pools.get((String) row.get(0));
+                if (o == null) continue;
+                Map<String, Object> d = new LinkedHashMap<>();
+                d.put("kind", row.get(1));
+                d.put("certainty", row.get(2));
+                @SuppressWarnings("unchecked")
+                List<Map<String, Object>> serves = (List<Map<String, Object>>) o.get("serves");
+                serves.add(d);
+            }
+            return List.copyOf(pools.values());
+        } catch (RelateException e) {
+            throw new GraphStore.GraphStoreException("graph could not be read (" + e.getCode() + ")");
+        }
+    }
+
+    /** Which of {@code keys} are node keys on the map (code nodes; Run nodes have ids, not keys). */
+    public static java.util.Set<String> existingKeys(java.nio.file.Path graph, java.util.Collection<String> keys)
+            throws GraphStore.GraphStoreException {
+        java.util.Set<String> found = new java.util.TreeSet<>();
+        if (keys.isEmpty()) return found;
+        try (Database db = openReadOnly(graph); Database.Connection c = db.connect()) {
+            info(c);
+            for (List<Object> row : c.query("MATCH (n) WHERE n.key IN $keys RETURN DISTINCT n.key",
+                    Map.of("keys", List.copyOf(new java.util.TreeSet<>(keys)))).rows()) {
+                if (row.get(0) instanceof String k) found.add(k);
+            }
+            return found;
+        } catch (RelateException e) {
+            throw new GraphStore.GraphStoreException("graph could not be read (" + e.getCode() + ")");
+        }
+    }
+
+    private static Database openReadOnly(java.nio.file.Path graph) throws GraphStore.GraphStoreException {
+        try {
+            RelateNative.ensureVerified();
+        } catch (RelateNative.NativeException e) {
+            throw new GraphStore.GraphStoreException(e.getMessage());
+        }
+        if (!Files.isRegularFile(graph, LinkOption.NOFOLLOW_LINKS)) throw new GraphStore.GraphStoreException("graph file not found");
+        return Database.openReadOnly(graph.toString());
+    }
 }

@@ -5,12 +5,12 @@ import com.proofix.runner.angio.AngioException;
 import com.proofix.runner.angio.AngioPaths;
 import com.proofix.runner.angio.LiveSettings;
 import com.proofix.runner.angio.LoadGenerator;
+import com.proofix.runner.angio.Measurement;
 import com.proofix.runner.angio.OtelAgent;
 import com.proofix.runner.angio.PlainSummary;
 import com.proofix.runner.angio.RunMapper;
 import com.proofix.runner.angio.StepUp;
-import com.proofix.runner.angio.TraceFile;
-import com.proofix.runner.facts.FactsWriter;
+import com.proofix.runner.angio.StepUpRun;
 import com.proofix.runner.graph.store.DyeAim;
 import com.proofix.runner.graph.store.GraphQueries;
 import com.proofix.runner.graph.store.GraphStore;
@@ -18,23 +18,13 @@ import com.proofix.runner.graph.store.RunQueries;
 import com.proofix.runner.graph.store.RunStore;
 
 import java.io.IOException;
-import java.io.InputStream;
-import java.io.OutputStream;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
-import java.nio.file.StandardOpenOption;
-import java.nio.channels.FileChannel;
-import java.security.SecureRandom;
 import java.time.Duration;
-import java.time.Instant;
-import java.time.ZoneId;
-import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
-import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -86,14 +76,6 @@ final class AngioCommand {
                     + "       devbuddy-runner angio map --graph <g.rl> --run <run folder>\n"
                     + "       devbuddy-runner angio verify-agent [<agent.jar>]";
 
-    /** How long to wait for the agent's last export after the load stops. */
-    static final Duration SETTLE_MAX = Duration.ofSeconds(15);
-    static final Duration SETTLE_POLL = Duration.ofMillis(500);
-    /** Size checks in a row with no growth before the trace file counts as settled. */
-    static final int SETTLE_STABLE_POLLS = 3;
-
-    private static final SecureRandom RANDOM = new SecureRandom();
-    private static final DateTimeFormatter RUN_ID = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss").withZone(ZoneId.systemDefault());
     private static final Pattern DURATION = Pattern.compile("(\\d{1,7})(ms|s|m)?");
 
     private static final class Usage extends Exception {
@@ -154,10 +136,10 @@ final class AngioCommand {
         DyeAim.Aim aim = DyeAim.aim(Path.of(need(o, "graph")), ep[0], ep[1]);
         String yaml = AgentConfig.yaml(aim, p.liveTraces(), ratio);
         Files.createDirectories(p.live());
-        writeAtomically(p.agentConfig(), yaml.getBytes(StandardCharsets.UTF_8));
-        writeAtomically(p.live().resolve(LiveSettings.AGENT_SETTINGS),
+        Measurement.writeAtomically(p.agentConfig(), yaml.getBytes(StandardCharsets.UTF_8));
+        Measurement.writeAtomically(p.live().resolve(LiveSettings.AGENT_SETTINGS),
                 LiveSettings.agentSettingsJson(ratio).getBytes(StandardCharsets.UTF_8));
-        writeAtomically(p.live().resolve("include.txt"), (aim.includeSetting() + "\n").getBytes(StandardCharsets.UTF_8));
+        Measurement.writeAtomically(p.live().resolve("include.txt"), (aim.includeSetting() + "\n").getBytes(StandardCharsets.UTF_8));
         out.println(aim.includeSetting());
         err.println("aim: " + aim.methodCount() + " method(s) in " + aim.methodsByClass().size() + " class(es) for "
                 + aim.method() + " " + aim.path() + (aim.depthLimitReached() ? " (depth limit reached; some calls not dyed)" : ""));
@@ -215,7 +197,7 @@ final class AngioCommand {
             throws Usage, DyeAim.AimException, GraphStore.GraphStoreException, AngioException, IOException {
         only(o, "graph", "endpoint", "base-url", "users", "duration", "ramp-up", "body", "body-file");
         String[] ep = endpoint(o);
-        noPathVariables(ep);
+        StepUpRun.noPathVariables(ep[1]);
         byte[] body = body(o);
         int users = intValue(need(o, "users"), "--users");
         Duration duration = duration(need(o, "duration"), "--duration");
@@ -228,49 +210,22 @@ final class AngioCommand {
         err.println("measure: " + users + " user(s) for " + PlainSummary.duration(duration) + " against "
                 + aim.method() + " " + aim.path() + " ...");
         LiveSettings.Runtime rt = runtime(p, err, "measure");
-        Measured r = measureLevel(spec, aim, p.liveTraces(), rt, started -> newRunDir(p.runs(), started));
+        Measurement.Measured r = Measurement.measureLevel(spec, aim, p.liveTraces(), rt,
+                started -> Measurement.newRunDir(p.runs(), started));
         out.println(r.summary());
         err.println("measure: run folder " + r.dir());
         return Cli.OK;
     }
 
-    /** Creates the folder a measured level is saved in, once its start time is known. */
-    private interface LevelDir {
-        Path create(long startedAtEpochMillis) throws IOException;
-    }
-
-    private record Measured(Path dir, StepUp.Level level, String summary) {}
-
-    /**
-     * One measure: send the load, wait for the trace file to settle, copy the new trace lines and
-     * write {@code load-summary.json} into the folder {@code dirFor} creates. The spec is validated.
-     */
-    private static Measured measureLevel(LoadGenerator.Spec spec, DyeAim.Aim aim, Path live, LiveSettings.Runtime rt,
-                                         LevelDir dirFor)
-            throws AngioException, IOException {
-        long offset = size(live);
-        LoadGenerator.Result load = new LoadGenerator().run(spec);
-        boolean traced = settle(live, offset);
-
-        Path run = dirFor.create(load.startedAtEpochMillis());
-        Path traces = run.resolve("traces.jsonl");
-        long copied = copyNewLines(live, offset, traces);
-        TraceFile.Measure m = TraceFile.measure(traces, aim.method(), aim.path(), load.startedAtEpochMillis() * 1_000_000L);
-        String summary = PlainSummary.of(aim.path(), spec.users(), spec.duration(), load, m, rt.sampleRatio());
-        Map<String, Object> json = summaryJson(spec, aim, load, m, traced, copied, summary, rt);
-        writeAtomically(run.resolve("load-summary.json"), FactsWriter.toBytesInOrder(json));
-        return new Measured(run, new StepUp.Level(spec.users(), load, m), summary);
-    }
-
     // --- stepup -----------------------------------------------------------------------------
 
-    static final Duration DEFAULT_WARMUP = Duration.ofSeconds(10);
+    static final Duration DEFAULT_WARMUP = StepUpRun.DEFAULT_WARMUP;
 
     private static int stepup(Map<String, String> o, AngioPaths p, PrintStream out, PrintStream err)
             throws Usage, DyeAim.AimException, GraphStore.GraphStoreException, AngioException, IOException {
         only(o, "graph", "endpoint", "base-url", "levels", "duration", "warmup", "ramp-up", "body", "body-file");
         String[] ep = endpoint(o);
-        noPathVariables(ep);
+        StepUpRun.noPathVariables(ep[1]);
         byte[] body = body(o);
         List<Integer> levels = levels(need(o, "levels"));
         Duration duration = duration(need(o, "duration"), "--duration");
@@ -279,149 +234,32 @@ final class AngioCommand {
         String base = need(o, "base-url");
 
         // every rule is checked before any request is sent
-        StepUp.checkLevels(levels);
-        List<LoadGenerator.Spec> specs = new ArrayList<>();
-        for (int users : levels) {
-            LoadGenerator.Spec s = new LoadGenerator.Spec(base, ep[0], ep[1], body, users, duration, ramp);
-            LoadGenerator.validate(s);
-            specs.add(s);
-        }
-        LoadGenerator.Spec warm = null;
-        if (!warmup.isZero()) {
-            Duration warmRamp = ramp.compareTo(warmup) > 0 ? warmup : ramp;
-            warm = new LoadGenerator.Spec(base, ep[0], ep[1], body, levels.get(0), warmup, warmRamp);
-            LoadGenerator.validate(warm);
-        }
-        StepUp.checkTotal(levels.size(), duration, warmup);
-        DyeAim.Aim aim = DyeAim.aim(Path.of(need(o, "graph")), ep[0], ep[1]); // the endpoint must be in the graph
+        StepUpRun.Prepared prepared = StepUpRun.prepare(new StepUpRun.Request(Path.of(need(o, "graph")), base, ep[0], ep[1],
+                body, levels, duration, warmup, ramp));
+        DyeAim.Aim aim = prepared.aim();
 
-        Path live = p.liveTraces();
         LiveSettings.Runtime rt = runtime(p, err, "stepup");
-        Files.createDirectories(p.stepups());
-        Path parent = newRunDir(p.stepups(), System.currentTimeMillis());
-        LoadGenerator.Result warmResult = null;
-        if (warm != null) {
-            err.println("stepup: warm-up, " + levels.get(0) + " user(s) for " + PlainSummary.duration(warmup)
-                    + " (not counted) ...");
-            long offset = size(live);
-            warmResult = new LoadGenerator().run(warm);
-            settle(live, offset); // so the warm-up's last traces do not land in the first level
-        }
+        StepUpRun.Result r = StepUpRun.run(prepared, p, rt, new StepUpRun.Listener() {
+            @Override
+            public void warmup(int users, Duration d) {
+                err.println("stepup: warm-up, " + users + " user(s) for " + PlainSummary.duration(d) + " (not counted) ...");
+            }
 
-        List<StepUp.Level> measured = new ArrayList<>();
-        List<String> folders = new ArrayList<>();
-        List<String> notMapped = new ArrayList<>(); // per level: null = mapped, else the fixed reason
-        Path graph = Path.of(need(o, "graph"));
-        StepUp.EarlyStop stop = null;
-        for (LoadGenerator.Spec s : specs) {
-            err.println("stepup: " + s.users() + " user(s) for " + PlainSummary.duration(duration) + " against "
-                    + aim.method() + " " + aim.path() + " ...");
-            String folder = String.format(Locale.ROOT, "users-%03d", s.users());
-            Measured r = measureLevel(s, aim, live, rt, started -> Files.createDirectory(parent.resolve(folder)));
-            measured.add(r.level());
-            folders.add(folder);
-            String reason = mapLevel(graph, r.dir(), p);
-            notMapped.add(reason);
-            err.println("stepup: " + folder + (reason == null ? " mapped onto the graph" : " not mapped: " + reason));
-            stop = StepUp.earlyStop(measured, levels);
-            if (stop != null) break;
-        }
+            @Override
+            public boolean beforeLevel(int users, Duration d) {
+                err.println("stepup: " + users + " user(s) for " + PlainSummary.duration(d) + " against "
+                        + aim.method() + " " + aim.path() + " ...");
+                return true;
+            }
 
-        StepUp.BreakingPoint bp = StepUp.breakingPoint(measured);
-        String text = StepUp.text(aim.path(), duration, measured, bp, stop);
-        Map<String, Object> json = stepupJson(base, aim, levels, duration, ramp, warmup, warmResult, measured, folders,
-                notMapped, bp, stop, text);
-        writeAtomically(parent.resolve("stepup-summary.json"), FactsWriter.toBytesInOrder(json));
-        out.println(text);
-        err.println("stepup: folder " + parent);
+            @Override
+            public void levelDone(StepUp.Level level, String folder, String runId, String reason) {
+                err.println("stepup: " + folder + (reason == null ? " mapped onto the graph" : " not mapped: " + reason));
+            }
+        });
+        out.println(r.text());
+        err.println("stepup: folder " + r.folder());
         return Cli.OK;
-    }
-
-    private static Map<String, Object> stepupJson(String baseUrl, DyeAim.Aim aim, List<Integer> levels, Duration duration,
-                                                  Duration ramp, Duration warmup, LoadGenerator.Result warm,
-                                                  List<StepUp.Level> measured, List<String> folders, List<String> notMapped,
-                                                  StepUp.BreakingPoint bp, StepUp.EarlyStop stop, String text) {
-        Map<String, Object> j = new LinkedHashMap<>();
-        j.put("schemaVersion", 1);
-        j.put("endpoint", aim.method() + " " + aim.path());
-        j.put("baseUrl", baseUrl);
-        j.put("levelsPlanned", levels);
-        j.put("durationSecondsPerLevel", duration.toMillis() / 1000.0);
-        j.put("rampUpSeconds", ramp.toMillis() / 1000.0);
-        Map<String, Object> w = new LinkedHashMap<>();
-        w.put("seconds", warmup.toMillis() / 1000.0);
-        w.put("users", warm == null ? 0 : levels.get(0));
-        w.put("requests", warm == null ? 0 : warm.requests());
-        w.put("errors", warm == null ? 0 : warm.errors());
-        w.put("rateLimited", warm == null ? 0 : warm.rateLimited());
-        j.put("warmup", w);
-        List<Object> ls = new ArrayList<>();
-        for (int i = 0; i < measured.size(); i++) {
-            StepUp.Level l = measured.get(i);
-            Map<String, Object> m = new LinkedHashMap<>();
-            m.put("users", l.users());
-            m.put("folder", folders.get(i));
-            m.put("requests", l.load().requests());
-            m.put("errors", l.load().errors());
-            m.put("errorShare", round(l.errorShare()));
-            m.put("rateLimited", l.load().rateLimited());
-            m.put("requestsPerSecond", round(l.load().requestsPerSecond()));
-            m.put("latencyMs", latency(l.load().latency()));
-            m.put("tracedRequests", l.trace().tracedRequests());
-            m.put("dbCallsPerRequestAvg", round(l.trace().dbCallsAvg()));
-            m.put("stoppedAtRequestCap", l.load().stoppedAtRequestCap());
-            m.put("mapped", notMapped.get(i) == null);
-            m.put("mapReason", notMapped.get(i));
-            ls.add(m);
-        }
-        j.put("levels", ls);
-        Map<String, Object> rule = new LinkedHashMap<>();
-        rule.put("p95MoreThanFirstLevelTimes", StepUp.P95_FACTOR);
-        rule.put("errorShareAtLeast", StepUp.ERROR_SHARE);
-        rule.put("stopWhenErrorShareAbove", StepUp.STOP_ERROR_SHARE);
-        j.put("rule", rule);
-        j.put("rateLimitedFromUsers", StepUp.rateLimitedFrom(measured));
-        if (bp == null) {
-            j.put("breakingPoint", null);
-        } else {
-            Map<String, Object> b = new LinkedHashMap<>();
-            b.put("users", bp.users());
-            b.put("reason", bp.reason());
-            j.put("breakingPoint", b);
-        }
-        if (stop == null) {
-            j.put("stoppedEarly", null);
-        } else {
-            Map<String, Object> s = new LinkedHashMap<>();
-            s.put("afterUsers", stop.afterUsers());
-            s.put("reason", stop.reason());
-            s.put("notRun", stop.notRun());
-            j.put("stoppedEarly", s);
-        }
-        j.put("agentVersion", OtelAgent.VERSION);
-        j.put("summary", text);
-        return j;
-    }
-
-    /**
-     * Maps one step-up level onto the graph. A failure never stops the step-up: it returns a
-     * fixed reason (no graph content, no path) and the level is recorded as {@code mapped: false}.
-     */
-    static String mapLevel(Path graph, Path levelDir, AngioPaths p) {
-        try {
-            RunMapper.map(graph, levelDir, p);
-            return null;
-        } catch (RunStore.WriteException e) {
-            return "the graph file could not be replaced (another program may have it open)";
-        } catch (GraphStore.GraphStoreException e) {
-            return "the graph could not be read";
-        } catch (DyeAim.AimException e) {
-            return "the endpoint is not in the graph";
-        } catch (AngioException e) {
-            return e.getMessage().contains("no traced requests") ? "the level has no traced requests" : "the level's run folder could not be read";
-        } catch (RuntimeException e) {
-            return "mapping failed unexpectedly";
-        }
     }
 
     /** Reads what the app was started with and prints its warnings. */
@@ -453,166 +291,10 @@ final class AngioCommand {
         return out;
     }
 
-    private static void noPathVariables(String[] ep) throws AngioException {
-        if (ep[1].contains("{")) {
-            throw new AngioException("endpoints with path variables ({...}) are not supported yet");
-        }
-    }
-
     private static byte[] body(Map<String, String> o) throws Usage, AngioException {
         if (o.containsKey("body") && o.containsKey("body-file")) throw new Usage("use --body or --body-file, not both");
         return o.containsKey("body") ? o.get("body").getBytes(StandardCharsets.UTF_8)
                 : o.containsKey("body-file") ? bodyFile(Path.of(o.get("body-file"))) : null;
-    }
-
-    /** With no growth at all for this long after the load, no agent is writing. */
-    static final Duration SETTLE_NO_AGENT = Duration.ofSeconds(3);
-
-    /**
-     * Waits until the trace file has not grown for {@link #SETTLE_STABLE_POLLS} polls in a row,
-     * at most {@link #SETTLE_MAX}; gives up after {@link #SETTLE_NO_AGENT} when it never grew.
-     * Returns whether it grew past {@code offset}.
-     */
-    static boolean settle(Path live, long offset) {
-        long start = System.nanoTime();
-        long last = size(live);
-        int stable = 0;
-        while (System.nanoTime() - start < SETTLE_MAX.toNanos()) {
-            try {
-                Thread.sleep(SETTLE_POLL);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                break;
-            }
-            long now = size(live);
-            stable = now == last ? stable + 1 : 0;
-            last = now;
-            boolean grew = now > offset;
-            if (grew && stable >= SETTLE_STABLE_POLLS) break;
-            if (!grew && System.nanoTime() - start >= SETTLE_NO_AGENT.toNanos()) break;
-        }
-        return size(live) > offset;
-    }
-
-    /**
-     * Copies the bytes the run added (from {@code offset} to the last complete line) to
-     * {@code target}. When the file is now shorter (the app restarted), copies it from the start.
-     */
-    static long copyNewLines(Path live, long offset, Path target) throws IOException {
-        long size = size(live);
-        long from = size < offset ? 0 : offset;
-        if (!Files.isRegularFile(live, LinkOption.NOFOLLOW_LINKS) || size <= from) {
-            Files.write(target, new byte[0], StandardOpenOption.CREATE_NEW);
-            return 0;
-        }
-        try (FileChannel in = FileChannel.open(live, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS);
-             OutputStream o = Files.newOutputStream(target, StandardOpenOption.CREATE_NEW)) {
-            long end = lastNewline(in, from, size);
-            if (end <= from) return 0;
-            in.position(from);
-            InputStream s = java.nio.channels.Channels.newInputStream(in);
-            byte[] buf = new byte[1 << 16];
-            long left = end - from;
-            while (left > 0) {
-                int n = s.read(buf, 0, (int) Math.min(buf.length, left));
-                if (n < 0) break;
-                o.write(buf, 0, n);
-                left -= n;
-            }
-            return end - from - left;
-        }
-    }
-
-    /** Position just after the last '\n' in [from, size), or from when there is none. */
-    private static long lastNewline(FileChannel in, long from, long size) throws IOException {
-        java.nio.ByteBuffer b = java.nio.ByteBuffer.allocate(1 << 16);
-        long pos = size;
-        while (pos > from) {
-            long start = Math.max(from, pos - b.capacity());
-            b.clear().limit((int) (pos - start));
-            in.read(b, start);
-            for (int i = b.position() - 1; i >= 0; i--) {
-                if (b.get(i) == '\n') return start + i + 1;
-            }
-            pos = start;
-        }
-        return from;
-    }
-
-    private static long size(Path f) {
-        try {
-            return Files.isRegularFile(f, LinkOption.NOFOLLOW_LINKS) ? Files.size(f) : 0;
-        } catch (IOException e) {
-            return 0;
-        }
-    }
-
-    private static Path newRunDir(Path runs, long startedAtMillis) throws IOException {
-        byte[] r = new byte[3];
-        RANDOM.nextBytes(r);
-        Path dir = runs.resolve(RUN_ID.format(Instant.ofEpochMilli(startedAtMillis)) + "-" + HexFormat.of().formatHex(r));
-        return Files.createDirectory(dir);
-    }
-
-    private static Map<String, Object> summaryJson(LoadGenerator.Spec spec, DyeAim.Aim aim, LoadGenerator.Result load,
-                                                   TraceFile.Measure m, boolean traced, long tracedBytes, String summary,
-                                                   LiveSettings.Runtime rt) {
-        Map<String, Object> j = new LinkedHashMap<>();
-        j.put("schemaVersion", 1);
-        j.put("endpoint", aim.method() + " " + aim.path());
-        j.put("baseUrl", spec.baseUrl());
-        j.put("users", spec.users());
-        j.put("durationSeconds", spec.duration().toMillis() / 1000.0);
-        j.put("rampUpSeconds", spec.rampUp().toMillis() / 1000.0);
-        j.put("startedAt", Instant.ofEpochMilli(load.startedAtEpochMillis()).toString());
-        j.put("elapsedSeconds", round(load.elapsedNanos() / 1e9));
-        j.put("requests", load.requests());
-        j.put("successes", load.successes());
-        j.put("errors", load.errors());
-        j.put("errorsByKind", load.errorsByKind());
-        j.put("rateLimited", load.rateLimited());
-        j.put("rateLimitedByKind", load.rateLimitedByKind());
-        j.put("requestsPerSecond", round(load.requestsPerSecond()));
-        j.put("latencyMs", latency(load.latency()));
-        j.put("stoppedAtRequestCap", load.stoppedAtRequestCap());
-        Map<String, Object> t = new LinkedHashMap<>();
-        t.put("file", "traces.jsonl");
-        t.put("bytes", tracedBytes);
-        t.put("traceFileGrew", traced);
-        t.put("sampleRatio", rt.sampleRatio());
-        t.put("sampleRatioSource", rt.sampleSource());
-        t.put("tracedRequests", m.tracedRequests());
-        Map<String, Object> db = new LinkedHashMap<>();
-        db.put("avg", round(m.dbCallsAvg()));
-        db.put("min", m.dbCallsMin());
-        db.put("max", m.dbCallsMax());
-        t.put("dbCallsPerRequest", db);
-        t.put("serverLatencyMs", latency(m.serverLatency()));
-        t.put("badLines", m.badLines());
-        t.put("untrackedDbSpans", m.untrackedSpans());
-        j.put("trace", t);
-        j.put("dyedMethods", aim.methodCount());
-        Map<String, Object> app = new LinkedHashMap<>();
-        app.put("db", rt.db());
-        app.put("poolSize", rt.poolSize());
-        app.put("poolSizeSource", rt.poolSizeSource());
-        j.put("app", app);
-        j.put("agentVersion", OtelAgent.VERSION);
-        j.put("summary", summary);
-        return j;
-    }
-
-    private static Map<String, Object> latency(com.proofix.runner.angio.LatencyStats l) {
-        Map<String, Object> m = new LinkedHashMap<>();
-        m.put("avg", round(l.avgNanos() / 1e6));
-        m.put("p50", round(l.p50Nanos() / 1e6));
-        m.put("p95", round(l.p95Nanos() / 1e6));
-        m.put("max", round(l.maxNanos() / 1e6));
-        return m;
-    }
-
-    private static double round(double v) {
-        return Math.round(v * 1000) / 1000.0;
     }
 
     // --- options ----------------------------------------------------------------------------
@@ -676,21 +358,5 @@ final class AngioCommand {
         } catch (IOException e) {
             throw new AngioException("--body-file could not be read");
         }
-    }
-
-    private static void writeAtomically(Path target, byte[] bytes) throws IOException {
-        Path tmp = target.resolveSibling("." + target.getFileName() + "." + HexFormat.of().formatHex(rand()) + ".tmp");
-        try {
-            Files.write(tmp, bytes, StandardOpenOption.CREATE_NEW);
-            Files.move(tmp, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-        } finally {
-            Files.deleteIfExists(tmp);
-        }
-    }
-
-    private static byte[] rand() {
-        byte[] b = new byte[6];
-        RANDOM.nextBytes(b);
-        return b;
     }
 }
