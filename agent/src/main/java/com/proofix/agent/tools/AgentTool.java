@@ -89,10 +89,13 @@ public abstract class AgentTool extends BaseTool {
             props.put(p.name(), b.build());
             if (p.required()) required.add(p.name());
         }
-        Schema.Builder parameters = Schema.builder().type(Type.Known.OBJECT).properties(props);
-        if (!required.isEmpty()) parameters.required(required);
-        return Optional.of(FunctionDeclaration.builder().name(name()).description(description())
-                .parameters(parameters.build()).build());
+        FunctionDeclaration.Builder d = FunctionDeclaration.builder().name(name()).description(description());
+        if (!props.isEmpty()) { // Gemini rejects an OBJECT with empty properties: no parameters at all instead
+            Schema.Builder parameters = Schema.builder().type(Type.Known.OBJECT).properties(props);
+            if (!required.isEmpty()) parameters.required(required);
+            d.parameters(parameters.build());
+        }
+        return Optional.of(d.build());
     }
 
     @Override
