@@ -89,7 +89,8 @@ public final class RunMapper {
                 started.toString(), s.path("trace").path("sampleRatio").asDouble(0), m.tracedRequests(), s.path("requests").asLong(0),
                 lat.path("avg").asDouble(0), lat.path("p95").asDouble(0), s.path("errors").asLong(0),
                 s.path("agentVersion").asText(""), ms(m.endpointSelfNanos() / n), round(m.share(m.endpointSelfNanos())),
-                measured, observed, round(m.share(m.unmatchedSelfNanos())), byKind, pooled, poolSize(s), poolSource(s));
+                measured, observed, round(m.share(m.unmatchedSelfNanos())), byKind, pooled, poolSize(s), poolSource(s),
+                s.path("rateLimited").isIntegralNumber() ? Long.valueOf(s.path("rateLimited").asLong()) : null);
     }
 
     /** The pool size the start script set, only when load-summary.json says it was an override. */

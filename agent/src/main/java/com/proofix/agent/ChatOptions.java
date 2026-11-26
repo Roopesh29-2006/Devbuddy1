@@ -1,0 +1,119 @@
+package com.proofix.agent;
+
+import com.proofix.runner.angio.AngioException;
+import com.proofix.runner.angio.LoopbackGuard;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.function.UnaryOperator;
+import java.util.regex.Pattern;
+
+/**
+ * {@code chat} arguments:
+ * <pre>
+ * chat --graph &lt;g.rl&gt; --base-url &lt;url&gt; [--body-file &lt;f&gt;] [--model &lt;name&gt;]
+ * chat --resume &lt;id&gt; --graph &lt;g.rl&gt; --base-url &lt;url&gt; [--body-file &lt;f&gt;] [--model &lt;name&gt;]
+ * chat --list
+ * chat --check [--model &lt;name&gt;]
+ * </pre>
+ * {@code --debug} (any mode but --list) prints the redacted cause chain of a model failure to stderr.
+ * The model is {@code --model}, else {@value #MODEL_ENV}, else {@value #DEFAULT_MODEL}. The body
+ * file (at most 64 KB) is sent to every page that is not a GET.
+ */
+public record ChatOptions(Mode mode, Path graph, String baseUrl, byte[] body, String model, String resumeId, boolean debug) {
+
+    public enum Mode { NEW, RESUME, LIST, CHECK }
+
+    public static final String DEFAULT_MODEL = "gemini-2.5-flash";
+    public static final String MODEL_ENV = "DEVBUDDY_MODEL";
+    static final int MAX_BODY_BYTES = 64 * 1024;
+    private static final Pattern MODEL = Pattern.compile("[a-z0-9][a-z0-9.\\-]{0,63}");
+    private static final Pattern CHAT_ID = Pattern.compile("\\d{8}-\\d{6}-[0-9a-f]{4}");
+
+    public static final String USAGE = "usage: devbuddy-agent chat --graph <g.rl> --base-url <url> [--body-file <f>] [--model <name>]\n"
+            + "       devbuddy-agent chat --resume <id> --graph <g.rl> --base-url <url> [--body-file <f>] [--model <name>]\n"
+            + "       devbuddy-agent chat --list\n"
+            + "       devbuddy-agent chat --check [--model <name>]   (one real call: key, model and tools)\n"
+            +"       add --debug to print the cause chain of a model failure (redacted) to stderr";
+
+    /** A wrong argument; the message is safe to print (no file contents, no values from the environment). */
+    public static final class UsageException extends Exception {
+        public UsageException(String message) {
+            super(message);
+        }
+    }
+
+    public static ChatOptions parse(String[] args, UnaryOperator<String> env) throws UsageException {
+        if (args.length == 0 || !args[0].equals("chat")) throw new UsageException("the first argument must be chat");
+        Map<String, String> o = new LinkedHashMap<>();
+        for (int i = 1; i < args.length; i++) {
+            String a = args[i];
+            if (a.equals("--list") || a.equals("--check") || a.equals("--debug")) {
+                if (o.put(a.substring(2), "") != null) throw new UsageException(a + " given twice");
+                continue;
+            }
+            if (!a.startsWith("--") || a.length() < 3) throw new UsageException("unexpected argument " + a);
+            if (i + 1 >= args.length) throw new UsageException(a + " needs a value");
+            if (o.put(a.substring(2), args[++i]) != null) throw new UsageException(a + " given twice");
+        }
+        if (o.containsKey("list")) {
+            if (o.size() != 1) throw new UsageException("--list takes no other options");
+            return new ChatOptions(Mode.LIST, null, null, null, null, null, false);
+        }
+        boolean debug = o.remove("debug") != null;
+        for (String k : o.keySet()) {
+            if (!List.of("graph", "base-url", "body-file", "model", "resume", "check").contains(k)) {
+                throw new UsageException("unknown option --" + k);
+            }
+        }
+        if (o.containsKey("check")) {
+            for (String k : o.keySet()) {
+                if (!List.of("check", "model", "graph").contains(k)) throw new UsageException("--check takes only --model, --graph and --debug");
+            }
+            return new ChatOptions(Mode.CHECK, o.containsKey("graph") ? Path.of(o.get("graph")) : null, null, null,
+                    model(o, env), null, debug);
+        }
+        String resume = o.get("resume");
+        if (resume != null && !CHAT_ID.matcher(resume).matches()) {
+            throw new UsageException("--resume needs a chat id like 20261126-201500-a1b2 (see chat --list)");
+        }
+        Path graph = Path.of(need(o, "graph"));
+        if (!graph.getFileName().toString().endsWith(".rl")) throw new UsageException("--graph must be a .rl file");
+        String base = need(o, "base-url");
+        try {
+            LoopbackGuard.check(base);
+        } catch (AngioException e) {
+            throw new UsageException("--base-url: " + e.getMessage());
+        }
+        byte[] body = o.containsKey("body-file") ? bodyFile(Path.of(o.get("body-file"))) : null;
+        return new ChatOptions(resume == null ? Mode.NEW : Mode.RESUME, graph, base, body, model(o, env), resume, debug);
+    }
+
+    private static String model(Map<String, String> o, UnaryOperator<String> env) throws UsageException {
+        String model = o.containsKey("model") ? o.get("model") : env.apply(MODEL_ENV);
+        if (model == null || model.isBlank()) model = DEFAULT_MODEL;
+        if (!MODEL.matcher(model).matches()) throw new UsageException("the model name must look like " + DEFAULT_MODEL);
+        return model;
+    }
+
+    private static String need(Map<String, String> o, String k) throws UsageException {
+        String v = o.get(k);
+        if (v == null || v.isEmpty()) throw new UsageException("--" + k + " is required");
+        return v;
+    }
+
+    private static byte[] bodyFile(Path f) throws UsageException {
+        try {
+            if (!Files.isRegularFile(f, LinkOption.NOFOLLOW_LINKS)) throw new UsageException("--body-file is not a regular file");
+            if (Files.size(f) > MAX_BODY_BYTES) throw new UsageException("--body-file is larger than 64 KB");
+            return Files.readAllBytes(f);
+        } catch (IOException e) {
+            throw new UsageException("--body-file could not be read");
+        }
+    }
+}

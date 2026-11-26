@@ -1,0 +1,230 @@
+# DevBuddy agent — `chat` (Build 2B-2a)
+
+Ask a question about your app in plain words ("Can checkout handle 100 shoppers?") and DevBuddy
+answers with measured numbers. It reads the code map and saved test runs freely, asks you before
+every load test, and ends with a report in one of two shapes.
+
+```
+agent\mvnw.cmd -f agent\pom.xml package        (after runner\mvnw.cmd -f runner\pom.xml install)
+java -jar agent\target\devbuddy-agent.jar chat --check [--model <name>]
+java -jar agent\target\devbuddy-agent.jar chat --graph <g.rl> --base-url <url> [--body-file <f>] [--model <name>]
+java -jar agent\target\devbuddy-agent.jar chat --resume <id> --graph <g.rl> --base-url <url> [--body-file <f>] [--model <name>]
+java -jar agent\target\devbuddy-agent.jar chat --list
+```
+
+**Run `chat --check` first, right after setting `GOOGLE_API_KEY`** (see "The API key" below).
+- It makes one minimal real Gemini call: the agent's instruction, all six tool declarations and
+  "reply ok". No graph or app is needed (`--graph` is accepted and ignored), and nothing is saved.
+- Before the call it checks every declaration against Gemini's rules locally (`DeclarationRules`).
+- On success it prints exactly one line:
+  `Gemini key, model gemini-2.5-flash and DevBuddy's 6 tools: OK`.
+- On failure it prints the same plain line and exits with the same code as a chat (see "When
+  Gemini fails"). The key is never printed.
+
+Add `--debug` to any chat or check to print the cause chain of a model failure, with stack frames,
+to stderr. Every message is passed through `Redact`, so the key and absolute paths never appear.
+
+- `--graph`: a code map written by the runner's `scan --graph` (the same `.rl` file `angio` uses).
+- `--base-url`: the app on this machine. Only `localhost`, `127.0.0.1` or `[::1]` are accepted
+  (the runner's loopback rule).
+- `--body-file` (at most 64 KB): sent as the JSON body to every page that is not a GET (one body
+  per chat in this build).
+- `--model`: the Gemini model. Without it, `DEVBUDDY_MODEL`, else **`gemini-2.5-flash`**.
+
+## Data notice
+
+At the start of every chat DevBuddy prints:
+
+> Sent to Gemini: page and step names and test numbers. Never your source code, secrets or database contents.
+
+- **What Gemini sees:** your messages, the agent instruction, and the tool results. Those are page
+  names ("POST /checkout"), step names ("CheckoutService.checkout"), database and setting names,
+  node ids, and the numbers from saved and new test runs.
+- **What it never sees:** source code, file names or lines (the map's evidence is never passed
+  on), SQL, database contents, secret values, absolute paths, the API key.
+  `ToolResultsAreSafeTest` and `ChatFlowTest` check what the tools return and what the model is sent.
+- **The only network call** is the Gemini API. ADK reports through the OpenTelemetry API only, and
+  nothing is exported (`NoTelemetryTest`). Load is sent only to the app on this machine.
+
+## The API key
+
+- It is read **only** from `GOOGLE_API_KEY` (the variable Google ADK's Gemini docs use). It is
+  passed straight to the Gemini client (Gemini API mode, not Vertex), so a `GEMINI_API_KEY` is
+  ignored.
+- It is never printed, logged or saved. Saved chats hold only the variable's name.
+- When it is missing or empty, `chat` prints one line and exits 2:
+  `chat: set GOOGLE_API_KEY to your Gemini API key (it is read only from that variable, never shown and never saved).`
+- To set it for the current PowerShell session only, without it showing on screen or in history:
+
+  ```
+  $k = Read-Host "Gemini API key" -AsSecureString
+  $env:GOOGLE_API_KEY = [System.Net.NetworkCredential]::new("", $k).Password
+  Remove-Variable k
+  ```
+
+  Close the window, or run `Remove-Item Env:GOOGLE_API_KEY`, to forget it.
+
+## Tools
+
+The tool list is fixed. Names and descriptions use neutral words (pages, steps, databases, pools,
+settings), never Java-only words, so a Python adapter can plug in later (`NeutralWordsTest`).
+Each tool returns small JSON and wraps the runner's tested code.
+
+| Tool | Approval | Wraps | Returns |
+|---|---|---|---|
+| `list_pages` | no | `GraphQueries.pages` | each page, its id and the step that handles it |
+| `describe_page(page)` | no | `GraphQueries.ask trace` + `pools` | the steps, databases, connection pools, outside services and settings, with certainty |
+| `list_runs(page?)` | no | `RunQueries.runs` | saved runs: page, users, avgMs, p95Ms, rateLimited, traced requests |
+| `run_hotspots(runId)` | no | `RunQueries.hotspots` | per step, database and pool: calls, own and total ms per request, selfShare; the pool wait; the page's own time; the unexplained share |
+| `run_stepup(page, levels, secondsPerLevel)` | **every time** | `angio.StepUpRun` | per level: users, avgMs, p95Ms, errors, rateLimited, runId; breaking point; budget left |
+| `submit_report(...)` | no | our checker and renderer | accepted / sent back with the problems |
+
+## Before every load test: caps, budget, approval (all in code)
+
+`run_stepup` does these steps in order. The model only asks for a test; it never decides one runs.
+
+1. **Caps.** The runner's own `StepUpRun.prepare` checks: at most 10 levels, each 1-200 users,
+   going up; the loopback rule; the page is on the map and has no path variables. The agent also
+   requires 5-120 seconds per level.
+2. **Budget per chat:** at most **5 tests** and **10 minutes of testing**, measured with an
+   injected clock.
+   - A test whose estimate (10 s warm-up + levels × (seconds + 3 s)) does not fit is refused
+     before you are asked.
+   - The time is checked again before every level. A test that runs over is cut between levels,
+     and the result says which levels were not run.
+   - When the budget is used up, the model is told to report what it knows and list what it
+     still doesn't know.
+3. **Approval.** The `Approver` asks, e.g.
+   `Run a step-up test on POST /checkout: 10, 25, 50, 100 users, 30 s each (about 2 min 22 s)? [y/n]`.
+   - Only `y`/`yes` runs the test. `n`, end of input, or three unclear answers mean no.
+   - A no costs nothing; the model is told to continue without that test.
+4. **The test.** It prints progress lines in the chat, e.g.
+   `Testing 25 users... done: avg 305 ms, 0 errors` (or `..., 812 rate-limited`). Each level is
+   mapped onto the graph, as `angio stepup` does.
+
+**Rate limits.** 429 answers, and 503 answers with `Retry-After`, are `rateLimited`: not errors,
+and never a breaking point (see the runner README).
+- When a test sees them, its result has `rateLimiterSeen`. The agent must say the limiter kicked
+  in (protection working, not the app breaking).
+- If a report cites such a run without "tested with the rate limiter on" under its limits, the
+  checker adds it.
+- DevBuddy never tries to get around a limiter.
+
+At most 30 model calls per question (ADK `RunConfig`).
+
+## The report
+
+The model hands in the report as structured data (`submit_report`). Our code checks it and prints
+it; the model does not write the report text.
+
+- **Problem found:** Problem, Root cause (measured or hypothesis), Evidence, Proposed fix, Proof,
+  plus Limits and Still unknown.
+- **No problem found:** Verdict (e.g. "No problem found up to 100 users"; never "perfect"), Why it
+  holds up (each reason with a measured number), Evidence, Limits of this test, Watch-outs (the
+  part closest to its limit), plus Still unknown.
+
+**Evidence references.** Every claim carries at least one:
+- `{runId, metric}`, a run metric: avgMs, p95Ms, errors, rateLimited, requests, tracedRequests,
+  unmatchedShare, poolSize, users;
+- `{runId, metric, node}`, the metric of one step, database, pool or the page itself in that run:
+  callsPerRequest, totalMsPerRequest, selfMsPerRequest, selfShare;
+- `{node}`, a node on the map.
+
+Each reference may carry the `value` the claim relies on.
+
+**What the checker does in this build:** it checks that every reference **exists**.
+- An unknown run, metric or node, or a broken shape, sends the report back to the model once with
+  the list.
+- If the second try still fails, the report is printed with a visible
+  `UNVERIFIED: some evidence references could not be found ...` warning.
+- Comparing the values (the evidence guard) is 2B-2b. The schema already carries `value`, so its
+  shape won't change.
+
+**Names:** the printed report shows readable names (`CheckoutService.checkout`, `Postgres`, `the
+database connection pool`), never raw node keys. The keys stay in the JSON references.
+
+## Saved chats
+
+- **Location:** `<DevBuddy data folder>\chats\<id>.json`, i.e. `%LOCALAPPDATA%\DevBuddy\chats\`
+  on Windows (`~/Library/Caches/DevBuddy/chats` on macOS, `$XDG_CACHE_HOME`/`~/.cache` +
+  `DevBuddy/chats` elsewhere). `-Ddevbuddy.data.dir` moves the data folder.
+  - DevBuddy refuses a chats folder inside a git working tree.
+- **Id:** `yyyyMMdd-HHmmss-<4 hex>`. The file is replaced atomically after every entry.
+- **Format** (`schemaVersion` 1): `id`, `startedAt`, `model`, `graphName` (file name only),
+  `budget {testsUsed, secondsUsed}`, and `entries`, each with `type` and `at`:
+
+  | Entry type | Fields |
+  |---|---|
+  | `user` | `text` |
+  | `agent` | `text` |
+  | `tool_call` | `tool`, `args` |
+  | `tool_result` | `tool`, `result` |
+  | `approval` | `question`, `answer` y/n |
+  | `report` | `verified`, `report` (the JSON) |
+  | `notice` | `text` |
+
+- **Never stored:** the API key, absolute paths (also removed from what you type), the base URL,
+  host names, SQL.
+- **`chat --list`** shows each chat's id, start time, number of tests and first question.
+- **`chat --resume <id>`** (with `--graph` and `--base-url` again):
+  - reprints the chat and its reports;
+  - keeps the chat's budget;
+  - gives the model the earlier conversation once, as context.
+
+## When Gemini fails
+
+DevBuddy searches the whole cause chain of the failure (the real call arrives wrapped). It prints
+**one plain line** with Google's HTTP status and message, passed through `Redact` so the key and
+paths never appear. In a chat, the line ends with "; your chat is saved, resume with chat --resume
+<id>". The chat then stops (no new `you>` prompt), and the same line is saved in the chat file as a
+`notice`. `chat --check` prints the same line without that ending.
+
+| Gemini answered | Line | Retried | Exit |
+|---|---|---|---|
+| 400 with `API_KEY_INVALID` / "API key not valid", 401, 403 | `Gemini rejected the key in GOOGLE_API_KEY (HTTP 400 INVALID_ARGUMENT: <Google's message>)` | no | 2 |
+| 404 | `Gemini has no model <name> for this key (HTTP 404 NOT_FOUND); try --model gemini-flash-latest` | no | 2 |
+| other 400 | `Gemini refused the request (HTTP 400 <status>): <Google's message> (ClientException)` | no | 1 |
+| 429 | `Gemini is rate-limiting your key` | 3 times (2, 4, 8 s) | 5 |
+| 5xx | `Gemini is not answering right now (server errors) (HTTP 503 UNAVAILABLE)` | 3 times (2, 4, 8 s) | 5 |
+| anything else | `DevBuddy stopped unexpectedly: <root exception type>: <message>` | no | 1 |
+
+The model's 30-call limit per question is not a failure: DevBuddy says so and the chat goes on.
+
+**Real-run note (2B-2a, fixed).** The first real run failed every question, because `list_pages`
+declared an OBJECT with empty `properties`, which Gemini refuses with HTTP 400. Tools without
+parameters now send none. `DeclarationRulesTest` checks every declaration against Gemini's rules,
+and `chat --check` runs the same check before its call.
+
+## Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | done (`chat --check`: OK) |
+| 1 | unexpected failure, or Gemini refused the request (HTTP 400) |
+| 2 | usage error, `GOOGLE_API_KEY` missing, the key rejected (400 API_KEY_INVALID, 401, 403), or the model not found (404) |
+| 3 | code map missing or unreadable |
+| 4 | the chat could not be saved or opened |
+| 5 | model unavailable: 429 or 5xx after the retries (chat saved) |
+
+## Module rules
+
+- `agent/` is a standalone Maven module next to `runner/`.
+- It depends on `devbuddy-runner:lib` and `com.google.adk:google-adk` **1.15.0** (latest stable,
+  2026-11-26).
+- `jackson-bom` 2.23.0 aligns the Jackson 2.x family to the version Relate is built against
+  (`DependencyVersionsTest`).
+- The runner never depends on the agent, and the agent never uses Relate directly
+  (`ModuleBoundaryTest`).
+- `devbuddy-agent.jar` is about 250 MB because ADK brings its MCP, gRPC and Google Cloud
+  dependencies; trimming them is a later task.
+
+## Tests
+
+`agent\mvnw.cmd -f agent\pom.xml test` (after `runner\mvnw.cmd -f runner\pom.xml install`).
+
+- **No real AI, no internet.** `ScriptedLlm` is a scripted model behind ADK's own model extension
+  point (`BaseLlm`). It drives whole chats through ADK's real runner and tool loop.
+- Surefire blanks `GOOGLE_API_KEY` and `GEMINI_API_KEY`, so no test can reach a model.
+- Load tests use `ScriptedExecutor` with a `FakeClock`, so nothing waits. The one exception is
+  `StepUpRateLimitEndToEndTest` (about 30 s). It runs the real step-up against a stub app on
+  127.0.0.1 that answers 429 above 50 requests per second.

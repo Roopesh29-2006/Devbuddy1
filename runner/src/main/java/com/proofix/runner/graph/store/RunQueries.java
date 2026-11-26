@@ -58,6 +58,7 @@ public final class RunQueries {
                 r.put("avgMs", p.get("avgMs"));
                 r.put("p95Ms", p.get("p95Ms"));
                 r.put("tracedRequests", p.get("tracedRequests"));
+                r.put("rateLimited", p.get("rateLimited"));
                 r.put("poolSize", p.get("poolSize"));
                 r.put("poolSizeSource", p.get("poolSizeSource") == null ? "unknown" : p.get("poolSizeSource"));
                 runs.add(r);
@@ -81,6 +82,7 @@ public final class RunQueries {
                     .append(", slowest 5% ").append(ms(r.get("p95Ms"))).append(", ").append(r.get("tracedRequests"))
                     .append(" sampled requests");
             if (r.get("poolSize") != null) s.append(", pool ").append(r.get("poolSize")).append(" (set at start)");
+            if (r.get("rateLimited") instanceof Number n && n.longValue() > 0) s.append(", ").append(n).append(" rate-limited");
             s.append('\n');
         }
         return s.toString().stripTrailing();
@@ -132,7 +134,7 @@ public final class RunQueries {
             String id = (String) chosen.get("id");
             Map<String, Object> runOut = new LinkedHashMap<>();
             for (String k : List.of("id", "kind", "users", "durationSeconds", "startedAt", "sampleRatio", "tracedRequests",
-                    "requests", "avgMs", "p95Ms", "errors", "agentVersion", "unmatchedShare", "poolSize")) {
+                    "requests", "avgMs", "p95Ms", "errors", "rateLimited", "agentVersion", "unmatchedShare", "poolSize")) {
                 runOut.put(k, chosen.get(k));
             }
             runOut.put("poolSizeSource", chosen.get("poolSizeSource") == null ? "unknown" : chosen.get("poolSizeSource"));

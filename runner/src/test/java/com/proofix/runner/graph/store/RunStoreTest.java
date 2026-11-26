@@ -59,6 +59,11 @@ class RunStoreTest {
 
     /** POST /checkout -> CheckoutService.checkout -> CartItemRepository.findById -USES(POSSIBLE)-> H2, POSTGRESQL. */
     static Path writeGraph(Path file) throws Exception {
+        GraphStore.write(new GraphModel(writeGraphNodes(), writeGraphEdges(), 0, true, List.of()), file);
+        return file;
+    }
+
+    static List<GraphModel.Node> writeGraphNodes() {
         Map<String, Object> ep = new HashMap<>();
         ep.put("method", "POST");
         ep.put("path", "/checkout");
@@ -68,12 +73,14 @@ class RunStoreTest {
                 new GraphModel.Node(EP, GraphModel.ENDPOINT, ep, "endpoint-fact", List.of(ev())),
                 new GraphModel.Node("Datastore:H2", GraphModel.DATASTORE, Map.of("kind", "H2"), "library-call", List.of(ev())),
                 new GraphModel.Node("Datastore:POSTGRESQL", GraphModel.DATASTORE, Map.of("kind", "POSTGRESQL"), "library-call", List.of(ev())));
-        List<Edge> edges = List.of(new Edge("HANDLED_BY", EP, SVC, null, "handler-mapping", List.of(ev())),
+        return nodes;
+    }
+
+    static List<Edge> writeGraphEdges() {
+        return List.of(new Edge("HANDLED_BY", EP, SVC, null, "handler-mapping", List.of(ev())),
                 new Edge("CALLS", SVC, REPO, Certainty.CERTAIN, "call", List.of(ev())),
                 new Edge("USES", REPO, "Datastore:H2", Certainty.POSSIBLE, "repository", List.of(ev())),
                 new Edge("USES", REPO, "Datastore:POSTGRESQL", Certainty.POSSIBLE, "repository", List.of(ev())));
-        GraphStore.write(new GraphModel(nodes, edges, 0, true, List.of()), file);
-        return file;
     }
 
     static RunStore.RunData run(String id, double repoShare) {
@@ -137,6 +144,25 @@ class RunStoreTest {
         assertEquals("20261124-144338-4d7902", evidence.get("runId").asText());
         assertEquals(38, evidence.get("samples").asInt());
         assertEquals(List.of(List.of(1L)), q(graph, "MATCH (i:GraphInfo) RETURN i.storeVersion"), "store version stays 1");
+    }
+
+    @Test
+    void theRateLimitedCountIsStoredWhenKnown() throws Exception {
+        RunStore.RunData known = run("20261124-144338-4d7902", 0.12);
+        known = new RunStore.RunData(known.id(), known.kind(), known.endpointKey(), known.users(), known.durationSeconds(),
+                known.startedAt(), known.sampleRatio(), known.tracedRequests(), known.requests(), known.avgMs(), known.p95Ms(),
+                known.errors(), known.agentVersion(), known.endpointSelfMsPerRequest(), known.endpointSelfShare(), known.measured(),
+                known.observed(), known.unmatchedShare(), known.unmatchedByKind(), known.pooled(), known.poolSize(),
+                known.poolSizeSource(), 812L);
+        RunStore.write(graph, known);
+        RunStore.write(graph, run("20261124-144836-348ebd", 0.2));
+        assertEquals(List.of(List.of("20261124-144338-4d7902", 812L), java.util.Arrays.asList("20261124-144836-348ebd", null)),
+                q(graph, "MATCH (r:Run) RETURN r.id, r.rateLimited ORDER BY r.id"));
+        List<?> runs = (List<?>) RunQueries.runs(graph).get("runs");
+        assertEquals(812L, ((Map<?, ?>) runs.get(0)).get("rateLimited"));
+        assertTrue(((String) RunQueries.runs(graph).get("summary")).contains(", 812 rate-limited"));
+        Map<?, ?> run = (Map<?, ?>) RunQueries.hotspots(graph, "POST", "/checkout", "20261124-144338-4d7902").get("run");
+        assertEquals(812L, run.get("rateLimited"));
     }
 
     @Test

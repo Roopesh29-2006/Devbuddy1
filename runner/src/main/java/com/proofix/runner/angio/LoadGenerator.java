@@ -24,6 +24,12 @@ import java.util.concurrent.atomic.AtomicLong;
  * <p>[SEC] The target always goes through {@link LoopbackGuard}; redirects are never followed and
  * no proxy is used. Hard caps: {@link #MAX_USERS}, {@link #MAX_DURATION}, ramp-up no longer than
  * the duration, and {@link #MAX_REQUESTS} recorded requests (the run then stops early and says so).
+ *
+ * <p><b>Rate limits:</b> an HTTP 429, or a 503 with a {@code Retry-After} header, is the app's rate
+ * limiter answering (all virtual users come from one machine). Those responses are counted as
+ * {@code rateLimited}: not errors, not successes, and not in the latency numbers. The generator
+ * never tries to get around a limiter: it sends no extra headers (only {@code Content-Type} with a
+ * body), no varied source, and no retries; each user keeps its closed loop unchanged.
  */
 public final class LoadGenerator {
 
@@ -38,10 +44,29 @@ public final class LoadGenerator {
     public record Spec(String baseUrl, String method, String path, byte[] body, int users, Duration duration,
                        Duration rampUp) {}
 
-    /** One run's outcome. {@code errorsByKind}: HTTP status ("500"), "timeout" or "io-error". */
+    /**
+     * One run's outcome. {@code requests} counts every answer (successes + errors + rateLimited).
+     * {@code errorsByKind}: HTTP status ("500"), "timeout" or "io-error". {@code rateLimitedByKind}:
+     * "429" or "503" (503 only with Retry-After). {@code latency} covers the requests that were not
+     * rate-limited.
+     */
     public record Result(long startedAtEpochMillis, long elapsedNanos, long requests, long successes, long errors,
                          Map<String, Long> errorsByKind, LatencyStats latency, double requestsPerSecond,
-                         boolean stoppedAtRequestCap) {}
+                         boolean stoppedAtRequestCap, long rateLimited, Map<String, Long> rateLimitedByKind) {
+
+        /** Without rate-limited responses. */
+        public Result(long startedAtEpochMillis, long elapsedNanos, long requests, long successes, long errors,
+                      Map<String, Long> errorsByKind, LatencyStats latency, double requestsPerSecond,
+                      boolean stoppedAtRequestCap) {
+            this(startedAtEpochMillis, elapsedNanos, requests, successes, errors, errorsByKind, latency, requestsPerSecond,
+                    stoppedAtRequestCap, 0, Map.of());
+        }
+
+        /** The requests the app itself answered (not its rate limiter). */
+        public long answered() {
+            return requests - rateLimited;
+        }
+    }
 
     private final long maxRequests;
 
@@ -129,24 +154,38 @@ public final class LoadGenerator {
         for (User u : users) total += u.n;
         long[] latencies = new long[(int) total];
         long successes = 0;
+        long limited = 0;
         Map<String, Long> errors = new TreeMap<>();
+        Map<String, Long> limitedByKind = new TreeMap<>();
         int k = 0;
         for (User u : users) {
-            System.arraycopy(u.latency, 0, latencies, k, u.n);
-            k += u.n;
             for (int j = 0; j < u.n; j++) {
                 int st = u.status[j];
+                if (st == 429 || st == RATE_LIMITED_503) {
+                    limited++;
+                    limitedByKind.merge(st == 429 ? "429" : "503", 1L, Long::sum);
+                    continue; // the limiter's answer: not timed
+                }
+                latencies[k++] = u.latency[j];
                 if (st >= 200 && st < 300) successes++;
                 else errors.merge(kind(st), 1L, Long::sum);
             }
         }
         double seconds = elapsed / 1e9;
-        return new Result(startedAt, elapsed, total, successes, total - successes, errors, LatencyStats.of(latencies),
-                seconds > 0 ? total / seconds : 0, recorded.get() >= maxRequests);
+        return new Result(startedAt, elapsed, total, successes, total - successes - limited, errors,
+                LatencyStats.of(Arrays.copyOf(latencies, k)), seconds > 0 ? total / seconds : 0,
+                recorded.get() >= maxRequests, limited, limitedByKind);
     }
 
     static final int TIMEOUT = -1;
     static final int IO_ERROR = -2;
+    /** A 503 that carried Retry-After (a plain 503 stays an error). */
+    static final int RATE_LIMITED_503 = -3;
+
+    /** 429 as it is; 503 with Retry-After becomes {@link #RATE_LIMITED_503}; anything else as it is. */
+    static int classify(int status, boolean retryAfter) {
+        return status == 503 && retryAfter ? RATE_LIMITED_503 : status;
+    }
 
     private static String kind(int status) {
         return status == TIMEOUT ? "timeout" : status == IO_ERROR ? "io-error" : Integer.toString(status);
@@ -175,7 +214,7 @@ public final class LoadGenerator {
                 int st;
                 try {
                     HttpResponse<Void> r = client.send(request, HttpResponse.BodyHandlers.discarding());
-                    st = r.statusCode();
+                    st = classify(r.statusCode(), r.headers().firstValue("Retry-After").isPresent());
                 } catch (HttpTimeoutException e) {
                     st = TIMEOUT;
                 } catch (IOException e) {
