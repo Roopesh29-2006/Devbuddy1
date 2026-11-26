@@ -79,17 +79,31 @@ public final class RunStore {
      * Everything stored for one run. {@code endpointSelf*}: the endpoint span's own time (on
      * RAN_AGAINST). {@code unmatchedByKind}: span kind name -> share. {@code poolSize}: the size the
      * app's pool was set to at start (null unless known), {@code poolSizeSource} one of {@link #POOL_SOURCES}.
+     * {@code rateLimited}: responses from the app's rate limiter (429, or 503 with Retry-After); null
+     * when the run folder does not say (made before 2B-2a).
      */
     public record RunData(String id, String kind, String endpointKey, long users, double durationSeconds, String startedAt,
                           double sampleRatio, long tracedRequests, long requests, double avgMs, double p95Ms, long errors,
                           String agentVersion, double endpointSelfMsPerRequest, double endpointSelfShare,
                           List<Measured> measured, List<Observed> observed, double unmatchedShare,
-                          Map<String, Double> unmatchedByKind, List<Pooled> pooled, Long poolSize, String poolSizeSource) {
+                          Map<String, Double> unmatchedByKind, List<Pooled> pooled, Long poolSize, String poolSizeSource,
+                          Long rateLimited) {
         public RunData {
             measured = List.copyOf(measured);
             observed = List.copyOf(observed);
             unmatchedByKind = Map.copyOf(unmatchedByKind);
             pooled = List.copyOf(pooled);
+        }
+
+        /** A run whose rate-limited count is not known. */
+        public RunData(String id, String kind, String endpointKey, long users, double durationSeconds, String startedAt,
+                       double sampleRatio, long tracedRequests, long requests, double avgMs, double p95Ms, long errors,
+                       String agentVersion, double endpointSelfMsPerRequest, double endpointSelfShare,
+                       List<Measured> measured, List<Observed> observed, double unmatchedShare,
+                       Map<String, Double> unmatchedByKind, List<Pooled> pooled, Long poolSize, String poolSizeSource) {
+            this(id, kind, endpointKey, users, durationSeconds, startedAt, sampleRatio, tracedRequests, requests, avgMs, p95Ms,
+                    errors, agentVersion, endpointSelfMsPerRequest, endpointSelfShare, measured, observed, unmatchedShare,
+                    unmatchedByKind, pooled, poolSize, poolSizeSource, null);
         }
 
         /** A run without pool measurements (no ConnectionPool node, or made before 2B-1b-3). */
@@ -241,6 +255,7 @@ public final class RunStore {
         p.put("avgMs", r.avgMs());
         p.put("p95Ms", r.p95Ms());
         p.put("errors", r.errors());
+        if (r.rateLimited() != null) p.put("rateLimited", r.rateLimited());
         p.put("agentVersion", r.agentVersion());
         p.put("unmatchedShare", r.unmatchedShare());
         p.put("unmatchedByKind", json(new java.util.TreeMap<>(r.unmatchedByKind())));

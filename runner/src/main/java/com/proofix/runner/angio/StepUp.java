@@ -14,8 +14,14 @@ import java.util.Locale;
  * of its requests (the first level counts too). A level where no request finished is a breaking
  * point as well.
  *
+ * <p><b>Rate limits:</b> responses from the app's rate limiter ({@link LoadGenerator.Result#rateLimited})
+ * are never errors and never a breaking point: the error share and the p95 cover only the requests
+ * the app answered, and a level where every request was rate-limited is skipped by the rule (it
+ * stops the step-up early instead). The baseline p95 is the first level the app answered.
+ *
  * <p><b>Early stop</b> (the next levels are not run): a level hit the request cap, more than
- * {@link #STOP_ERROR_SHARE} of its requests failed, or no request finished.
+ * {@link #STOP_ERROR_SHARE} of its requests failed, no request finished, or every request was
+ * rate-limited.
  */
 public final class StepUp {
     private StepUp() {}
@@ -29,8 +35,14 @@ public final class StepUp {
 
     /** One measured level: the load result and what the traces showed (null when not read). */
     public record Level(int users, LoadGenerator.Result load, TraceFile.Measure trace) {
+        /** Errors among the requests the app answered (rate-limited ones left out). */
         public double errorShare() {
-            return load.requests() == 0 ? 0 : (double) load.errors() / load.requests();
+            return load.answered() == 0 ? 0 : (double) load.errors() / load.answered();
+        }
+
+        /** Requests finished, but the rate limiter answered all of them. */
+        public boolean allRateLimited() {
+            return load.requests() > 0 && load.answered() == 0;
         }
     }
 
@@ -68,6 +80,7 @@ public final class StepUp {
     /** Why the levels after this one should not run, or null to go on. */
     public static String stopReason(Level l) {
         if (l.load().requests() == 0) return "no request finished";
+        if (l.allRateLimited()) return "every request was rate-limited (the app's limiter is protecting it)";
         if (l.load().stoppedAtRequestCap()) return "it hit the " + LoadGenerator.MAX_REQUESTS + "-request limit";
         if (l.errorShare() > STOP_ERROR_SHARE) {
             return "more than " + percent(STOP_ERROR_SHARE) + " of requests failed (" + percent(l.errorShare()) + ")";
@@ -87,13 +100,19 @@ public final class StepUp {
     /** The first level that breaks the rule, or null. */
     public static BreakingPoint breakingPoint(List<Level> levels) {
         if (levels.isEmpty()) return null;
-        long baseP95 = levels.get(0).load().latency().p95Nanos();
+        int base = -1;
+        long baseP95 = 0;
         for (int i = 0; i < levels.size(); i++) {
             Level l = levels.get(i);
             if (l.load().requests() == 0) return new BreakingPoint(i, l.users(), "no request finished");
+            if (l.allRateLimited()) continue; // the limiter answered, not the app
+            if (base < 0) {
+                base = i;
+                baseP95 = l.load().latency().p95Nanos();
+            }
             List<String> why = new ArrayList<>();
             long p95 = l.load().latency().p95Nanos();
-            if (i > 0 && p95 > P95_FACTOR * baseP95) {
+            if (i > base && p95 > P95_FACTOR * baseP95) {
                 why.add("slowest 5% went from " + PlainSummary.time(baseP95) + " to " + PlainSummary.time(p95));
             }
             if (l.errorShare() >= ERROR_SHARE) {
@@ -123,10 +142,15 @@ public final class StepUp {
                 s.append("no request finished\n");
                 continue;
             }
+            if (l.allRateLimited()) {
+                s.append("every request was rate-limited (").append(l.load().rateLimited()).append(")\n");
+                continue;
+            }
             s.append("avg ").append(PlainSummary.time(l.load().latency().avgNanos()))
                     .append(", slowest 5% ").append(PlainSummary.time(l.load().latency().p95Nanos()))
                     .append(", ").append(l.load().errors()).append(l.load().errors() == 1 ? " error" : " errors");
             if (l.load().errors() > 0) s.append(" (").append(percent(l.errorShare())).append(')');
+            if (l.load().rateLimited() > 0) s.append(", ").append(l.load().rateLimited()).append(" rate-limited");
             s.append('\n');
         }
         if (stop != null) {
@@ -144,7 +168,18 @@ public final class StepUp {
             s.append("No breaking point found up to ").append(users(top)).append('.');
         }
         s.append(' ').append(dbCalls(thing, levels));
+        Integer limitedAt = rateLimitedFrom(levels);
+        if (limitedAt != null) {
+            s.append("\nThe app's rate limiter answered some requests from ").append(users(limitedAt))
+                    .append(" on: its protection working, not the app breaking. Those answers are not counted as errors or in the times.");
+        }
         return s.toString();
+    }
+
+    /** The users of the first level with a rate-limited response, or null. */
+    public static Integer rateLimitedFrom(List<Level> levels) {
+        for (Level l : levels) if (l.load().rateLimited() > 0) return l.users();
+        return null;
     }
 
     /** From the level with the most traced requests; "about" when the levels or the requests disagree. */

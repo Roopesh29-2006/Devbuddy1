@@ -31,6 +31,10 @@ public final class PlainSummary {
         if (load.requests() == 0) {
             return s.append("No request finished, so there is nothing to measure.").toString();
         }
+        if (load.answered() == 0) {
+            return s.append("The app's rate limiter answered every request (").append(load.rateLimited())
+                    .append("), so there is nothing to time: its protection working, not the app breaking.").toString();
+        }
         s.append("Average ").append(thing.equals("the endpoint") ? "response" : thing).append(" time: ")
                 .append(time(load.latency().avgNanos())).append(" (slowest 5%: ")
                 .append(time(load.latency().p95Nanos())).append("). ");
@@ -38,10 +42,14 @@ public final class PlainSummary {
                 .append(String.format(Locale.ROOT, "%.0f", load.requestsPerSecond())).append(" per second. ");
         s.append("Errors: ").append(load.errors());
         if (load.errors() > 0) {
-            s.append(" (").append(String.format(Locale.ROOT, "%.1f", 100.0 * load.errors() / load.requests()))
+            s.append(" (").append(String.format(Locale.ROOT, "%.1f", 100.0 * load.errors() / load.answered()))
                     .append("%, mostly ").append(mostCommon(load.errorsByKind())).append(")");
         }
         s.append(". ");
+        if (load.rateLimited() > 0) {
+            s.append("Rate-limited: ").append(load.rateLimited()).append(" (the app's limiter answered; not counted as"
+                    + " errors or in the times). ");
+        }
         if (trace == null || trace.tracedRequests() == 0) {
             s.append("No traces were recorded for this endpoint, so database calls could not be counted.");
         } else {
@@ -52,12 +60,12 @@ public final class PlainSummary {
             if (sampleRatio < 1.0) {
                 s.append(" (counted on ").append(trace.tracedRequests()).append(" sampled requests, ")
                         .append(ratio(sampleRatio)).append(" of requests traced)");
-            } else if (trace.tracedRequests() < TRACED_ENOUGH * load.requests()) {
-                s.append(" (from ").append(trace.tracedRequests()).append(" of ").append(load.requests())
+            } else if (trace.tracedRequests() < TRACED_ENOUGH * load.answered()) {
+                s.append(" (from ").append(trace.tracedRequests()).append(" of ").append(load.answered())
                         .append(" requests traced)");
             }
             s.append('.');
-            double expected = load.requests() * sampleRatio;
+            double expected = load.answered() * sampleRatio; // the app's own answers (none when rate-limited)
             if (sampleRatio < 1.0 && expected >= MIN_EXPECTED && trace.tracedRequests() < ARRIVED_ENOUGH * expected) {
                 s.append(" Fewer traces arrived than expected (").append(trace.tracedRequests()).append(" of about ")
                         .append(Math.round(expected)).append("): the measuring agent may have dropped some, so the"

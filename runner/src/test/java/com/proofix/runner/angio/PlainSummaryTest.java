@@ -76,6 +76,25 @@ class PlainSummaryTest {
     }
 
     @Test
+    void rateLimitedAnswersAreSaidSeparately() {
+        LoadGenerator.Result r = new LoadGenerator.Result(0, 60_000_000_000L, 9_000, 5_950, 50, Map.of("500", 50L),
+                new LatencyStats(6_000, 40_000_000, 40_000_000, 90_000_000, 90_000_000), 150, false, 3_000, Map.of("429", 3_000L));
+        String s = PlainSummary.of("/checkout", 50, Duration.ofSeconds(60), r, trace(6000, 53, 53, 53), 1.0);
+        assertEquals("Sent 50 virtual users to checkout for 60 seconds. Average checkout time: 40 ms (slowest 5%: 90 ms). "
+                + "Requests: 9000, about 150 per second. Errors: 50 (0.8%, mostly HTTP 500). Rate-limited: 3000 (the app's"
+                + " limiter answered; not counted as errors or in the times). Each checkout made 53 database calls.", s);
+    }
+
+    @Test
+    void everyRequestRateLimitedHasNothingToTime() {
+        LoadGenerator.Result r = new LoadGenerator.Result(0, 60_000_000_000L, 800, 0, 0, Map.of(),
+                LatencyStats.of(new long[0]), 13, false, 800, Map.of("429", 800L));
+        assertEquals("Sent 50 virtual users to checkout for 60 seconds. The app's rate limiter answered every request (800),"
+                + " so there is nothing to time: its protection working, not the app breaking.",
+                PlainSummary.of("/checkout", 50, Duration.ofSeconds(60), r, trace(0, 0, 0, 0), 1.0));
+    }
+
+    @Test
     void formatting() {
         assertEquals("0.4 ms", PlainSummary.time(400_000));
         assertEquals("38 ms", PlainSummary.time(38_000_000));

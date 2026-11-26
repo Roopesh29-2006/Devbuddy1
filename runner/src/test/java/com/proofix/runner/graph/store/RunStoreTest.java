@@ -140,6 +140,25 @@ class RunStoreTest {
     }
 
     @Test
+    void theRateLimitedCountIsStoredWhenKnown() throws Exception {
+        RunStore.RunData known = run("20261124-144338-4d7902", 0.12);
+        known = new RunStore.RunData(known.id(), known.kind(), known.endpointKey(), known.users(), known.durationSeconds(),
+                known.startedAt(), known.sampleRatio(), known.tracedRequests(), known.requests(), known.avgMs(), known.p95Ms(),
+                known.errors(), known.agentVersion(), known.endpointSelfMsPerRequest(), known.endpointSelfShare(), known.measured(),
+                known.observed(), known.unmatchedShare(), known.unmatchedByKind(), known.pooled(), known.poolSize(),
+                known.poolSizeSource(), 812L);
+        RunStore.write(graph, known);
+        RunStore.write(graph, run("20261124-144836-348ebd", 0.2));
+        assertEquals(List.of(List.of("20261124-144338-4d7902", 812L), java.util.Arrays.asList("20261124-144836-348ebd", null)),
+                q(graph, "MATCH (r:Run) RETURN r.id, r.rateLimited ORDER BY r.id"));
+        List<?> runs = (List<?>) RunQueries.runs(graph).get("runs");
+        assertEquals(812L, ((Map<?, ?>) runs.get(0)).get("rateLimited"));
+        assertTrue(((String) RunQueries.runs(graph).get("summary")).contains(", 812 rate-limited"));
+        Map<?, ?> run = (Map<?, ?>) RunQueries.hotspots(graph, "POST", "/checkout", "20261124-144338-4d7902").get("run");
+        assertEquals(812L, run.get("rateLimited"));
+    }
+
+    @Test
     void theCodeGraphIsIdenticalBeforeAndAfter() throws Exception {
         List<String> before = codeGraphSnapshot(graph);
         RunStore.write(graph, run("20261124-144338-4d7902", 0.12));

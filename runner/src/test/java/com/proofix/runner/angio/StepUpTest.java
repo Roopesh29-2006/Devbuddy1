@@ -140,6 +140,62 @@ class StepUpTest {
         assertThrows(AngioException.class, () -> StepUp.checkLevels(List.of(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11)));
     }
 
+    /** {@code answered} requests answered by the app, {@code limited} more by its rate limiter (429). */
+    private static StepUp.Level limited(int users, long answered, long errors, long limited, long avgMs, long p95Ms) {
+        LoadGenerator.Result r = new LoadGenerator.Result(0, Duration.ofSeconds(30).toNanos(), answered + limited,
+                answered - errors, errors, errors == 0 ? Map.of() : Map.of("500", errors),
+                new LatencyStats(answered, avgMs * MS, avgMs * MS, p95Ms * MS, p95Ms * 2 * MS), (answered + limited) / 30.0,
+                false, limited, limited == 0 ? Map.of() : Map.of("429", limited));
+        return new StepUp.Level(users, r, null);
+    }
+
+    @Test
+    void rateLimitedAnswersAreNotErrorsAndNotABreakingPoint() {
+        // 100 errors among 10,000 answered = 1% (the breaking rule); 90,000 429s must not dilute or add to it
+        assertEquals(0.01, limited(50, 10_000, 100, 90_000, 20, 40).errorShare());
+        assertEquals(0.0, limited(50, 10_000, 0, 90_000, 20, 40).errorShare());
+        List<StepUp.Level> ls = List.of(ok(10, 12, 25), limited(25, 9_000, 0, 5_000, 13, 30), limited(50, 9_000, 0, 60_000, 14, 35));
+        assertNull(StepUp.breakingPoint(ls));
+        assertNull(StepUp.earlyStop(ls, List.of(10, 25, 50)));
+        assertEquals(25, StepUp.rateLimitedFrom(ls));
+    }
+
+    @Test
+    void aLevelTheLimiterAnsweredEntirelyStopsEarlyButIsNoBreakingPoint() {
+        List<StepUp.Level> ls = List.of(ok(10, 12, 25), limited(25, 0, 0, 40_000, 0, 0));
+        assertNull(StepUp.breakingPoint(ls));
+        StepUp.EarlyStop stop = StepUp.earlyStop(ls, List.of(10, 25, 50));
+        assertEquals("every request was rate-limited (the app's limiter is protecting it)", stop.reason());
+        assertEquals(List.of(50), stop.notRun());
+        String text = StepUp.text("/checkout", Duration.ofSeconds(30), ls, null, stop);
+        assertTrue(text.contains("  25 users: every request was rate-limited (40000)\n"), text);
+        assertTrue(text.endsWith("The app's rate limiter answered some requests from 25 users on: its protection working, "
+                + "not the app breaking. Those answers are not counted as errors or in the times."), text);
+    }
+
+    @Test
+    void theBaselineIsTheFirstLevelTheAppAnswered() {
+        // the first level is all 429s; the p95 rule compares against the 25-user level
+        List<StepUp.Level> ls = List.of(limited(10, 0, 0, 500, 0, 0), ok(25, 12, 25), ok(50, 90, 400));
+        StepUp.BreakingPoint bp = StepUp.breakingPoint(ls);
+        assertEquals(50, bp.users());
+        assertEquals("slowest 5% went from 25 ms to 400 ms", bp.reason());
+    }
+
+    @Test
+    void slownessAmongTheAnsweredRequestsStillBreaks() {
+        List<StepUp.Level> ls = List.of(ok(10, 12, 25), limited(25, 5_000, 0, 5_000, 200, 400));
+        assertEquals(25, StepUp.breakingPoint(ls).users());
+        String text = StepUp.text("/checkout", Duration.ofSeconds(30), ls, StepUp.breakingPoint(ls), null);
+        assertTrue(text.contains("  25 users: avg 200 ms, slowest 5% 400 ms, 0 errors, 5000 rate-limited\n"), text);
+    }
+
+    @Test
+    void withoutRateLimitsTheTextIsUnchanged() {
+        String text = StepUp.text("/checkout", Duration.ofSeconds(30), List.of(ok(10, 12, 25)), null, null);
+        assertTrue(!text.contains("rate"), text);
+    }
+
     @Test
     void theWholeRunMustFitInThirtyMinutes() throws Exception {
         StepUp.checkTotal(5, Duration.ofMinutes(5), Duration.ofMinutes(5));

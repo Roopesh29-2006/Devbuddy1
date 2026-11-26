@@ -353,6 +353,7 @@ final class AngioCommand {
         w.put("users", warm == null ? 0 : levels.get(0));
         w.put("requests", warm == null ? 0 : warm.requests());
         w.put("errors", warm == null ? 0 : warm.errors());
+        w.put("rateLimited", warm == null ? 0 : warm.rateLimited());
         j.put("warmup", w);
         List<Object> ls = new ArrayList<>();
         for (int i = 0; i < measured.size(); i++) {
@@ -363,6 +364,7 @@ final class AngioCommand {
             m.put("requests", l.load().requests());
             m.put("errors", l.load().errors());
             m.put("errorShare", round(l.errorShare()));
+            m.put("rateLimited", l.load().rateLimited());
             m.put("requestsPerSecond", round(l.load().requestsPerSecond()));
             m.put("latencyMs", latency(l.load().latency()));
             m.put("tracedRequests", l.trace().tracedRequests());
@@ -378,6 +380,7 @@ final class AngioCommand {
         rule.put("errorShareAtLeast", StepUp.ERROR_SHARE);
         rule.put("stopWhenErrorShareAbove", StepUp.STOP_ERROR_SHARE);
         j.put("rule", rule);
+        j.put("rateLimitedFromUsers", StepUp.rateLimitedFrom(measured));
         if (bp == null) {
             j.put("breakingPoint", null);
         } else {
@@ -567,6 +570,8 @@ final class AngioCommand {
         j.put("successes", load.successes());
         j.put("errors", load.errors());
         j.put("errorsByKind", load.errorsByKind());
+        j.put("rateLimited", load.rateLimited());
+        j.put("rateLimitedByKind", load.rateLimitedByKind());
         j.put("requestsPerSecond", round(load.requestsPerSecond()));
         j.put("latencyMs", latency(load.latency()));
         j.put("stoppedAtRequestCap", load.stoppedAtRequestCap());
