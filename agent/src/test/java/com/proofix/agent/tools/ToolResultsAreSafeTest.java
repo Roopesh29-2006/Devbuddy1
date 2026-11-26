@@ -18,7 +18,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
  * database contents") holds for what the tools hand the model: no source text or file names,
  * no SQL, no absolute paths.
  */
-class ToolResultsAreSafeTest {
+public class ToolResultsAreSafeTest {
 
     @TempDir
     Path tmp;
@@ -27,10 +27,10 @@ class ToolResultsAreSafeTest {
     static final Pattern ABSOLUTE = Pattern.compile("[A-Za-z]:[\\\\/]|\\\\\\\\|(^|[\\s\"'])/(home|Users|tmp|var|etc|root|mnt)/");
 
     /** Every leak this test knows how to see, as one list of messages (empty = safe). */
-    static List<String> leaks(String json, Path tmp) {
+    public static List<String> leaks(String json, Path tmp) {
         List<String> found = new ArrayList<>();
         if (json.contains(".java")) found.add("a source file name");
-        if (json.contains("evidence") || json.contains("sha256")) found.add("evidence details");
+        if (json.contains("commitSha") || json.contains("sha256") || json.contains("\"line\"")) found.add("map evidence details");
         if (json.contains(TestMap.EVIDENCE_FILE)) found.add("the evidence file");
         if (SQL.matcher(json).find()) found.add("SQL");
         if (ABSOLUTE.matcher(json).find()) found.add("an absolute path");

@@ -34,9 +34,16 @@ class ApiKeyTest {
     void aMissingKeyGivesOneLineNamingTheVariableAndExitsTwo() {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         ByteArrayOutputStream err = new ByteArrayOutputStream();
-        int code = ChatMain.run(new String[] {"chat", "--graph", "g.rl", "--base-url", "http://127.0.0.1:8080"},
-                Map.of("GEMINI_API_KEY", CANARY)::get, new PrintStream(out, true, StandardCharsets.UTF_8),
-                new PrintStream(err, true, StandardCharsets.UTF_8));
+        boolean[] modelBuilt = {false};
+        ChatMain.Environment env = new ChatMain.Environment(Map.of("GEMINI_API_KEY", CANARY)::get,
+                new java.io.BufferedReader(new java.io.StringReader("")), new PrintStream(out, true, StandardCharsets.UTF_8),
+                new PrintStream(err, true, StandardCharsets.UTF_8), java.time.Clock.systemUTC(), null,
+                name -> {
+                    modelBuilt[0] = true;
+                    return null;
+                }, d -> { }, null);
+        int code = ChatMain.run(new String[] {"chat", "--graph", "g.rl", "--base-url", "http://127.0.0.1:8080"}, env);
+        assertFalse(modelBuilt[0], "no model is built without a key");
         String e = err.toString(StandardCharsets.UTF_8);
         assertEquals(ChatMain.USAGE_ERROR, code);
         assertEquals(ApiKey.MISSING + System.lineSeparator(), e);
