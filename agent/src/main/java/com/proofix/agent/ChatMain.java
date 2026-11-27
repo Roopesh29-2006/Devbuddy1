@@ -12,6 +12,8 @@ import com.proofix.runner.angio.AngioException;
 import com.proofix.runner.angio.AngioPaths;
 import com.proofix.runner.graph.store.GraphQueries;
 import com.proofix.runner.graph.store.GraphStore;
+import io.reactivex.rxjava3.core.Scheduler;
+import io.reactivex.rxjava3.schedulers.Schedulers;
 
 import java.io.BufferedReader;
 import java.io.IOException;
@@ -44,7 +46,14 @@ public final class ChatMain {
     /** What a chat needs from outside; tests replace the model, the console, the executor and the clock. */
     public record Environment(UnaryOperator<String> env, BufferedReader in, PrintStream out, PrintStream err, Clock clock,
                               AngioPaths paths, Function<String, BaseLlm> model, RetryingLlm.Sleeper sleeper,
-                              StepUpExecutor executor) {}
+                              StepUpExecutor executor, Scheduler modelTimer) {
+        /** The real time limit for model calls ({@link RetryingLlm#CALL_TIMEOUT}). */
+        public Environment(UnaryOperator<String> env, BufferedReader in, PrintStream out, PrintStream err, Clock clock,
+                           AngioPaths paths, Function<String, BaseLlm> model, RetryingLlm.Sleeper sleeper,
+                           StepUpExecutor executor) {
+            this(env, in, out, err, clock, paths, model, sleeper, executor, Schedulers.computation());
+        }
+    }
 
     public static void main(String[] args) {
         // ADK only uses the OpenTelemetry API; make sure nothing is ever exported (no network but the model API).
@@ -109,7 +118,7 @@ public final class ChatMain {
 
         PrintStream out = e.out();
         Budget budget = new Budget(e.clock(), chat.testsUsed(), chat.timeUsed());
-        BaseLlm model = new RetryingLlm(e.model().apply(options.model()), e.sleeper());
+        BaseLlm model = new RetryingLlm(e.model().apply(options.model()), e.sleeper(), e.modelTimer(), e.out());
         ChatSession session = new ChatSession(options.graph(), options.baseUrl(), options.body(), model,
                 new ConsoleApprover(e.in(), out), e.executor(), budget, out, chat, context, options.model(), redact, debug);
 
@@ -148,7 +157,7 @@ public final class ChatMain {
 
     /** One minimal real call with all six tool declarations; one line out, the error table's exit code. */
     private static int check(ChatOptions options, Environment e, ApiKey key, Redact redact, PrintStream debug) {
-        BaseLlm model = new RetryingLlm(e.model().apply(options.model()), e.sleeper());
+        BaseLlm model = new RetryingLlm(e.model().apply(options.model()), e.sleeper(), e.modelTimer(), e.out());
         ModelErrors.Failure f = ChatSession.check(model, options.model(), redact, debug);
         if (f == null) {
             e.out().println(checkOk(options.model()));

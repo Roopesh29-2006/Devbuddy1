@@ -182,11 +182,15 @@ paths never appear. In a chat, the line ends with "; your chat is saved, resume 
 | Gemini answered | Line | Retried | Exit |
 |---|---|---|---|
 | 400 with `API_KEY_INVALID` / "API key not valid", 401, 403 | `Gemini rejected the key in GOOGLE_API_KEY (HTTP 400 INVALID_ARGUMENT: <Google's message>)` | no | 2 |
-| 404 | `Gemini has no model <name> for this key (HTTP 404 NOT_FOUND); try --model gemini-flash-latest` | no | 2 |
+| 404 | `Gemini has no model <name> for this key (HTTP 404 NOT_FOUND); try --model gemini-flash-latest or --model gemini-flash-lite-latest` | no | 2 |
 | other 400 | `Gemini refused the request (HTTP 400 <status>): <Google's message> (ClientException)` | no | 1 |
 | 429 | `Gemini is rate-limiting your key` | 3 times (2, 4, 8 s) | 5 |
 | 5xx | `Gemini is not answering right now (server errors) (HTTP 503 UNAVAILABLE)` | 3 times (2, 4, 8 s) | 5 |
+| no answer within 90 s (`RetryingLlm.CALL_TIMEOUT`) | `Gemini did not answer in time` | 3 times (2, 4, 8 s) | 5 |
 | anything else | `DevBuddy stopped unexpectedly: <root exception type>: <message>` | no | 1 |
+
+Every retry prints one line first: `Gemini is busy, retrying in 2 s (attempt 1 of 3)...` (429/5xx) or
+`Gemini did not answer in 90 s, retrying in 2 s (attempt 1 of 3)...` (time limit).
 
 The model's 30-call limit per question is not a failure: DevBuddy says so and the chat goes on.
 

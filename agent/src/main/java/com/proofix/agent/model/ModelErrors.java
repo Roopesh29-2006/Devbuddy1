@@ -37,8 +37,11 @@ public final class ModelErrors {
         RetryingLlm.ModelUnavailableException down = find(t, RetryingLlm.ModelUnavailableException.class);
         if (api == null) {
             if (down != null) {
-                return new Failure(down.rateLimited() ? Kind.RATE_LIMITED : Kind.UNAVAILABLE, 0,
-                        down.rateLimited() ? RATE_LIMITED_LINE : UNAVAILABLE_LINE);
+                return switch (down.reason()) {
+                    case RATE_LIMITED -> new Failure(Kind.RATE_LIMITED, 0, RATE_LIMITED_LINE);
+                    case TIMED_OUT -> new Failure(Kind.UNAVAILABLE, 0, TIMED_OUT_LINE);
+                    case SERVER_ERROR -> new Failure(Kind.UNAVAILABLE, 0, UNAVAILABLE_LINE);
+                };
             }
             Throwable root = root(t);
             String msg = clean(root.getMessage(), redact);
@@ -57,7 +60,7 @@ public final class ModelErrors {
         }
         if (code == 404) {
             return new Failure(Kind.MODEL_NOT_FOUND, code, "Gemini has no model " + clean(model, redact) + " for this key (" + http
-                    + "); try --model gemini-flash-latest");
+                    + "); try --model gemini-flash-latest or --model gemini-flash-lite-latest");
         }
         if (code == 429) return new Failure(Kind.RATE_LIMITED, code, RATE_LIMITED_LINE);
         if (code >= 500) return new Failure(Kind.UNAVAILABLE, code, UNAVAILABLE_LINE + " (" + http + ")");
@@ -67,6 +70,7 @@ public final class ModelErrors {
 
     public static final String RATE_LIMITED_LINE = "Gemini is rate-limiting your key";
     public static final String UNAVAILABLE_LINE = "Gemini is not answering right now (server errors)";
+    public static final String TIMED_OUT_LINE = "Gemini did not answer in time";
 
     /** The cause chain with stack frames, every message redacted (for --debug). */
     public static String trace(Throwable t, Redact redact) {
