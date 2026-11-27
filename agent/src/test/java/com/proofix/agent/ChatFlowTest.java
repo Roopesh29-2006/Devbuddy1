@@ -132,8 +132,8 @@ class ChatFlowTest {
         assertEquals(1, executor.calls());
         assertEquals(0, model.left());
 
-        assertEquals(List.of("user", "tool_call", "tool_result", "tool_call", "approval", "tool_result", "tool_call", "report",
-                "tool_result", "agent", "user", "agent"), types());
+        assertEquals(List.of("user", "tool_call", "tool_result", "tool_call", "approval", "tool_result", "tool_call", "check",
+                "report", "tool_result", "agent", "user", "agent"), types());
         Map<String, Object> approval = entries().get(4);
         assertEquals("y", approval.get("answer"));
 

@@ -33,11 +33,11 @@ class ReportValidatorTest {
     void bothShapesWithRealReferencesPass() throws Exception {
         ReportValidator.Result p = validator.check(Reports.problem());
         assertEquals(List.of(), p.problems());
-        assertEquals(List.of(), p.unknownRefs());
+        assertEquals(List.of(), p.issues());
         assertTrue(p.ok());
         ReportValidator.Result h = validator.check(Reports.healthy());
         assertEquals(List.of(), h.problems());
-        assertEquals(List.of(), h.unknownRefs());
+        assertEquals(List.of(), h.issues());
     }
 
     @Test
@@ -59,7 +59,7 @@ class ReportValidatorTest {
                 "run " + TestMap.RUN + " metric selfShare belongs to a step, database or pool: give its node too",
                 "run " + TestMap.RUN + " metric p95Ms belongs to the whole run: leave the node out",
                 "run " + TestMap.RUN + " metric poolSize was not recorded in that run"),
-                validator.check(a).unknownRefs());
+                validator.check(a).issues().stream().map(ReportValidator.Issue::reason).toList());
     }
 
     @Test
@@ -87,8 +87,10 @@ class ReportValidatorTest {
         a.remove("limits");
         assertEquals(List.of(
                 "limits needs at least one item",
-                "the verdict must not claim perfection: say what held up and up to what load (e.g. \"No problem found up to 100 users\")",
-                "whyItHoldsUp[0] needs a measured number (a runId + metric reference)"), validator.check(a).problems());
+                "the verdict must not claim perfection: say what held up and up to what load (e.g. \"No problem found up to 100 users\")"),
+                validator.check(a).problems());
+        assertEquals(List.of("whyItHoldsUp[0]: needs a measured number (a runId + metric reference)"),
+                validator.check(a).issues().stream().map(ReportValidator.Issue::message).toList());
     }
 
     @Test

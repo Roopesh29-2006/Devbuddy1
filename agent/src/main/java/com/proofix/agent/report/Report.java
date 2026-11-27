@@ -17,8 +17,11 @@ import java.util.Set;
  * Both may carry {@code limits} and {@code stillUnknown}. Every claim carries evidence
  * references: a run metric ({@code runId} + {@code metric}, optionally the {@code node} the
  * metric belongs to) or a map node ({@code node}). {@code value} is the number the claim relies
- * on; this build checks only that each reference exists, so the later evidence guard can compare
- * values without changing the shape.
+ * on; the evidence guard ({@link ReportValidator}) compares it with the stored measurement.
+ *
+ * <p>{@code proof} stays in the schema for compatibility, but the model's proof is ignored: our
+ * code renders "Not yet tested" until proof runs exist. A claim our code removed has status
+ * {@value Claim#REMOVED}; the proposed fix always has status {@value Claim#UNTESTED}.
  */
 public record Report(int schemaVersion, String shape, String page, Claim problem, Claim rootCause, List<Claim> evidence,
                      Claim proposedFix, List<Claim> proof, Claim verdict, List<Claim> whyItHoldsUp, List<String> limits,
@@ -40,10 +43,36 @@ public record Report(int schemaVersion, String shape, String page, Claim problem
         }
     }
 
-    /** {@code status} is set only on rootCause. */
+    /** {@code status}: measured|hypothesis on rootCause, {@value #UNTESTED} on proposedFix, {@value #REMOVED} on a removed claim. */
     public record Claim(String text, List<Ref> evidence, String status) {
+        public static final String REMOVED = "removed";
+        public static final String UNTESTED = "proposed (untested)";
+        public static final String REMOVED_TEXT = "Removed: a claim not backed by measurements.";
+
         public Claim {
             evidence = evidence == null ? List.of() : List.copyOf(evidence);
+        }
+
+        public static Claim removed() {
+            return new Claim(REMOVED_TEXT, List.of(), REMOVED);
+        }
+
+        public boolean isRemoved() {
+            return REMOVED.equals(status);
+        }
+
+        public Claim withStatus(String s) {
+            return new Claim(text, evidence, s);
+        }
+    }
+
+    /** A claim with its place: {@code section} ("problem", "evidence", ...) and {@code index} (0 for a single claim). */
+    public record Placed(String section, int index, Claim claim) {
+        public String where() {
+            return switch (section) {
+                case "problem", "rootCause", "proposedFix", "verdict" -> section;
+                default -> section + "[" + index + "]";
+            };
         }
     }
 
@@ -64,26 +93,61 @@ public record Report(int schemaVersion, String shape, String page, Claim problem
         return PROBLEM.equals(shape);
     }
 
-    /** Every claim, in report order. */
+    /** Every claim the model wrote that counts (not the ignored proof), in report order. */
     public List<Claim> claims() {
-        List<Claim> all = new ArrayList<>();
+        return placed().stream().map(Placed::claim).toList();
+    }
+
+    /** Every counted claim with its place, in report order. */
+    public List<Placed> placed() {
+        List<Placed> all = new ArrayList<>();
         if (isProblem()) {
-            add(all, problem);
-            add(all, rootCause);
-            all.addAll(evidence);
-            add(all, proposedFix);
-            all.addAll(proof);
+            one(all, "problem", problem);
+            one(all, "rootCause", rootCause);
+            many(all, "evidence", evidence);
+            one(all, "proposedFix", proposedFix);
         } else {
-            add(all, verdict);
-            all.addAll(whyItHoldsUp);
-            all.addAll(evidence);
-            all.addAll(watchOuts);
+            one(all, "verdict", verdict);
+            many(all, "whyItHoldsUp", whyItHoldsUp);
+            many(all, "evidence", evidence);
+            many(all, "watchOuts", watchOuts);
         }
         return all;
     }
 
-    private static void add(List<Claim> l, Claim c) {
-        if (c != null) l.add(c);
+    private static void one(List<Placed> l, String section, Claim c) {
+        if (c != null) l.add(new Placed(section, 0, c));
+    }
+
+    private static void many(List<Placed> l, String section, List<Claim> cs) {
+        for (int i = 0; i < cs.size(); i++) l.add(new Placed(section, i, cs.get(i)));
+    }
+
+    /** This report with the claims at {@code where} (see {@link Placed#where()}) replaced by {@link Claim#removed()}. */
+    public Report withRemoved(java.util.Set<String> where) {
+        return new Report(schemaVersion, shape, page, gone(where, "problem", problem), gone(where, "rootCause", rootCause),
+                gone(where, "evidence", evidence), gone(where, "proposedFix", proposedFix), proof, gone(where, "verdict", verdict),
+                gone(where, "whyItHoldsUp", whyItHoldsUp), limits, gone(where, "watchOuts", watchOuts), stillUnknown);
+    }
+
+    private static Claim gone(java.util.Set<String> where, String section, Claim c) {
+        return c != null && where.contains(section) ? Claim.removed() : c;
+    }
+
+    private static List<Claim> gone(java.util.Set<String> where, String section, List<Claim> cs) {
+        List<Claim> out = new ArrayList<>();
+        for (int i = 0; i < cs.size(); i++) out.add(where.contains(section + "[" + i + "]") ? Claim.removed() : cs.get(i));
+        return out;
+    }
+
+    public Report withRootCause(Claim c) {
+        return new Report(schemaVersion, shape, page, problem, c, evidence, proposedFix, proof, verdict, whyItHoldsUp,
+                limits, watchOuts, stillUnknown);
+    }
+
+    public Report withProposedFix(Claim c) {
+        return new Report(schemaVersion, shape, page, problem, rootCause, evidence, c, proof, verdict, whyItHoldsUp,
+                limits, watchOuts, stillUnknown);
     }
 
     public Report withLimits(List<String> newLimits) {
@@ -109,7 +173,7 @@ public record Report(int schemaVersion, String shape, String page, Claim problem
         }
         List<Claim> ev = claims(a, "evidence", true, problems);
         Claim fix = claim(a, "proposedFix", problem, problems);
-        List<Claim> proof = claims(a, "proof", problem, problems);
+        List<Claim> proof = List.of(); // the model's proof is ignored: no before/after run exists yet
         Claim verdict = claim(a, "verdict", HEALTHY.equals(shape), problems);
         List<Claim> why = claims(a, "whyItHoldsUp", HEALTHY.equals(shape), problems);
         List<String> limits = strings(a, "limits", HEALTHY.equals(shape), problems);

@@ -13,6 +13,7 @@ import com.proofix.agent.approval.Approver;
 import com.proofix.agent.budget.Budget;
 import com.proofix.agent.chats.ChatStore;
 import com.proofix.agent.chats.Redact;
+import com.proofix.agent.evidence.Ledger;
 import com.proofix.agent.model.ModelErrors;
 import com.proofix.agent.model.RetryingLlm;
 import com.proofix.agent.report.ReportTool;
@@ -64,6 +65,8 @@ public final class ChatSession {
     private ModelErrors.Failure lastFailure;
     private final Target target;
     private final StepUps stepUps = new StepUps();
+    /** The numbers this chat's tool results back (and what the person typed): the evidence guard's reference. */
+    private final Ledger ledger = new Ledger();
     private boolean toldTarget;
 
     /**
@@ -76,10 +79,12 @@ public final class ChatSession {
                        PrintStream debug, Target target) {
         this.out = out;
         this.target = target;
-        for (Map<String, Object> e : chat.entries()) { // a resumed chat: its earlier step-ups count for the verdict
-            if ("tool_result".equals(e.get("type")) && "run_stepup".equals(e.get("tool")) && e.get("result") instanceof Map<?, ?> r) {
-                stepUps.add(r);
+        for (Map<String, Object> e : chat.entries()) { // a resumed chat: its earlier results and step-ups still count
+            if ("tool_result".equals(e.get("type")) && e.get("result") instanceof Map<?, ?> r) {
+                ledger.addToolResult(r);
+                if ("run_stepup".equals(e.get("tool"))) stepUps.add(r);
             }
+            if ("user".equals(e.get("type")) && e.get("text") instanceof String t) ledger.addTyped(t);
         }
         this.modelName = modelName;
         this.redact = redact;
@@ -102,8 +107,17 @@ public final class ChatSession {
             }
             save("target", map("p95Ms", p95, "source", "chat"));
         }));
-        this.reportTool = new ReportTool(new ReportValidator(graph), out,
-                (r, verified, text) -> save("report", map("verified", verified, "report", r.toJson())));
+        this.reportTool = new ReportTool(new ReportValidator(graph, ledger, stepUps, target), out, new ReportTool.Sink() {
+            @Override
+            public void printed(com.proofix.agent.report.Report r, boolean verified, String text) {
+                save("report", map("verified", verified, "report", r.toJson(), "rendered", text));
+            }
+
+            @Override
+            public void checked(int attempt, List<String> failed, String action) {
+                save("check", map("kind", "report", "attempt", attempt, "failed", failed, "action", action));
+            }
+        });
         tools.add(reportTool);
         ToolObserver observer = new ToolObserver() {
             @Override
@@ -114,6 +128,7 @@ public final class ChatSession {
             @Override
             public void returned(String tool, Map<String, Object> result) {
                 save("tool_result", map("tool", tool, "result", result));
+                ledger.addToolResult(result);
                 if (tool.equals("run_stepup")) {
                     stepUps.add(result);
                     saveBudget();
@@ -134,6 +149,7 @@ public final class ChatSession {
     /** One question: runs the agent until it answers, prints its replies, saves everything. */
     public Outcome ask(String question) {
         save("user", map("text", question));
+        ledger.addTyped(question);
         reportTool.reset();
         String message = question;
         String targetLine = null;
@@ -293,7 +309,9 @@ public final class ChatSession {
                 case "approval" -> out.println(e.get("question") + " " + e.get("answer"));
                 case "notice" -> out.println(e.get("text"));
                 case "report" -> {
-                    if (e.get("report") instanceof Map<?, ?> m) {
+                    if (e.get("rendered") instanceof String text) {
+                        out.print(text); // exactly what was shown then
+                    } else if (e.get("report") instanceof Map<?, ?> m) {
                         @SuppressWarnings("unchecked")
                         Map<String, Object> args = (Map<String, Object>) m;
                         com.proofix.agent.report.Report r = com.proofix.agent.report.Report.parse(args, new ArrayList<>());

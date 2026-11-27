@@ -154,8 +154,9 @@ At most 30 model calls per question (ADK `RunConfig`).
 The model hands in the report as structured data (`submit_report`). Our code checks it and prints
 it; the model does not write the report text.
 
-- **Problem found:** Problem, Root cause (measured or hypothesis), Evidence, Proposed fix, Proof,
-  plus Limits and Still unknown.
+- **Problem found:** Problem, Root cause (measured or hypothesis), Evidence, Proposed fix
+  (always "proposed, untested"), Proof (always "Not yet tested — no before/after run.": the
+  model's proof is ignored until proof runs exist), plus Limits and Still unknown.
 - **No problem found:** Verdict (e.g. "No problem found up to 100 users"; never "perfect"), Why it
   holds up (each reason with a measured number), Evidence, Limits of this test, Watch-outs (the
   part closest to its limit), plus Still unknown.
@@ -169,13 +170,32 @@ it; the model does not write the report text.
 
 Each reference may carry the `value` the claim relies on.
 
-**What the checker does in this build:** it checks that every reference **exists**.
-- An unknown run, metric or node, or a broken shape, sends the report back to the model once with
-  the list.
-- If the second try still fails, the report is printed with a visible
-  `UNVERIFIED: some evidence references could not be found ...` warning.
-- Comparing the values (the evidence guard) is 2B-2b. The schema already carries `value`, so its
-  shape won't change.
+**What our code writes (never the model):**
+- the heading: `Target not met - <page>` when the page's latest step-up in this chat missed the
+  response-time target, whatever shape the model chose (a healthy report then is sent back once);
+- `Measured against the target (DevBuddy)` with the verdict line, at the top of both shapes;
+- the fix's status, the proof, and the removal lines below.
+
+**The evidence guard (`ReportValidator`).** Each claim fails when:
+- a reference does not exist (run, metric on that run or node, map node);
+- a reference's `value` does not match the stored measurement (ms within max(1%, 1 ms); a share
+  within 1%, or written as a percent within 0.5 points; a count within max(1%, 0.5));
+- a number in its text is not backed by this chat's tool results, the cited runs or their findings
+  (`NumberCheck`, same tolerances; numbers the person typed do not count in a report);
+- (healthy) a reason has no measured number.
+
+A report with failing claims or shape problems is sent back once with the list. On the second try
+every claim that still fails is **removed** and shown as `Removed: a claim not backed by
+measurements.`; a required section left empty shows `Not established by the measurements.`. Only
+shape problems that cannot be removed cleanly leave the `UNVERIFIED: ...` banner.
+
+`rootCause.status = "measured"` stays only when the root cause cites the evidence (run + metric +
+node) of a finding with role "possible cause"; otherwise our code makes it "hypothesis" and the
+report says `(DevBuddy changed this from measured to hypothesis: no 'possible cause' finding
+supports it.)`. A wait for a connection alone is a symptom, never the measured cause.
+
+Every check is saved as a `check` entry (try, what failed, what our code did); the saved `report`
+entry keeps the rendered text, so `--resume` shows exactly what was shown.
 
 **Names:** the printed report shows readable names (`CheckoutService.checkout`, `Postgres`, `the
 database connection pool`), never raw node keys. The keys stay in the JSON references.

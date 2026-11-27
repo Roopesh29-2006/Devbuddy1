@@ -30,6 +30,13 @@ public final class Ledger {
         return l;
     }
 
+    /** A copy without the numbers the person typed (a report may cite measurements only). */
+    public synchronized Ledger withoutTyped() {
+        Ledger l = new Ledger();
+        l.values.addAll(values);
+        return l;
+    }
+
     /** Every number in a tool result, recursively, except below {@code budget}. */
     public synchronized void addToolResult(Object result) {
         walk(null, result);
