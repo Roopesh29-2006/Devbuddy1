@@ -133,7 +133,7 @@ class ChatFlowTest {
         assertEquals(0, model.left());
 
         assertEquals(List.of("user", "tool_call", "tool_result", "tool_call", "approval", "tool_result", "tool_call", "check",
-                "report", "tool_result", "agent", "user", "agent"), types());
+                "report", "tool_result", "check", "agent", "user", "check", "agent"), types());
         Map<String, Object> approval = entries().get(4);
         assertEquals("y", approval.get("answer"));
 
@@ -150,7 +150,7 @@ class ChatFlowTest {
     void aDeclinedTestIsNotRunAndTheAgentContinues() throws Exception {
         ScriptedLlm model = new ScriptedLlm()
                 .call("run_stepup", Map.of("page", "POST /checkout", "levels", List.of(10, 100), "secondsPerLevel", 30))
-                .reply("Without that test I can only say what the saved run at 50 users shows.");
+                .reply("Without that test I can only say what the saved run shows.");
         assertEquals(ChatMain.OK, chat(model, "Can checkout handle 100 shoppers?\nn\n\n"));
         assertEquals(0, executor.calls());
         String lastResult = new ObjectMapper().writeValueAsString(

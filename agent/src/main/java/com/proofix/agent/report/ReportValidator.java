@@ -151,12 +151,14 @@ public final class ReportValidator {
                 }
                 Map<String, Object> answer = runs.get(r.runId());
                 if (answer != null && !findings.containsKey(r.runId())) {
-                    numbers.addToolResult(answer.get("run"));
-                    numbers.addToolResult(answer.get("endpointSelf"));
-                    numbers.addToolResult(answer.get("hotspots"));
                     List<Finding> f = Findings.from(answer);
                     findings.put(r.runId(), f);
-                    for (Finding x : f) numbers.addToolResult(x.numbers());
+                    // a cited run's numbers back this report, and (shown in it) later replies of this chat
+                    for (Ledger l : List.of(numbers, ledger)) {
+                        l.addToolResult(Map.of("run", answer.get("run"), "endpointSelf", answer.get("endpointSelf"),
+                                "hotspots", answer.get("hotspots")));
+                        for (Finding x : f) l.addToolResult(x.numbers());
+                    }
                 }
             }
         }

@@ -14,6 +14,8 @@ import com.proofix.agent.budget.Budget;
 import com.proofix.agent.chats.ChatStore;
 import com.proofix.agent.chats.Redact;
 import com.proofix.agent.evidence.Ledger;
+import com.proofix.agent.evidence.NumberCheck;
+import com.proofix.agent.evidence.ReplyGuard;
 import com.proofix.agent.model.ModelErrors;
 import com.proofix.agent.model.RetryingLlm;
 import com.proofix.agent.report.ReportTool;
@@ -42,6 +44,8 @@ public final class ChatSession {
 
     /** Model calls per question at most (ADK's RunConfig limit). */
     public static final int MAX_MODEL_CALLS = 30;
+    /** Model calls for the one correction of a reply whose numbers were not backed. */
+    public static final int MAX_CORRECTION_CALLS = 5;
     static final String APP = "devbuddy";
     static final String USER = "local";
 
@@ -68,6 +72,8 @@ public final class ChatSession {
     /** The numbers this chat's tool results back (and what the person typed): the evidence guard's reference. */
     private final Ledger ledger = new Ledger();
     private boolean toldTarget;
+    /** The agent's text of the current run, held back until it is checked. */
+    private final List<String> pending = new ArrayList<>();
 
     /**
      * {@code model} is wrapped in {@link RetryingLlm} by the caller; {@code context} (or null) is
@@ -167,8 +173,12 @@ public final class ChatSession {
         try {
             runner.runAsync(USER, session.id(), Content.fromParts(Part.fromText(message)), config)
                     .blockingForEach(this::onEvent);
+            String reply = takePending();
+            if (reply != null) show(reply, true);
             return Outcome.ANSWERED;
         } catch (RuntimeException e) {
+            String partial = takePending();
+            if (partial != null) show(partial, false); // what the model said before it failed, checked, no retry
             if (find(e, LlmCallsLimitExceededException.class) != null) {
                 String line = "DevBuddy stopped: this question used its " + MAX_MODEL_CALLS + " model calls. Ask again, or ask something narrower.";
                 save("notice", map("text", line));
@@ -235,10 +245,44 @@ public final class ChatSession {
             }
         });
         String t = text.toString().strip();
-        if (t.isEmpty()) return;
+        if (!t.isEmpty()) pending.add(t);
+    }
+
+    private String takePending() {
+        if (pending.isEmpty()) return null;
+        String all = String.join("\n\n", pending);
+        pending.clear();
+        return all;
+    }
+
+    /**
+     * The evidence guard for a free-text reply: numbers not backed by this chat's tool results get
+     * one correction request (when {@code mayRetry}); still unbacked, the reply is shown with a warning
+     * line. A suggested change without the untested or general-advice label gets a note. Every check
+     * is saved.
+     */
+    private void show(String reply, boolean mayRetry) {
+        int attempt = 1;
+        List<String> bad = ReplyGuard.unbacked(reply, ledger, target.p95Ms());
+        if (!bad.isEmpty() && mayRetry) {
+            save("check", map("kind", "reply", "attempt", 1, "text", reply, "checked", NumberCheck.written(reply), "failed", bad,
+                    "action", "asked to correct"));
+            runner.runAsync(USER, session.id(), Content.fromParts(Part.fromText(ReplyGuard.correction(bad))),
+                    RunConfig.builder().setMaxLlmCalls(MAX_CORRECTION_CALLS).build()).blockingForEach(this::onEvent);
+            String again = takePending();
+            if (again != null) reply = again;
+            bad = ReplyGuard.unbacked(reply, ledger, target.p95Ms());
+            attempt = 2;
+        }
+        StringBuilder shown = new StringBuilder(reply);
+        if (!bad.isEmpty()) shown.append('\n').append(ReplyGuard.WARNING_PREFIX).append(String.join(", ", bad));
+        boolean note = ReplyGuard.untestedSuggestion(reply);
+        if (note) shown.append('\n').append(ReplyGuard.UNTESTED_NOTE);
+        save("check", map("kind", "reply", "attempt", attempt, "text", reply, "checked", NumberCheck.written(reply), "failed", bad,
+                "action", bad.isEmpty() ? "shown" : "shown with a warning", "untestedNote", note));
         out.println();
-        out.println("DevBuddy> " + t);
-        save("agent", map("text", t));
+        out.println("DevBuddy> " + shown);
+        save("agent", map("text", shown.toString()));
     }
 
     private static <T extends Throwable> T find(Throwable t, Class<T> type) {

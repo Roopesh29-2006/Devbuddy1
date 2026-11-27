@@ -200,6 +200,28 @@ entry keeps the rendered text, so `--resume` shows exactly what was shown.
 **Names:** the printed report shows readable names (`CheckoutService.checkout`, `Postgres`, `the
 database connection pool`), never raw node keys. The keys stay in the JSON references.
 
+## Follow-up answers: the same evidence guard (`evidence.ReplyGuard`)
+
+The agent's free-text replies are held back until its turn ends, then checked:
+- **Numbers.** Every number must be backed by this chat's tool results (and the runs a shown report
+  cited), with the report's tolerances (`NumberCheck`). Ignored: numbers in names, ids, versions,
+  paths, clock times, list numbering, "slowest 5%", and the target. Numbers the person typed count
+  only as bare counts (users, shoppers, requests, levels), never with %, ms or s: "is it 95%
+  waiting?" does not make "yes, 95%" true.
+- An unbacked number gets **one** correction request to the model (at most 5 model calls). If the
+  corrected reply is still unbacked it is shown with one line:
+  `Warning: these numbers are not backed by your measurements: ...`. The first reply is not shown.
+- **Untested suggestions** (a simple keyword check): a clause with a change verb (increase, raise,
+  lower, reduce, add, change, set, switch, batch, cache, ...) and a thing to change (pool, setting,
+  config, code, query, call, connection, index, timeout, size, limit, ...) gets
+  `Note: this suggestion is untested in your app.`, unless the reply says `proposed (untested)` or
+  `General advice, not measured in your app:`, or the clause negates it (don't, do not, not, never,
+  avoid, instead of, won't, rather than, ...). Limits: other wordings are missed ("a bigger pool
+  would cut the wait"), a negation elsewhere in the clause hides a suggestion, and a statement of fact
+  with such words gets the note.
+- Every check is saved as a `check` entry (`kind: reply`, the reply, the numbers checked, those that
+  failed, what our code did, whether the note was added).
+
 ## Saved chats
 
 - **Location:** `<DevBuddy data folder>\chats\<id>.json`, i.e. `%LOCALAPPDATA%\DevBuddy\chats\`
