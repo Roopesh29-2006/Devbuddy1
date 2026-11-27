@@ -131,12 +131,18 @@ public final class ChatSession {
         this.out = out;
         this.target = target;
         this.chatRuns = new ChatRuns(zone);
+        boolean roundFinalAtResume = false;
         for (Map<String, Object> e : chat.entries()) { // a resumed chat: its earlier results and step-ups still count
+            if ("report".equals(e.get("type"))) roundFinalAtResume = true;
+            if ("check".equals(e.get("type")) && "crash".equals(e.get("kind")) && "submit_report".equals(e.get("tool"))) {
+                roundFinalAtResume = true;
+            }
             if ("tool_result".equals(e.get("type")) && e.get("result") instanceof Map<?, ?> r) {
                 ledger.addToolResult(r);
                 if ("run_stepup".equals(e.get("tool"))) stepUps.add(r);
                 if (MAKES_RUNS.contains(String.valueOf(e.get("tool")))) chatRuns.add(r);
                 if ("run_experiment".equals(e.get("tool"))) experiments.add(r);
+                if (MAKES_RUNS.contains(String.valueOf(e.get("tool"))) && Boolean.TRUE.equals(r.get("ran"))) roundFinalAtResume = false;
             }
             if ("user".equals(e.get("type")) && e.get("text") instanceof String t) ledger.addTyped(t);
         }
@@ -178,6 +184,7 @@ public final class ChatSession {
             }
         });
         tools.add(reportTool);
+        if (roundFinalAtResume) reportTool.markFinal(); // a resumed chat whose last round already has its report
         ToolObserver observer = new ToolObserver() {
             @Override
             public void called(String tool, Map<String, Object> args) {
@@ -191,6 +198,7 @@ public final class ChatSession {
                 if (tool.equals("run_stepup")) noFreshTest = !Boolean.TRUE.equals(result.get("ran"));
                 if (tool.equals("submit_report") && ReportValidator.FRESH_FIRST.equals(result.get("error"))) noFreshTest = true;
                 ledger.addToolResult(result);
+                if (MAKES_RUNS.contains(tool) && Boolean.TRUE.equals(result.get("ran"))) reportTool.newRound();
                 if (tool.equals("run_stepup")) {
                     stepUps.add(result);
                     saveBudget();
@@ -208,6 +216,7 @@ public final class ChatSession {
             out.println(line);
             if (debug != null) debug.print(ModelErrors.trace(e, redact));
             save("check", map("kind", "crash", "tool", tool, "log", saved ? errorLog.relative() : null, "action", "shown: " + line));
+            if (tool.equals("submit_report")) reportTool.markFinal(); // no more tries in this round
         };
         for (AgentTool t : tools) {
             t.observer(observer);
@@ -229,7 +238,6 @@ public final class ChatSession {
     public Outcome ask(String question) {
         save("user", map("text", question));
         ledger.addTyped(question);
-        reportTool.reset();
         reportShown = false;
         noFreshTest = false;
         String message = question;

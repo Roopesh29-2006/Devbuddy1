@@ -17,7 +17,9 @@ import java.util.Map;
  * failing claims (an unknown reference, a value or a written number the measurements do not back)
  * is sent back once with the list. The second try is printed either way: every claim that still
  * fails is removed and shown as "Removed: a claim not backed by measurements."; shape problems
- * that cannot be removed cleanly leave a visible UNVERIFIED warning. Every check is logged. A report
+ * that cannot be removed cleanly leave a visible UNVERIFIED warning. Every check is logged. Once a
+ * round's report is shown (or the tool crashed), further calls get {@link #ALREADY_FINAL} without a
+ * check, until a fresh test opens a new round ({@link #newRound()}). A report
  * before any step-up of its page in this chat is refused ({@link ReportValidator#FRESH_FIRST}).
  */
 public final class ReportTool extends AgentTool {
@@ -34,6 +36,8 @@ public final class ReportTool extends AgentTool {
     private final PrintStream out;
     private final Sink sink;
     private int failedTries;
+    private boolean finalRound;
+    private int checksRun;
 
     public ReportTool(ReportValidator validator, PrintStream out, Sink sink) {
         super("submit_report", "Hands in the final report as structured data; DevBuddy checks it and shows it. Use shape "
@@ -96,13 +100,47 @@ public final class ReportTool extends AgentTool {
                 Param.schema("stillUnknown", texts(), "What the tests could not show.", false));
     }
 
-    /** A new question may bring a new report with its own retry. */
-    public synchronized void reset() {
+    /**
+     * A new report round: a fresh step-up or experiment ran ({@code ran: true}, any turn, also the same
+     * turn). It opens at chat start too. A round has two tries; it ends when a report is shown or the
+     * tool crashed ({@link #markFinal()}). The "fresh step-up first" refusal is no try and ends nothing.
+     */
+    public synchronized void newRound() {
         failedTries = 0;
+        finalRound = false;
     }
+
+    /** The old name of {@link #newRound()}. */
+    public synchronized void reset() {
+        newRound();
+    }
+
+    /** Ends the round: later calls get {@link #ALREADY_FINAL} until a fresh test opens a new round. */
+    public synchronized void markFinal() {
+        finalRound = true;
+    }
+
+    public synchronized boolean isFinal() {
+        return finalRound;
+    }
+
+    /** How often the validator ran (tests: "already final" never runs it). */
+    synchronized int checksRun() {
+        return checksRun;
+    }
+
+    /** The answer once the round's report is final. */
+    public static final String ALREADY_FINAL = "The report is already final. Do not call submit_report again; answer the person briefly.";
 
     @Override
     protected synchronized Map<String, Object> call(Map<String, Object> args) throws ToolException {
+        if (finalRound) {
+            sink.checked(0, List.of(), "refused: the report is already final");
+            Map<String, Object> done = new LinkedHashMap<>();
+            done.put("accepted", false);
+            done.put("note", ALREADY_FINAL);
+            return done; // the validator does not run
+        }
         if (validator.needsFreshStepUp(args.get("page") instanceof String p ? p : null)) {
             sink.checked(failedTries + 1, List.of(ReportValidator.FRESH_FIRST), "refused: no fresh step-up");
             Map<String, Object> refused = new LinkedHashMap<>();
@@ -110,6 +148,7 @@ public final class ReportTool extends AgentTool {
             refused.put("error", ReportValidator.FRESH_FIRST);
             return refused; // not a failed try: nothing was checked
         }
+        checksRun++;
         ReportValidator.Result r = validator.check(args);
         Map<String, Object> answer = new LinkedHashMap<>();
         if (!r.ok() && failedTries == 0) {
@@ -145,6 +184,7 @@ public final class ReportTool extends AgentTool {
         sink.checked(failedTries + 1, r.messages(), r.issues().isEmpty() ? "shown" : "shown, failing claims removed");
         sink.printed(shown, verified, text);
         failedTries = 0;
+        finalRound = true; // this round's report is shown: no more tries until a fresh test
         answer.put("accepted", true);
         answer.put("verified", verified);
         if (!r.issues().isEmpty()) {

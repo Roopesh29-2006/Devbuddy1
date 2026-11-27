@@ -182,6 +182,47 @@ class LastTryTest {
     }
 
     @Test
+    void afterTheLastTryEveryFurtherCallIsAlreadyFinalWithoutRunningTheValidator() {
+        lastTry(lastCall());
+        assertEquals(2, tool.checksRun());
+        for (int call = 3; call <= 7; call++) {
+            Map<String, Object> r = tool.invoke(lastCall());
+            assertEquals(Map.of("accepted", false, "note", "The report is already final. Do not call submit_report again; answer "
+                    + "the person briefly."), r, "call " + call);
+        }
+        assertEquals(2, tool.checksRun(), "the validator did not run again");
+        assertEquals(1, shown().split("Problem found|Target not met", -1).length - 1, "the report was shown once: " + shown());
+    }
+
+    @Test
+    void aReportAcceptedOnTheFirstTryEndsTheRoundTooAndAFreshTestOpensANewOne() {
+        Map<String, Object> ok = lastCall();
+        ok.put("problem", claim("At 50 users the slowest 5% take 499 ms.", ref("runId", BASE_50, "metric", "p95Ms", "value", 499)));
+        assertEquals(true, tool.invoke(ok).get("accepted"));
+        assertTrue(tool.isFinal());
+        assertEquals(ReportTool.ALREADY_FINAL, tool.invoke(ok).get("note"));
+        tool.newRound(); // a fresh step-up or experiment returned ran: true
+        assertEquals(true, tool.invoke(ok).get("accepted"));
+    }
+
+    @Test
+    void aCrashEndsTheRound() {
+        tool.markFinal(); // what the chat's crash reporter does for submit_report
+        assertEquals(ReportTool.ALREADY_FINAL, tool.invoke(lastCall()).get("note"));
+        assertEquals(0, tool.checksRun());
+    }
+
+    @Test
+    void theFreshStepUpRefusalIsNoTryAndEndsNothing() throws Exception {
+        Map<String, Object> other = lastCall();
+        other.put("page", "GET /cart");
+        assertEquals(ReportValidator.FRESH_FIRST, tool.invoke(other).get("error"));
+        assertFalse(tool.isFinal());
+        assertEquals(0, tool.checksRun());
+        assertEquals(false, tool.invoke(firstCall()).get("accepted"), "the first real try is still the one sent back");
+    }
+
+    @Test
     void theDeclarationRequiresTheRootCauseStatusWithItsTwoValues() {
         var rootCause = tool.declaration().orElseThrow().parameters().orElseThrow().properties().orElseThrow().get("rootCause");
         assertEquals(List.of("text", "evidence", "status"), rootCause.required().orElseThrow());
