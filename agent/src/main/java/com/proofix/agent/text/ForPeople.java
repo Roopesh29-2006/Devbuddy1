@@ -84,6 +84,22 @@ public final class ForPeople {
         return out.append(s.substring(at)).toString();
     }
 
+    private static final Pattern BOLD = Pattern.compile("\\*\\*(?=\\S)(.+?)(?<=\\S)\\*\\*", Pattern.DOTALL);
+    private static final Pattern UNDERSCORES = Pattern.compile("(?<!\\w)__(?=\\S)(.+?)(?<=\\S)__(?!\\w)", Pattern.DOTALL);
+
+    /**
+     * The model's text without Markdown emphasis and code marks, for the console: paired {@code **x**}
+     * and {@code __x__} (not inside a word, so names like {@code __init__} in a sentence of ours are not
+     * touched; this is applied to the model's text only) become {@code x}, and every backtick goes.
+     * Saved chats keep the text as the model wrote it.
+     */
+    public static String plain(String s) {
+        if (s == null) return null;
+        String t = BOLD.matcher(s).replaceAll("$1");
+        t = UNDERSCORES.matcher(t).replaceAll("$1");
+        return t.replace("`", "");
+    }
+
     private static final java.time.format.DateTimeFormatter LOCAL_TIME = java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
 
     /** A saved instant ("2026-11-26T20:15:00Z") in the person's time zone: "2026-11-27 01:45 (UTC+05:30)". */

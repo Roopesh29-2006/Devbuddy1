@@ -143,7 +143,7 @@ public final class ReportRenderer {
     }
 
     private static void claim(StringBuilder s, Report.Claim c, String lead) {
-        s.append(lead).append(or(ForPeople.round(c.text()), "(no text)")).append('\n'); // checked as written, shown rounded
+        s.append(lead).append(or(ForPeople.plain(ForPeople.round(c.text())), "(no text)")).append('\n'); // checked as written, shown rounded
         if (c.evidence().isEmpty()) return;
         String pad = " ".repeat(lead.length());
         StringBuilder e = new StringBuilder();

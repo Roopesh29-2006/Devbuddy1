@@ -419,8 +419,8 @@ public final class ChatSession {
                 "action", bad.isEmpty() ? "shown" : "shown with a warning", "untestedNote", note));
         out.println();
         if (unchecked) out.println(NOT_CHECKED);
-        out.println("DevBuddy> " + shown);
-        save("agent", map("text", shown.toString()));
+        out.println("DevBuddy> " + ForPeople.plain(shown.toString())); // no Markdown marks on the console
+        save("agent", map("text", shown.toString())); // the text as the model wrote it (rounded)
     }
 
     private static <T extends Throwable> T find(Throwable t, Class<T> type) {
@@ -487,7 +487,7 @@ public final class ChatSession {
         for (Map<String, Object> e : chat.entries()) {
             switch (String.valueOf(e.get("type"))) {
                 case "user" -> out.println("you> " + e.get("text"));
-                case "agent" -> out.println("DevBuddy> " + e.get("text"));
+                case "agent" -> out.println("DevBuddy> " + ForPeople.plain(String.valueOf(e.get("text"))));
                 case "approval" -> out.println(e.get("question") + " " + e.get("answer"));
                 case "notice" -> out.println(e.get("text"));
                 case "fallback" -> {

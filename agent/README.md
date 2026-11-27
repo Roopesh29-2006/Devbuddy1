@@ -1,4 +1,4 @@
-# DevBuddy agent — `chat` (Builds 2B-2a, 2B-2b-1, 2B-2b-2)
+# DevBuddy agent — `chat` (Builds 2B-2a, 2B-2b-1, 2B-2b-2, 2B-2b-3)
 
 Ask a question about your app in plain words ("Can checkout handle 100 shoppers?") and DevBuddy
 answers with measured numbers. It reads the code map and saved test runs freely, asks you before
@@ -134,10 +134,17 @@ The agent can test its own guess: "too few connections" or "too much work per re
 | CAPACITY (a bigger pool helps) | the wait fell by >= 50%, the average by >= 20%, and database time rose by < 25% |
 | INCONCLUSIVE | otherwise |
 
-The summary line is code-written from the runs' numbers, e.g. `Queue moved: with database connection
-pool size 50 the wait fell from 333 ms to 0 ms per request, but database time rose from 77 ms to
-202 ms. The work per request is the cause, not the database connection pool size.` The result holds
-both runs' ids, the per-level comparison, the classification, the summary, `restored` and the budget.
+The summary is code-written from the runs' numbers and always tells both sides, rounded for people:
+the setting and its two values, the slowest 5% at the compared level before -> after ("improved",
+"made ... worse" or "barely changed") and where it stands against the target after, database time
+per request before -> after, and the connection wait's share before -> after. For example
+(QUEUE_MOVED, the 27 Nov numbers): `A bigger pool (50 instead of 10) improved the slowest 5% at 100
+users from 883 to 669 ms, still above your 500 ms target. Database time per request rose from 75 to
+210 ms and the connection wait fell from 62% to 0% of the time, so the wait moved into the database.
+More connections do not remove the work per request.` CAPACITY ends "so requests were waiting for
+too few connections.", NO_EFFECT "so the pool is not the bottleneck.", and INCONCLUSIVE starts with
+its reason. The result holds both runs' ids, the per-level comparison, the classification, the
+summary, `restored` and the budget.
 
 **Findings:** an experiment adds an `EXPERIMENT` finding about the pool (its evidence: the pool's wait
 in both runs): CAPACITY "possible cause"; QUEUE_MOVED "not the cause (tested)" (the run's own
@@ -322,6 +329,38 @@ every claim that still fails is **removed** and shown as `Removed: a claim not b
 measurements.`; a required section left empty shows `Not established by the measurements.`. Only
 shape problems that cannot be removed cleanly leave the `UNVERIFIED: ...` banner.
 
+What is fixed for the model rather than refused (no try used, listed under the result's notes,
+printed only with `--debug`): a `rootCause` without a `status` is a hypothesis (the declaration also
+requires it; an unknown status is still a shape problem), and a node given with a whole-run metric
+(p95Ms, avgMs, errors, ...) is dropped. Everything that changes meaning is refused as before.
+
+**Report rounds.** A round opens at chat start and whenever `run_stepup` or `run_experiment` returns
+`ran: true` (any turn, also the same turn). It has the two tries above and ends when a report is
+shown or `submit_report` crashed. After that every `submit_report` gets `The report is already final.
+Do not call submit_report again; answer the person briefly.` without a check, until a fresh test
+opens a new round. A new question does not reset the tries.
+
+**One nudge.** At the end of a turn that ran a fresh test without calling `submit_report`, DevBuddy
+sends the model one message, `You ran tests in this turn but did not call submit_report. Call it
+now.` (not shown, saved as a `nudge` check, no retry: the report keeps its two tries).
+
+**DevBuddy's own results.** If a turn ran fresh tests and still no checked report was shown, our code
+prints `No checked AI report this time. DevBuddy's own results:`, the verdict block, the Experiment
+section (if one ran) and `Root cause and fix: not shown (not checked).`; the model's reply follows
+under `Not checked as a report:` (still through ReplyGuard). A text that only looks like a report is
+never presented as a checked one. The block is saved as a `fallback` entry and reprinted on `--resume`.
+
+**When DevBuddy itself fails.** An unexpected exception in any tool is a bug in DevBuddy: you see one
+plain line, e.g. `DevBuddy hit a bug while checking the report. Details saved to
+logs\<chat id>-errors.log` (relative to the DevBuddy data folder). The stack trace goes only to that
+file (redacted messages, no tool arguments, no environment values), and to stderr with `--debug`.
+The model gets `{"error":"internal","note":"Do not call this tool again in this turn. Do not write a
+report yourself; DevBuddy shows its own results."}`, never a class name. The saved chat records a
+`crash` check without the stack trace.
+
+**On the console** the model's Markdown emphasis and code marks (`**`, `__`, backticks) are removed
+from replies and claim texts; the saved chat keeps the text as written.
+
 `rootCause.status = "measured"` stays only when the root cause cites the evidence (run + metric +
 node) of a finding with role "possible cause"; otherwise our code makes it "hypothesis" and the
 report says `(DevBuddy changed this from measured to hypothesis: no 'possible cause' finding
@@ -460,3 +499,14 @@ and `chat --check` runs the same check before its call.
 - Load tests use `ScriptedExecutor` with a `FakeClock`, so nothing waits. The one exception is
   `StepUpRateLimitEndToEndTest` (about 30 s). It runs the real step-up against a stub app on
   127.0.0.1 that answers 429 above 50 requests per second.
+- `LastTryTest` replays the 27 Nov report sequence with synthetic ids (refused once, then the last
+  try, an experiment present) and leaves out every optional field on the last try.
+  `ReportFallbackChatTest` covers the nudge, the fallback block and an injected crash in
+  `submit_report` (`CrashChatTest`: the error log and what the model gets).
+
+## Known issues
+
+- `StepUpRateLimitEndToEndTest` is flaky: it failed twice in full test runs during 2B-2b-2 (a
+  breaking point from timing noise under load) and passes when run alone.
+- The evidence guard does not check the unit next to a number: a reply once wrote "650.5ns" for a
+  value in ms and was accepted. Not fixed yet.
