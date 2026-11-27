@@ -28,7 +28,9 @@ import com.proofix.agent.app.AppController;
 import com.proofix.agent.experiment.ExperimentTool;
 import com.proofix.agent.experiment.Experiments;
 import com.proofix.agent.settings.Settings;
+import com.proofix.agent.chats.ErrorLog;
 import com.proofix.agent.tools.AgentTool;
+import com.proofix.agent.tools.CrashReporter;
 import com.proofix.agent.tools.ChatRuns;
 import com.proofix.agent.tools.ReadTools;
 import com.proofix.agent.tools.StepUpExecutor;
@@ -114,6 +116,18 @@ public final class ChatSession {
     public ChatSession(Path graph, String baseUrl, byte[] body, BaseLlm model, Approver approver, StepUpExecutor executor,
                        Budget budget, PrintStream out, ChatStore.Chat chat, String context, String modelName, Redact redact,
                        PrintStream debug, Target target, java.time.ZoneId zone, AppController app, Settings.Pool pool) {
+        this(graph, baseUrl, body, model, approver, executor, budget, out, chat, context, modelName, redact, debug, target, zone,
+                app, pool, null, null);
+    }
+
+    /**
+     * {@code errorLog} (or null): where unexpected tool failures are logged; {@code beforeCall} (or null):
+     * run before every tool call (tests inject a crash with it).
+     */
+    public ChatSession(Path graph, String baseUrl, byte[] body, BaseLlm model, Approver approver, StepUpExecutor executor,
+                       Budget budget, PrintStream out, ChatStore.Chat chat, String context, String modelName, Redact redact,
+                       PrintStream debug, Target target, java.time.ZoneId zone, AppController app, Settings.Pool pool,
+                       ErrorLog errorLog, java.util.function.Consumer<String> beforeCall) {
         this.out = out;
         this.target = target;
         this.chatRuns = new ChatRuns(zone);
@@ -187,7 +201,19 @@ public final class ChatSession {
                 }
             }
         };
-        for (AgentTool t : tools) t.observer(observer);
+        CrashReporter crashes = (tool, e) -> {
+            boolean saved = errorLog != null && errorLog.write(tool, e);
+            String line = "DevBuddy hit a bug while " + CrashReporter.doing(tool) + "."
+                    + (saved ? " Details saved to " + errorLog.relative() : " The details could not be saved.");
+            out.println(line);
+            if (debug != null) debug.print(ModelErrors.trace(e, redact));
+            save("check", map("kind", "crash", "tool", tool, "log", saved ? errorLog.relative() : null, "action", "shown: " + line));
+        };
+        for (AgentTool t : tools) {
+            t.observer(observer);
+            t.crashes(crashes);
+            t.beforeCall(beforeCall);
+        }
         LlmAgent agent = DevBuddyAgent.build(model, tools);
         this.runner = new InMemoryRunner(agent, APP);
         this.session = runner.sessionService().createSession(APP, USER).blockingGet();

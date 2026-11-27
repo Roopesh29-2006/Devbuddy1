@@ -17,7 +17,8 @@ import java.util.Optional;
  * One of the agent's fixed tools: a language-neutral name and description, a small parameter
  * schema, and {@link #call} returning small JSON (a map). Our code runs it, never the model: the
  * model only asks for it. A {@link ToolException} becomes {@code {"error": message}} for the model;
- * any other failure becomes a fixed message (no stack trace, no path). Every call and its result
+ * any other failure is a bug: the {@link CrashReporter} tells the person and keeps the details
+ * locally, and the model gets {@link CrashReporter#internal()} (no stack trace, no class name). Every call and its result
  * goes to the {@link ToolObserver} (the saved chat).
  */
 public abstract class AgentTool extends BaseTool {
@@ -41,6 +42,8 @@ public abstract class AgentTool extends BaseTool {
     }
 
     private volatile ToolObserver observer = ToolObserver.NONE;
+    private volatile CrashReporter crashes = CrashReporter.NONE;
+    private volatile java.util.function.Consumer<String> beforeCall = name -> { };
 
     protected AgentTool(String name, String description) {
         super(name, description);
@@ -56,19 +59,29 @@ public abstract class AgentTool extends BaseTool {
         this.observer = o == null ? ToolObserver.NONE : o;
     }
 
+    public void crashes(CrashReporter c) {
+        this.crashes = c == null ? CrashReporter.NONE : c;
+    }
+
+    /** Runs before every call with the tool's name (tests inject a crash here). */
+    public void beforeCall(java.util.function.Consumer<String> hook) {
+        this.beforeCall = hook == null ? name -> { } : hook;
+    }
+
     /** Runs the tool, turns failures into {"error": ...}, and tells the observer. */
     public final Map<String, Object> invoke(Map<String, Object> args) {
         Map<String, Object> a = args == null ? Map.of() : args;
         observer.called(name(), a);
         Map<String, Object> result;
         try {
+            beforeCall.accept(name());
             result = call(a);
         } catch (ToolException e) {
             result = new LinkedHashMap<>();
             result.put("error", e.getMessage());
         } catch (RuntimeException e) {
-            result = new LinkedHashMap<>();
-            result.put("error", "the tool failed unexpectedly (" + e.getClass().getSimpleName() + ")");
+            crashes.crashed(name(), e); // a bug: the person sees one line, the details stay in the local log
+            result = CrashReporter.internal();
         }
         observer.returned(name(), result);
         return result;

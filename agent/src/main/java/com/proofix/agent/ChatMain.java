@@ -9,6 +9,7 @@ import com.proofix.agent.approval.ConsoleApprover;
 import com.proofix.agent.settings.Settings;
 import com.proofix.agent.budget.Budget;
 import com.proofix.agent.chats.ChatStore;
+import com.proofix.agent.chats.ErrorLog;
 import com.proofix.agent.chats.Redact;
 import com.proofix.agent.model.ModelErrors;
 import com.proofix.agent.model.RetryingLlm;
@@ -57,19 +58,26 @@ public final class ChatMain {
     /** What a chat needs from outside; tests replace the model, the console, the executor, the clock and the app host. */
     public record Environment(UnaryOperator<String> env, BufferedReader in, PrintStream out, PrintStream err, Clock clock,
                               AngioPaths paths, Function<String, BaseLlm> model, RetryingLlm.Sleeper sleeper,
-                              StepUpExecutor executor, Scheduler modelTimer, AppHost app) {
+                              StepUpExecutor executor, Scheduler modelTimer, AppHost app, java.util.function.Consumer<String> toolFault) {
+        /** No injected tool faults. */
+        public Environment(UnaryOperator<String> env, BufferedReader in, PrintStream out, PrintStream err, Clock clock,
+                           AngioPaths paths, Function<String, BaseLlm> model, RetryingLlm.Sleeper sleeper,
+                           StepUpExecutor executor, Scheduler modelTimer, AppHost app) {
+            this(env, in, out, err, clock, paths, model, sleeper, executor, modelTimer, app, null);
+        }
+
         /** The real time limit for model calls ({@link RetryingLlm#CALL_TIMEOUT}) and the real app host. */
         public Environment(UnaryOperator<String> env, BufferedReader in, PrintStream out, PrintStream err, Clock clock,
                            AngioPaths paths, Function<String, BaseLlm> model, RetryingLlm.Sleeper sleeper,
                            StepUpExecutor executor) {
-            this(env, in, out, err, clock, paths, model, sleeper, executor, Schedulers.computation(), AppHost.REAL);
+            this(env, in, out, err, clock, paths, model, sleeper, executor, Schedulers.computation(), AppHost.REAL, null);
         }
 
         /** The real app host. */
         public Environment(UnaryOperator<String> env, BufferedReader in, PrintStream out, PrintStream err, Clock clock,
                            AngioPaths paths, Function<String, BaseLlm> model, RetryingLlm.Sleeper sleeper,
                            StepUpExecutor executor, Scheduler modelTimer) {
-            this(env, in, out, err, clock, paths, model, sleeper, executor, modelTimer, AppHost.REAL);
+            this(env, in, out, err, clock, paths, model, sleeper, executor, modelTimer, AppHost.REAL, null);
         }
     }
 
@@ -211,7 +219,7 @@ public final class ChatMain {
         BaseLlm model = new RetryingLlm(e.model().apply(options.model()), e.sleeper(), e.modelTimer(), e.out());
         ChatSession session = new ChatSession(options.graph(), options.baseUrl(), options.body(), model,
                 new ConsoleApprover(e.in(), out), e.executor(), budget, out, chat, context, options.model(), redact, debug, target,
-                e.clock().getZone(), app, pool);
+                e.clock().getZone(), app, pool, new ErrorLog(e.paths().root(), chat.id(), redact, e.clock()), e.toolFault());
         try {
             out.println("Ask a question about your app (an empty line or \"exit\" ends the chat).");
             while (true) {
