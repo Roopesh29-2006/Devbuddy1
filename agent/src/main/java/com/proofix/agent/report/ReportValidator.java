@@ -5,6 +5,7 @@ import com.proofix.agent.evidence.Ledger;
 import com.proofix.agent.evidence.NumberCheck;
 import com.proofix.agent.findings.Finding;
 import com.proofix.agent.findings.Findings;
+import com.proofix.agent.tools.ChatRuns;
 import com.proofix.agent.tools.Names;
 import com.proofix.agent.tools.ToolException;
 import com.proofix.agent.verdict.StepUps;
@@ -42,6 +43,12 @@ import java.util.regex.Pattern;
  * says so); the proposed fix is {@value Report.Claim#UNTESTED}; "tested with the rate limiter on" is
  * added to the limits when a cited run was rate-limited. A healthy report while the page missed the
  * target is a problem: the code's verdict decides "can handle", not the model.
+ *
+ * <p><b>Fresh tests only</b> (with {@link ChatRuns}, as in every real chat): a claim citing a run that
+ * this chat did not make fails ("from an earlier chat: history only"), and so does a claim citing runs
+ * of more than one test session, unless the sessions are the baseline and experiment of one
+ * experiment ({@link #setSessionPairs}). Only this chat's cited runs add numbers to the ledger.
+ * Without {@link ChatRuns} (unit tests of the other rules, chat --check) these rules are off.
  */
 public final class ReportValidator {
 
@@ -84,17 +91,46 @@ public final class ReportValidator {
     private final Ledger ledger;
     private final StepUps stepUps;
     private final Target target;
+    private final ChatRuns chatRuns;
+    /** Pairs of sessions one claim may compare (an experiment's baseline and experiment). */
+    private volatile java.util.function.Predicate<Set<String>> sessionPairs = s -> false;
 
     /** Without a chat (no measurements, the default target): for chat --check and tests of the shape rules. */
     public ReportValidator(Path graph) {
         this(graph, new Ledger(), new StepUps(), new Target());
     }
 
+    /** Without the fresh-test rules (unit tests of the other rules). */
     public ReportValidator(Path graph, Ledger ledger, StepUps stepUps, Target target) {
+        this(graph, ledger, stepUps, target, null);
+    }
+
+    /** {@code chatRuns}: the runs this chat made; every other run is history (null: not checked). */
+    public ReportValidator(Path graph, Ledger ledger, StepUps stepUps, Target target, ChatRuns chatRuns) {
         this.graph = graph;
         this.ledger = ledger;
         this.stepUps = stepUps;
         this.target = target;
+        this.chatRuns = chatRuns;
+    }
+
+    /** Which sets of sessions one claim may compare (the baseline and experiment of one experiment). */
+    public void setSessionPairs(java.util.function.Predicate<Set<String>> allowed) {
+        this.sessionPairs = allowed == null ? s -> false : allowed;
+    }
+
+    /** The refusal when a report comes before any step-up of its page in this chat. */
+    public static final String FRESH_FIRST = "Run a fresh step-up first (run_stepup); saved runs from earlier chats are history only.";
+
+    /** True when the fresh-test rules apply and no step-up of {@code page} ran in this chat. */
+    public boolean needsFreshStepUp(String page) {
+        if (chatRuns == null) return false;
+        String p = normal(page);
+        return p == null || stepUps.levels(p) == null;
+    }
+
+    private boolean ours(String runId) {
+        return chatRuns == null || chatRuns.fromThisChat(runId);
     }
 
     /** The code's verdict line for the report's page (never written by the model). */
@@ -150,7 +186,7 @@ public final class ReportValidator {
                     nodes.add(r.node());
                     continue;
                 }
-                Map<String, Object> answer = runs.get(r.runId());
+                Map<String, Object> answer = ours(r.runId()) ? runs.get(r.runId()) : null; // history adds no evidence
                 if (answer != null && !findings.containsKey(r.runId())) {
                     List<Finding> f = Findings.from(answer);
                     findings.put(r.runId(), f);
@@ -187,6 +223,11 @@ public final class ReportValidator {
                     issues.add(new Issue(p.where(), "run " + r.runId() + " is not a saved run"));
                     continue;
                 }
+                if (!ours(r.runId())) {
+                    issues.add(new Issue(p.where(), "run " + r.runId() + " is from an earlier chat (history only): cite a run "
+                            + "of this chat's own step-up"));
+                    continue;
+                }
                 if (((Map<?, ?>) run.get("run")).get("rateLimited") instanceof Number n && n.longValue() > 0) rateLimited = true;
                 String why = checkMetric(run, r);
                 if (why != null) {
@@ -199,6 +240,14 @@ public final class ReportValidator {
                         issues.add(new Issue(p.where(), "value " + plain(r.value()) + " of " + r.metric() + (r.node() == null ? "" : " of " + r.node())
                                 + " in run " + r.runId() + " does not match the measured " + plain(stored)));
                     }
+                }
+            }
+            if (chatRuns != null) {
+                Set<String> sessions = new java.util.TreeSet<>();
+                for (Report.Ref r : c.evidence()) if (r.isRunMetric()) sessions.add(ChatRuns.session(r.runId()));
+                if (sessions.size() > 1 && !sessionPairs.test(sessions)) {
+                    issues.add(new Issue(p.where(), "compares runs from different test sessions (" + String.join(", ", sessions)
+                            + "): compare levels only within one step-up"));
                 }
             }
             if (p.section().equals("whyItHoldsUp") && c.evidence().stream().noneMatch(Report.Ref::isRunMetric)) {

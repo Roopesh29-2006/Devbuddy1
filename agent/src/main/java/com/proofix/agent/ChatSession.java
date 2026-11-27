@@ -51,6 +51,9 @@ public final class ChatSession {
     static final String APP = "devbuddy";
     static final String USER = "local";
 
+    /** Starts a reply when a test was declined (or a report refused) and no report was shown in that question. */
+    public static final String NO_FRESH_TEST = "No fresh test, so no verdict.";
+
     /** The tools whose results hold this chat's own runs. */
     static final java.util.Set<String> MAKES_RUNS = java.util.Set.of("run_stepup", "run_experiment");
 
@@ -65,6 +68,10 @@ public final class ChatSession {
     private final ChatStore.Chat chat;
     private final Budget budget;
     private final ReportTool reportTool;
+    private final ReportValidator validator;
+    /** In the current question: a report was shown; a test was declined or a report refused for want of one. */
+    private boolean reportShown;
+    private boolean noFreshTest;
     private final InMemoryRunner runner;
     private final Session session;
     private String context;
@@ -122,9 +129,11 @@ public final class ChatSession {
             }
             save("target", map("p95Ms", p95, "source", "chat"));
         }));
-        this.reportTool = new ReportTool(new ReportValidator(graph, ledger, stepUps, target), out, new ReportTool.Sink() {
+        this.validator = new ReportValidator(graph, ledger, stepUps, target, chatRuns);
+        this.reportTool = new ReportTool(validator, out, new ReportTool.Sink() {
             @Override
             public void printed(com.proofix.agent.report.Report r, boolean verified, String text) {
+                reportShown = true;
                 save("report", map("verified", verified, "report", r.toJson(), "rendered", text));
             }
 
@@ -144,6 +153,8 @@ public final class ChatSession {
             public void returned(String tool, Map<String, Object> result) {
                 save("tool_result", map("tool", tool, "result", result));
                 if (MAKES_RUNS.contains(tool)) chatRuns.add(result); // its runs are this chat's
+                if (tool.equals("run_stepup")) noFreshTest = !Boolean.TRUE.equals(result.get("ran"));
+                if (tool.equals("submit_report") && ReportValidator.FRESH_FIRST.equals(result.get("error"))) noFreshTest = true;
                 ledger.addToolResult(result);
                 if (tool.equals("run_stepup")) {
                     stepUps.add(result);
@@ -167,6 +178,8 @@ public final class ChatSession {
         save("user", map("text", question));
         ledger.addTyped(question);
         reportTool.reset();
+        reportShown = false;
+        noFreshTest = false;
         String message = question;
         String targetLine = null;
         if (!toldTarget) { // once per session; set_target results tell the model about later changes
@@ -285,6 +298,9 @@ public final class ChatSession {
             attempt = 2;
         }
         StringBuilder shown = new StringBuilder(ForPeople.round(reply)); // checked above as written, shown rounded
+        if (noFreshTest && !reportShown && !reply.toLowerCase(java.util.Locale.ROOT).contains(NO_FRESH_TEST.toLowerCase(java.util.Locale.ROOT))) {
+            shown.insert(0, NO_FRESH_TEST + " "); // no test ran: never a verdict
+        }
         if (!bad.isEmpty()) shown.append('\n').append(ReplyGuard.WARNING_PREFIX).append(String.join(", ", bad));
         boolean note = ReplyGuard.untestedSuggestion(reply);
         if (note) shown.append('\n').append(ReplyGuard.UNTESTED_NOTE);

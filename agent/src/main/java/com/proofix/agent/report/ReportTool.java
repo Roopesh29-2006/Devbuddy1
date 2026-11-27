@@ -17,7 +17,8 @@ import java.util.Map;
  * failing claims (an unknown reference, a value or a written number the measurements do not back)
  * is sent back once with the list. The second try is printed either way: every claim that still
  * fails is removed and shown as "Removed: a claim not backed by measurements."; shape problems
- * that cannot be removed cleanly leave a visible UNVERIFIED warning. Every check is logged.
+ * that cannot be removed cleanly leave a visible UNVERIFIED warning. Every check is logged. A report
+ * before any step-up of its page in this chat is refused ({@link ReportValidator#FRESH_FIRST}).
  */
 public final class ReportTool extends AgentTool {
 
@@ -101,6 +102,13 @@ public final class ReportTool extends AgentTool {
 
     @Override
     protected synchronized Map<String, Object> call(Map<String, Object> args) throws ToolException {
+        if (validator.needsFreshStepUp(args.get("page") instanceof String p ? p : null)) {
+            sink.checked(failedTries + 1, List.of(ReportValidator.FRESH_FIRST), "refused: no fresh step-up");
+            Map<String, Object> refused = new LinkedHashMap<>();
+            refused.put("accepted", false);
+            refused.put("error", ReportValidator.FRESH_FIRST);
+            return refused; // not a failed try: nothing was checked
+        }
         ReportValidator.Result r = validator.check(args);
         Map<String, Object> answer = new LinkedHashMap<>();
         if (!r.ok() && failedTries == 0) {
