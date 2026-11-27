@@ -91,8 +91,12 @@ class ReadToolsTest {
         run.put("p95Ms", 499.0);
         run.put("rateLimited", 812L);
         run.put("tracedRequests", 329L);
-        assertEquals(Map.of("runs", List.of(run)), call("list_runs", Map.of()));
-        assertEquals(Map.of("runs", List.of(run)), call("list_runs", Map.of("page", "POST /checkout")));
+        run.put("session", TestMap.RUN);
+        run.put("date", "2026-11-25 10:15 (UTC)");
+        run.put("fromThisChat", false);
+        Map<String, Object> history = Map.of("runs", List.of(run), "historyNote", ReadTools.HISTORY_NOTE);
+        assertEquals(history, call("list_runs", Map.of()));
+        assertEquals(history, call("list_runs", Map.of("page", "POST /checkout")));
         assertEquals(Map.of("runs", List.of(), "note", "no saved runs for GET /cart yet"), call("list_runs", Map.of("page", "GET /cart")));
     }
 

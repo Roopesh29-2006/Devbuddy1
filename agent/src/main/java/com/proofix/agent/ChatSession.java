@@ -25,6 +25,7 @@ import com.proofix.agent.verdict.SetTargetTool;
 import com.proofix.agent.verdict.StepUps;
 import com.proofix.agent.verdict.Target;
 import com.proofix.agent.tools.AgentTool;
+import com.proofix.agent.tools.ChatRuns;
 import com.proofix.agent.tools.ReadTools;
 import com.proofix.agent.tools.StepUpExecutor;
 import com.proofix.agent.tools.StepUpTool;
@@ -50,6 +51,9 @@ public final class ChatSession {
     static final String APP = "devbuddy";
     static final String USER = "local";
 
+    /** The tools whose results hold this chat's own runs. */
+    static final java.util.Set<String> MAKES_RUNS = java.util.Set.of("run_stepup", "run_experiment");
+
     /** FAILED: the question could not be answered; {@link #lastFailure()} says why. */
     public enum Outcome { ANSWERED, CALL_LIMIT, FAILED }
 
@@ -70,6 +74,8 @@ public final class ChatSession {
     private ModelErrors.Failure lastFailure;
     private final Target target;
     private final StepUps stepUps = new StepUps();
+    /** The runs this chat made (every other saved run is history). */
+    private final ChatRuns chatRuns;
     /** The numbers this chat's tool results back (and what the person typed): the evidence guard's reference. */
     private final Ledger ledger = new Ledger();
     private boolean toldTarget;
@@ -83,13 +89,15 @@ public final class ChatSession {
      */
     public ChatSession(Path graph, String baseUrl, byte[] body, BaseLlm model, Approver approver, StepUpExecutor executor,
                        Budget budget, PrintStream out, ChatStore.Chat chat, String context, String modelName, Redact redact,
-                       PrintStream debug, Target target) {
+                       PrintStream debug, Target target, java.time.ZoneId zone) {
         this.out = out;
         this.target = target;
+        this.chatRuns = new ChatRuns(zone);
         for (Map<String, Object> e : chat.entries()) { // a resumed chat: its earlier results and step-ups still count
             if ("tool_result".equals(e.get("type")) && e.get("result") instanceof Map<?, ?> r) {
                 ledger.addToolResult(r);
                 if ("run_stepup".equals(e.get("tool"))) stepUps.add(r);
+                if (MAKES_RUNS.contains(String.valueOf(e.get("tool")))) chatRuns.add(r);
             }
             if ("user".equals(e.get("type")) && e.get("text") instanceof String t) ledger.addTyped(t);
         }
@@ -104,7 +112,7 @@ public final class ChatSession {
             save("approval", map("question", p.question().strip(), "answer", yes ? "y" : "n"));
             return yes;
         };
-        List<AgentTool> tools = new ArrayList<>(ReadTools.all(graph));
+        List<AgentTool> tools = new ArrayList<>(ReadTools.all(graph, chatRuns));
         tools.add(new StepUpTool(graph, baseUrl, body, budget, logged, executor, out, target));
         tools.add(new SetTargetTool(target, stepUps, p95 -> {
             try {
@@ -135,6 +143,7 @@ public final class ChatSession {
             @Override
             public void returned(String tool, Map<String, Object> result) {
                 save("tool_result", map("tool", tool, "result", result));
+                if (MAKES_RUNS.contains(tool)) chatRuns.add(result); // its runs are this chat's
                 ledger.addToolResult(result);
                 if (tool.equals("run_stepup")) {
                     stepUps.add(result);

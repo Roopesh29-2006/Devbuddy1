@@ -136,7 +136,8 @@ public final class ChatMain {
         }
         BaseLlm model = new RetryingLlm(e.model().apply(options.model()), e.sleeper(), e.modelTimer(), e.out());
         ChatSession session = new ChatSession(options.graph(), options.baseUrl(), options.body(), model,
-                new ConsoleApprover(e.in(), out), e.executor(), budget, out, chat, context, options.model(), redact, debug, target);
+                new ConsoleApprover(e.in(), out), e.executor(), budget, out, chat, context, options.model(), redact, debug, target,
+                e.clock().getZone());
 
         out.println("DevBuddy chat " + chat.id() + " (model " + options.model() + ", map " + options.graph().getFileName() + ")");
         out.println(DevBuddyAgent.DATA_NOTICE);
@@ -183,17 +184,9 @@ public final class ChatMain {
         return f.exitCode();
     }
 
-    private static final java.time.format.DateTimeFormatter LIST_TIME = java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
-
     /** A saved start time ("2026-11-26T20:15:00Z") in the person's time zone: "2026-11-27 01:45 (UTC+05:30)". */
     static String localTime(String instant, java.time.ZoneId zone) {
-        try {
-            java.time.ZonedDateTime t = java.time.Instant.parse(instant).atZone(zone);
-            String offset = t.getOffset().getId();
-            return LIST_TIME.format(t) + " (UTC" + (offset.equals("Z") ? "" : offset) + ")";
-        } catch (RuntimeException x) {
-            return String.valueOf(instant);
-        }
+        return com.proofix.agent.text.ForPeople.localTime(instant, zone);
     }
 
     private static int list(Environment e) {

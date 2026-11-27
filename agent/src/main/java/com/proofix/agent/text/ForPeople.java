@@ -84,6 +84,19 @@ public final class ForPeople {
         return out.append(s.substring(at)).toString();
     }
 
+    private static final java.time.format.DateTimeFormatter LOCAL_TIME = java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
+
+    /** A saved instant ("2026-11-26T20:15:00Z") in the person's time zone: "2026-11-27 01:45 (UTC+05:30)". */
+    public static String localTime(String instant, java.time.ZoneId zone) {
+        try {
+            java.time.ZonedDateTime t = java.time.Instant.parse(instant).atZone(zone);
+            String offset = t.getOffset().getId();
+            return LOCAL_TIME.format(t) + " (UTC" + (offset.equals("Z") ? "" : offset) + ")";
+        } catch (RuntimeException x) {
+            return String.valueOf(instant);
+        }
+    }
+
     private static String format(double v, int decimals, boolean grouping) {
         BigDecimal b = BigDecimal.valueOf(v).setScale(decimals, RoundingMode.HALF_UP);
         return grouping ? String.format(Locale.ROOT, "%,." + decimals + "f", b) : b.toPlainString();

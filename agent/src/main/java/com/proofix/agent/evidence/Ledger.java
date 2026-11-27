@@ -9,7 +9,8 @@ import java.util.Set;
 
 /**
  * The numbers this chat's measurements back: every number in its tool results (the {@code budget}
- * block aside, it is not a measurement), each with the key it came under and a kind read from that
+ * block aside, it is not a measurement, and any part marked {@code fromThisChat: false}, a run from
+ * an earlier chat, which is history), each with the key it came under and a kind read from that
  * key (a share 0..1, milliseconds, seconds, or a plain count). Also the target, and the numbers the
  * person typed (accepted in replies only as bare counts, see {@link NumberCheck}). Rebuilt from the
  * saved chat on {@code --resume}.
@@ -44,6 +45,7 @@ public final class Ledger {
 
     private void walk(String key, Object o) {
         if (o instanceof Map<?, ?> m) {
+            if (Boolean.FALSE.equals(m.get("fromThisChat"))) return; // a run from an earlier chat: history, not evidence
             for (Map.Entry<?, ?> e : m.entrySet()) {
                 String k = String.valueOf(e.getKey());
                 if (k.equals("budget")) continue;

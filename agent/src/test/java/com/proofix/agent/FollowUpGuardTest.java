@@ -43,12 +43,28 @@ class FollowUpGuardTest {
         clock = new FakeClock();
     }
 
+    /** The run the first step-up of a chat makes (the night run's numbers, see {@link #chat}). */
+    static final String FRESH = "20261126-201501-abcdef-users-100";
+
+    /** The fresh step-up a follow-up's numbers must come from (runs of earlier chats are history). */
+    static ScriptedLlm afterFreshStepUp() {
+        return new ScriptedLlm().call("run_stepup", Map.of("page", "POST /checkout", "levels", List.of(100), "secondsPerLevel", 20));
+    }
+
     private int chat(ScriptedLlm model, String typed) {
         out = new ByteArrayOutputStream();
         PrintStream ps = new PrintStream(out, true, StandardCharsets.UTF_8);
+        ScriptedExecutor executor = ScriptedExecutor.healthy(clock);
+        executor.onLevel = (users, id) -> {
+            try {
+                TestMap.addRun(graph, TestMap.nightRun(id, users, 769, 1137));
+            } catch (Exception e) {
+                throw new IllegalStateException(e);
+            }
+        };
         ChatMain.Environment env = new ChatMain.Environment(Map.of("GOOGLE_API_KEY", ChatFlowTest.KEY)::get,
                 new BufferedReader(new StringReader(typed)), ps, ps, clock, paths, name -> model, clock::advance,
-                ScriptedExecutor.healthy(clock));
+                executor);
         return ChatMain.run(new String[] {"chat", "--graph", graph.toString(), "--base-url", "http://127.0.0.1:8080"}, env);
     }
 
@@ -86,11 +102,11 @@ class FollowUpGuardTest {
 
     @Test
     void aCorrectedReplyIsShownWithoutAWarning() throws Exception {
-        ScriptedLlm model = new ScriptedLlm()
-                .call("run_hotspots", Map.of("runId", NIGHT))
+        ScriptedLlm model = afterFreshStepUp()
+                .call("run_hotspots", Map.of("runId", FRESH))
                 .reply("The wait is 95% of the time.")
                 .reply("The wait is 89.7% of the time.");
-        assertEquals(ChatMain.OK, chat(model, "How long do checkouts wait?\n\n"));
+        assertEquals(ChatMain.OK, chat(model, "How long do checkouts wait?\ny\n\n"));
         assertTrue(output().contains("DevBuddy> The wait is 89.7% of the time.\n"), output());
         assertFalse(output().contains("95%"), output());
         assertFalse(output().contains("Warning:"), output());
@@ -103,6 +119,17 @@ class FollowUpGuardTest {
         assertTrue(output().contains("DevBuddy> I have not tested 300 shoppers yet.\n"), output());
         assertEquals(1, model.requests.size(), "no correction asked");
         assertEquals("shown", checks().get(0).get("action"));
+    }
+
+    @Test
+    void numbersOfARunFromAnEarlierChatAreNotEvidence() throws Exception {
+        ScriptedLlm model = new ScriptedLlm()
+                .call("run_hotspots", Map.of("runId", NIGHT))
+                .reply("The wait is 89.7% of the time.")
+                .reply("The wait is 89.7% of the time.");
+        assertEquals(ChatMain.OK, chat(model, "How long do checkouts wait?\n\n"));
+        assertTrue(output().contains("DevBuddy> The wait is 89.7% of the time.\n" + ReplyGuard.WARNING_PREFIX + "89.7%\n"), output());
+        assertTrue(ScriptedLlm.contentsText(model.requests.get(1)).contains("fromThisChat"), "the run is marked as history");
     }
 
     @Test
@@ -125,10 +152,10 @@ class FollowUpGuardTest {
 
     @Test
     void aNegatedSuggestionGetsNoNote() throws Exception {
-        ScriptedLlm model = new ScriptedLlm()
-                .call("run_hotspots", Map.of("runId", NIGHT))
+        ScriptedLlm model = afterFreshStepUp()
+                .call("run_hotspots", Map.of("runId", FRESH))
                 .reply("Don't just increase the pool; the cause is the 53 calls per checkout");
-        assertEquals(ChatMain.OK, chat(model, "Should I increase the pool?\n\n"));
+        assertEquals(ChatMain.OK, chat(model, "Should I increase the pool?\ny\n\n"));
         String o = output();
         assertTrue(o.contains("DevBuddy> Don't just increase the pool; the cause is the 53 calls per checkout\n"), o);
         assertFalse(o.contains(ReplyGuard.UNTESTED_NOTE), o);
