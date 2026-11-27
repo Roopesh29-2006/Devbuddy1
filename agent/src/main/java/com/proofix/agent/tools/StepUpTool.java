@@ -92,7 +92,7 @@ public final class StepUpTool extends AgentTool {
     }
 
     /** Warm-up + every level + the per-level overhead. */
-    static Duration estimate(int levels, int secondsPerLevel) {
+    public static Duration estimate(int levels, int secondsPerLevel) {
         return WARMUP.plus(Duration.ofSeconds(secondsPerLevel).plus(PER_LEVEL_OVERHEAD).multipliedBy(levels));
     }
 
@@ -104,18 +104,7 @@ public final class StepUpTool extends AgentTool {
         if (seconds < MIN_SECONDS || seconds > MAX_SECONDS) {
             throw new ToolException("secondsPerLevel must be between " + MIN_SECONDS + " and " + MAX_SECONDS);
         }
-        Duration perLevel = Duration.ofSeconds(seconds);
-        StepUpRun.Prepared prepared;
-        try {
-            prepared = StepUpRun.prepare(new StepUpRun.Request(graph, baseUrl, page.method(), page.path(),
-                    page.method().equals("GET") ? null : body, levels, perLevel, WARMUP, Duration.ZERO));
-        } catch (AngioException e) {
-            throw new ToolException("not run: " + e.getMessage());
-        } catch (DyeAim.AimException e) {
-            throw new ToolException("not run: page " + page + " is not on the code map (see list_pages)");
-        } catch (GraphStore.GraphStoreException e) {
-            throw new ToolException("not run: the code map could not be read (" + e.getMessage() + ")");
-        }
+        StepUpRun.Prepared prepared = prepare(page, levels, seconds);
 
         Duration estimate = estimate(levels.size(), seconds);
         String refusal = budget.refusal(estimate);
@@ -138,11 +127,31 @@ public final class StepUpTool extends AgentTool {
             return out;
         }
 
+        return execute(page, prepared, seconds, "");
+    }
+
+    /** The runner's checks for this page, levels and seconds per level (no budget, no approval). */
+    private StepUpRun.Prepared prepare(Names.Page page, List<Integer> levels, int seconds) throws ToolException {
+        try {
+            return StepUpRun.prepare(new StepUpRun.Request(graph, baseUrl, page.method(), page.path(),
+                    page.method().equals("GET") ? null : body, levels, Duration.ofSeconds(seconds), WARMUP, Duration.ZERO));
+        } catch (AngioException e) {
+            throw new ToolException("not run: " + e.getMessage());
+        } catch (DyeAim.AimException e) {
+            throw new ToolException("not run: page " + page + " is not on the code map (see list_pages)");
+        } catch (GraphStore.GraphStoreException e) {
+            throw new ToolException("not run: the code map could not be read (" + e.getMessage() + ")");
+        }
+    }
+
+    /** Runs the step-up: it counts as one test of the budget, its measured time too. */
+    private Map<String, Object> execute(Names.Page page, StepUpRun.Prepared prepared, int seconds, String prefix)
+            throws ToolException {
         budget.start();
         List<Integer> skippedForBudget = new ArrayList<>();
         StepUpRun.Result result;
         try {
-            result = executor.run(prepared, new Progress(page, skippedForBudget));
+            result = executor.run(prepared, new Progress(page, skippedForBudget, prefix));
         } catch (AngioException e) {
             throw new ToolException("the test stopped: " + e.getMessage());
         } catch (IOException e) {
@@ -151,6 +160,15 @@ public final class StepUpTool extends AgentTool {
             budget.finish();
         }
         return resultJson(page, seconds, result, skippedForBudget);
+    }
+
+    /**
+     * For {@code run_experiment}: the same step-up (the runner's checks, one test of the budget), without
+     * asking (the experiment asked), its progress lines starting with {@code prefix}.
+     */
+    public Map<String, Object> runFor(String page, List<Integer> levels, int seconds, String prefix) throws ToolException {
+        Names.Page p = Names.page(page);
+        return execute(p, prepare(p, levels, seconds), seconds, prefix);
     }
 
     private Map<String, Object> budgetJson() {
@@ -237,27 +255,29 @@ public final class StepUpTool extends AgentTool {
     private final class Progress implements StepUpRun.Listener {
         private final Names.Page page;
         private final List<Integer> skippedForBudget;
+        private final String prefix;
 
-        Progress(Names.Page page, List<Integer> skippedForBudget) {
+        Progress(Names.Page page, List<Integer> skippedForBudget, String prefix) {
             this.page = page;
             this.skippedForBudget = skippedForBudget;
+            this.prefix = prefix;
         }
 
         @Override
         public void warmup(int users, Duration d) {
-            progress.println("Warming up " + page + " with " + users(users) + " for " + PlainSummary.duration(d) + " (not counted)...");
+            progress.println(prefix + "Warming up " + page + " with " + users(users) + " for " + PlainSummary.duration(d) + " (not counted)...");
         }
 
         @Override
         public boolean beforeLevel(int users, Duration d) {
             if (!budget.fits(d)) {
                 if (skippedForBudget.isEmpty()) {
-                    progress.println("Stopping: the " + Budget.MAX_TIME.toMinutes() + "-minute testing budget would run out.");
+                    progress.println(prefix + "Stopping: the " + Budget.MAX_TIME.toMinutes() + "-minute testing budget would run out.");
                 }
                 skippedForBudget.add(users);
                 return false;
             }
-            progress.print("Testing " + users(users) + "... ");
+            progress.print(prefix + "Testing " + users(users) + "... ");
             progress.flush();
             return true;
         }

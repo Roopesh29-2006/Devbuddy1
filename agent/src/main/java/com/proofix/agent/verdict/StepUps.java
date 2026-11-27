@@ -11,6 +11,7 @@ import java.util.Map;
 public final class StepUps {
 
     private final Map<String, List<Map<?, ?>>> latest = new LinkedHashMap<>();
+    private final Map<String, Integer> secondsPerLevel = new LinkedHashMap<>();
 
     /** Records a {@code run_stepup} result if it ran. */
     public synchronized void add(Map<?, ?> result) {
@@ -19,6 +20,13 @@ public final class StepUps {
             return;
         }
         latest.put(page, levels.stream().filter(Map.class::isInstance).<Map<?, ?>>map(Map.class::cast).toList());
+        if (result.get("secondsPerLevel") instanceof Number n) secondsPerLevel.put(page, n.intValue());
+        else secondsPerLevel.remove(page);
+    }
+
+    /** The seconds per level of the latest step-up of {@code page} in this chat, or null. */
+    public synchronized Integer secondsPerLevel(String page) {
+        return secondsPerLevel.get(page);
     }
 
     /** The levels of the latest step-up of {@code page} in this chat, or null. */

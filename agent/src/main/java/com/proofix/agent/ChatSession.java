@@ -24,6 +24,10 @@ import com.proofix.agent.text.ForPeople;
 import com.proofix.agent.verdict.SetTargetTool;
 import com.proofix.agent.verdict.StepUps;
 import com.proofix.agent.verdict.Target;
+import com.proofix.agent.app.AppController;
+import com.proofix.agent.experiment.ExperimentTool;
+import com.proofix.agent.experiment.Experiments;
+import com.proofix.agent.settings.Settings;
 import com.proofix.agent.tools.AgentTool;
 import com.proofix.agent.tools.ChatRuns;
 import com.proofix.agent.tools.ReadTools;
@@ -81,6 +85,8 @@ public final class ChatSession {
     private ModelErrors.Failure lastFailure;
     private final Target target;
     private final StepUps stepUps = new StepUps();
+    /** This chat's setting experiments. */
+    private final Experiments experiments = new Experiments();
     /** The runs this chat made (every other saved run is history). */
     private final ChatRuns chatRuns;
     /** The numbers this chat's tool results back (and what the person typed): the evidence guard's reference. */
@@ -97,6 +103,17 @@ public final class ChatSession {
     public ChatSession(Path graph, String baseUrl, byte[] body, BaseLlm model, Approver approver, StepUpExecutor executor,
                        Budget budget, PrintStream out, ChatStore.Chat chat, String context, String modelName, Redact redact,
                        PrintStream debug, Target target, java.time.ZoneId zone) {
+        this(graph, baseUrl, body, model, approver, executor, budget, out, chat, context, modelName, redact, debug, target, zone,
+                null, null);
+    }
+
+    /**
+     * {@code app} and {@code pool}: the app DevBuddy started (--app-start) and how its pool size is set;
+     * null when the person started the app (then experiments are unavailable, and the tool says why).
+     */
+    public ChatSession(Path graph, String baseUrl, byte[] body, BaseLlm model, Approver approver, StepUpExecutor executor,
+                       Budget budget, PrintStream out, ChatStore.Chat chat, String context, String modelName, Redact redact,
+                       PrintStream debug, Target target, java.time.ZoneId zone, AppController app, Settings.Pool pool) {
         this.out = out;
         this.target = target;
         this.chatRuns = new ChatRuns(zone);
@@ -105,6 +122,7 @@ public final class ChatSession {
                 ledger.addToolResult(r);
                 if ("run_stepup".equals(e.get("tool"))) stepUps.add(r);
                 if (MAKES_RUNS.contains(String.valueOf(e.get("tool")))) chatRuns.add(r);
+                if ("run_experiment".equals(e.get("tool"))) experiments.add(r);
             }
             if ("user".equals(e.get("type")) && e.get("text") instanceof String t) ledger.addTyped(t);
         }
@@ -120,7 +138,9 @@ public final class ChatSession {
             return yes;
         };
         List<AgentTool> tools = new ArrayList<>(ReadTools.all(graph, chatRuns));
-        tools.add(new StepUpTool(graph, baseUrl, body, budget, logged, executor, out, target));
+        StepUpTool stepUp = new StepUpTool(graph, baseUrl, body, budget, logged, executor, out, target);
+        tools.add(stepUp);
+        tools.add(new ExperimentTool(graph, stepUps, budget, logged, stepUp, app, pool, experiments, out));
         tools.add(new SetTargetTool(target, stepUps, p95 -> {
             try {
                 chat.target(p95, "chat");
@@ -130,6 +150,7 @@ public final class ChatSession {
             save("target", map("p95Ms", p95, "source", "chat"));
         }));
         this.validator = new ReportValidator(graph, ledger, stepUps, target, chatRuns);
+        validator.setSessionPairs(experiments::isPair); // baseline vs experiment is the one allowed cross-session comparison
         this.reportTool = new ReportTool(validator, out, new ReportTool.Sink() {
             @Override
             public void printed(com.proofix.agent.report.Report r, boolean verified, String text) {
@@ -160,6 +181,10 @@ public final class ChatSession {
                     stepUps.add(result);
                     saveBudget();
                 }
+                if (tool.equals("run_experiment")) {
+                    experiments.add(result);
+                    saveBudget();
+                }
             }
         };
         for (AgentTool t : tools) t.observer(observer);
@@ -170,7 +195,8 @@ public final class ChatSession {
 
     /** The full list of tool names (fixed). */
     public static List<String> toolNames() {
-        return List.of("list_pages", "describe_page", "list_runs", "run_hotspots", "run_stepup", "set_target", "submit_report");
+        return List.of("list_pages", "describe_page", "list_runs", "run_hotspots", "run_stepup", "run_experiment", "set_target",
+                "submit_report");
     }
 
     /** One question: runs the agent until it answers, prints its replies, saves everything. */
@@ -226,7 +252,7 @@ public final class ChatSession {
     static final String CHECK_PROMPT = "This is a connection check. Reply with the single word ok and do not call any tool.";
 
     /**
-     * {@code chat --check}: one minimal real model call through the same agent, instruction and seven
+     * {@code chat --check}: one minimal real model call through the same agent, instruction and eight
      * tool declarations as a chat (no graph, no app, nothing saved). Null when it worked.
      */
     public static ModelErrors.Failure check(BaseLlm model, String modelName, Redact redact, PrintStream debug) {
@@ -237,6 +263,7 @@ public final class ChatSession {
         tools.add(new StepUpTool(noGraph, "http://127.0.0.1:1", null, budget, p -> false, (p, l) -> {
             throw new IllegalStateException("no test runs during a check");
         }, nowhere));
+        tools.add(new ExperimentTool(noGraph, new StepUps(), budget, p -> false, null, null, null, new Experiments(), nowhere));
         tools.add(new SetTargetTool(new Target(), new StepUps(), p -> { }));
         tools.add(new ReportTool(new ReportValidator(noGraph), nowhere, (r, v, t) -> { }));
         List<String> bad = new ArrayList<>();

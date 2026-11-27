@@ -169,10 +169,6 @@ public final class ChatMain {
         } else if (chat.targetP95Ms() != null && Target.check(chat.targetP95Ms()) == null) {
             target.set(chat.targetP95Ms(), Target.Source.SAVED);
         }
-        BaseLlm model = new RetryingLlm(e.model().apply(options.model()), e.sleeper(), e.modelTimer(), e.out());
-        ChatSession session = new ChatSession(options.graph(), options.baseUrl(), options.body(), model,
-                new ConsoleApprover(e.in(), out), e.executor(), budget, out, chat, context, options.model(), redact, debug, target,
-                e.clock().getZone());
 
         out.println("DevBuddy chat " + chat.id() + " (model " + options.model() + ", map " + options.graph().getFileName() + ")");
         out.println(DevBuddyAgent.DATA_NOTICE);
@@ -212,6 +208,10 @@ public final class ChatMain {
         } else if (chat.entries().stream().anyMatch(x -> "app".equals(x.get("type")))) {
             out.println("This chat started your app last time; without --app-start DevBuddy does not start it now.");
         }
+        BaseLlm model = new RetryingLlm(e.model().apply(options.model()), e.sleeper(), e.modelTimer(), e.out());
+        ChatSession session = new ChatSession(options.graph(), options.baseUrl(), options.body(), model,
+                new ConsoleApprover(e.in(), out), e.executor(), budget, out, chat, context, options.model(), redact, debug, target,
+                e.clock().getZone(), app, pool);
         try {
             out.println("Ask a question about your app (an empty line or \"exit\" ends the chat).");
             while (true) {
@@ -260,7 +260,7 @@ public final class ChatMain {
         return "Gemini key, model " + model + " and DevBuddy's " + ChatSession.toolNames().size() + " tools: OK";
     }
 
-    /** One minimal real call with all seven tool declarations; one line out, the error table's exit code. */
+    /** One minimal real call with all eight tool declarations; one line out, the error table's exit code. */
     private static int check(ChatOptions options, Environment e, ApiKey key, Redact redact, PrintStream debug) {
         BaseLlm model = new RetryingLlm(e.model().apply(options.model()), e.sleeper(), e.modelTimer(), e.out());
         ModelErrors.Failure f = ChatSession.check(model, options.model(), redact, debug);
