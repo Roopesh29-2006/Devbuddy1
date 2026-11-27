@@ -178,7 +178,7 @@ public final class ReportValidator {
     public boolean needsFreshStepUp(String page) {
         if (chatRuns == null) return false;
         String p = normal(page);
-        return p == null || stepUps.levels(p) == null;
+        return p != null && stepUps.levels(p) == null; // no page: the shape check says "page is required"
     }
 
     private boolean ours(String runId) {

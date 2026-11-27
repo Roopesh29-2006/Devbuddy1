@@ -51,6 +51,8 @@ public final class Thresholds {
     public static final Duration MODEL_CALL_TIMEOUT = Duration.ofSeconds(90);
     public static final int MAX_MODEL_CALLS_PER_QUESTION = 30;
     public static final int MAX_MODEL_CALLS_PER_CORRECTION = 5;
+    /** Model calls for the one nudge to call submit_report after a turn with fresh tests. */
+    public static final int MAX_MODEL_CALLS_PER_NUDGE = 10;
 
     // --- tests per chat (budget.Budget, tools.StepUpTool) ------------------------------------------
     public static final int MAX_TESTS_PER_CHAT = 5;

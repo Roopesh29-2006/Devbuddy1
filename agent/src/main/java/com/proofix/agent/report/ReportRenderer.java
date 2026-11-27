@@ -42,6 +42,23 @@ public final class ReportRenderer {
         }
     }
 
+    public static final String NO_CHECKED_REPORT = "No checked AI report this time. DevBuddy's own results:";
+    public static final String NOT_SHOWN = "Root cause and fix: not shown (not checked).";
+    public static final String VERDICT_HEADING = "Measured against the target (DevBuddy)";
+
+    /**
+     * DevBuddy's own results when a turn ran fresh tests but no checked report was shown: the code's
+     * verdict lines and Experiment sections (never the model's text), and that the cause and fix are not shown.
+     */
+    public static String fallback(List<String> verdictLines, List<String> experimentLines) {
+        StringBuilder s = new StringBuilder(NO_CHECKED_REPORT).append('\n');
+        s.append(VERDICT_HEADING).append('\n');
+        for (String v : verdictLines) s.append("  ").append(v).append('\n');
+        experiment(s, experimentLines);
+        if (experimentLines.isEmpty()) s.append('\n');
+        return s.append(NOT_SHOWN).append('\n').toString();
+    }
+
     /** The heading of the code-written Experiment section (the model cannot write it). */
     public static final String EXPERIMENT = "Experiment (DevBuddy)";
 
@@ -57,7 +74,7 @@ public final class ReportRenderer {
         s.append(heading).append(" - ").append(or(r.page(), "page not given")).append('\n');
         s.append(rule).append('\n');
         if (ctx.verdictLine() != null) {
-            s.append("Measured against the target (DevBuddy)\n  ").append(ctx.verdictLine()).append("\n\n");
+            s.append(VERDICT_HEADING).append("\n  ").append(ctx.verdictLine()).append("\n\n");
         }
         if (!ctx.unverified().isEmpty()) {
             s.append("UNVERIFIED: some evidence references could not be found on the map or in the saved runs:\n");

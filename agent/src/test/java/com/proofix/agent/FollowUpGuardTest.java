@@ -48,7 +48,8 @@ class FollowUpGuardTest {
 
     /** The fresh step-up a follow-up's numbers must come from (runs of earlier chats are history). */
     static ScriptedLlm afterFreshStepUp() {
-        return new ScriptedLlm().call("run_stepup", Map.of("page", "POST /checkout", "levels", List.of(100), "secondsPerLevel", 20));
+        return new ScriptedLlm().call("run_stepup", Map.of("page", "POST /checkout", "levels", List.of(100), "secondsPerLevel", 20))
+                .call("submit_report", Map.of()); // called (and sent back): no nudge; the reply is labelled not checked
     }
 
     private int chat(ScriptedLlm model, String typed) {

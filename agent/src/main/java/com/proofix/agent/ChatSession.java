@@ -78,6 +78,9 @@ public final class ChatSession {
     /** In the current question: a report was shown; a test was declined or a report refused for want of one. */
     private boolean reportShown;
     private boolean noFreshTest;
+    /** In the current question: the pages a fresh step-up or experiment ran on, and whether submit_report was called. */
+    private final java.util.Set<String> testedPages = new java.util.LinkedHashSet<>();
+    private boolean submitCalled;
     private final InMemoryRunner runner;
     private final Session session;
     private String context;
@@ -189,6 +192,7 @@ public final class ChatSession {
             @Override
             public void called(String tool, Map<String, Object> args) {
                 save("tool_call", map("tool", tool, "args", args));
+                if (tool.equals("submit_report")) submitCalled = true;
             }
 
             @Override
@@ -198,7 +202,10 @@ public final class ChatSession {
                 if (tool.equals("run_stepup")) noFreshTest = !Boolean.TRUE.equals(result.get("ran"));
                 if (tool.equals("submit_report") && ReportValidator.FRESH_FIRST.equals(result.get("error"))) noFreshTest = true;
                 ledger.addToolResult(result);
-                if (MAKES_RUNS.contains(tool) && Boolean.TRUE.equals(result.get("ran"))) reportTool.newRound();
+                if (MAKES_RUNS.contains(tool) && Boolean.TRUE.equals(result.get("ran"))) {
+                    reportTool.newRound();
+                    if (result.get("page") instanceof String p) testedPages.add(p);
+                }
                 if (debug != null && tool.equals("submit_report") && result.get("notes") instanceof List<?> notes) {
                     for (Object n : notes) debug.println("report note: " + n); // what the checker changed, --debug only
                 }
@@ -243,6 +250,8 @@ public final class ChatSession {
         ledger.addTyped(question);
         reportShown = false;
         noFreshTest = false;
+        testedPages.clear();
+        submitCalled = false;
         String message = question;
         String targetLine = null;
         if (!toldTarget) { // once per session; set_target results tell the model about later changes
@@ -259,12 +268,19 @@ public final class ChatSession {
         try {
             runner.runAsync(USER, session.id(), Content.fromParts(Part.fromText(message)), config)
                     .blockingForEach(this::onEvent);
+            if (!testedPages.isEmpty() && !submitCalled) { // one nudge, not a retry: the report keeps its two tries
+                save("check", map("kind", "nudge", "text", NUDGE));
+                runner.runAsync(USER, session.id(), Content.fromParts(Part.fromText(NUDGE)),
+                        RunConfig.builder().setMaxLlmCalls(Thresholds.MAX_MODEL_CALLS_PER_NUDGE).build()).blockingForEach(this::onEvent);
+            }
+            boolean unchecked = fallbackIfNeeded();
             String reply = takePending();
-            if (reply != null) show(reply, true);
+            if (reply != null) show(reply, true, unchecked);
             return Outcome.ANSWERED;
         } catch (RuntimeException e) {
+            boolean unchecked = fallbackIfNeeded();
             String partial = takePending();
-            if (partial != null) show(partial, false); // what the model said before it failed, checked, no retry
+            if (partial != null) show(partial, false, unchecked); // what the model said before it failed, checked, no retry
             if (find(e, LlmCallsLimitExceededException.class) != null) {
                 String line = "DevBuddy stopped: this question used its " + MAX_MODEL_CALLS + " model calls. Ask again, or ask something narrower.";
                 save("notice", map("text", line));
@@ -348,7 +364,37 @@ public final class ChatSession {
      * line. A suggested change without the untested or general-advice label gets a note. Every check
      * is saved.
      */
+    /** The one extra message after a turn with fresh tests and no submit_report (never shown to the person). */
+    public static final String NUDGE = "You ran tests in this turn but did not call submit_report. Call it now.";
+    /** The line before the model's reply when no checked report was shown. */
+    public static final String NOT_CHECKED = "Not checked as a report:";
+
+    /**
+     * When this turn ran fresh tests and no checked report was shown: prints DevBuddy's own results (the
+     * code's verdict and Experiment section) and saves that it did. True when it did.
+     */
+    private boolean fallbackIfNeeded() {
+        if (testedPages.isEmpty() || reportShown) return false;
+        List<String> verdicts = new ArrayList<>();
+        List<String> experimentLines = new ArrayList<>();
+        for (String page : testedPages) {
+            verdicts.add(validator.verdictLine(page));
+            experimentLines.addAll(validator.experimentLines(page));
+        }
+        String text = com.proofix.agent.report.ReportRenderer.fallback(verdicts, experimentLines);
+        out.println();
+        out.print(text);
+        out.flush();
+        save("fallback", map("pages", new ArrayList<>(testedPages), "rendered", text));
+        return true;
+    }
+
     private void show(String reply, boolean mayRetry) {
+        show(reply, mayRetry, false);
+    }
+
+    /** {@code unchecked}: no checked report was shown this turn, so the reply is labelled {@value #NOT_CHECKED}. */
+    private void show(String reply, boolean mayRetry, boolean unchecked) {
         int attempt = 1;
         List<String> bad = ReplyGuard.unbacked(reply, ledger, target.p95Ms());
         if (!bad.isEmpty() && mayRetry) {
@@ -362,7 +408,7 @@ public final class ChatSession {
             attempt = 2;
         }
         StringBuilder shown = new StringBuilder(ForPeople.round(reply)); // checked above as written, shown rounded
-        if (noFreshTest && !reportShown && !reply.toLowerCase(java.util.Locale.ROOT).contains(NO_FRESH_TEST.toLowerCase(java.util.Locale.ROOT))) {
+        if (noFreshTest && !reportShown && testedPages.isEmpty() && !reply.toLowerCase(java.util.Locale.ROOT).contains(NO_FRESH_TEST.toLowerCase(java.util.Locale.ROOT))) {
             shown.insert(0, NO_FRESH_TEST + " "); // no test ran: never a verdict
         }
         if (!bad.isEmpty()) shown.append('\n').append(ReplyGuard.WARNING_PREFIX).append(String.join(", ", bad));
@@ -371,6 +417,7 @@ public final class ChatSession {
         save("check", map("kind", "reply", "attempt", attempt, "text", reply, "checked", NumberCheck.written(reply), "failed", bad,
                 "action", bad.isEmpty() ? "shown" : "shown with a warning", "untestedNote", note));
         out.println();
+        if (unchecked) out.println(NOT_CHECKED);
         out.println("DevBuddy> " + shown);
         save("agent", map("text", shown.toString()));
     }
@@ -442,6 +489,9 @@ public final class ChatSession {
                 case "agent" -> out.println("DevBuddy> " + e.get("text"));
                 case "approval" -> out.println(e.get("question") + " " + e.get("answer"));
                 case "notice" -> out.println(e.get("text"));
+                case "fallback" -> {
+                    if (e.get("rendered") instanceof String text) out.print(text);
+                }
                 case "report" -> {
                     if (e.get("rendered") instanceof String text) {
                         out.print(text); // exactly what was shown then
