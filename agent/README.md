@@ -1,4 +1,4 @@
-# DevBuddy agent — `chat` (Builds 2B-2a, 2B-2b-1)
+# DevBuddy agent — `chat` (Builds 2B-2a, 2B-2b-1, 2B-2b-2)
 
 Ask a question about your app in plain words ("Can checkout handle 100 shoppers?") and DevBuddy
 answers with measured numbers. It reads the code map and saved test runs freely, asks you before
@@ -8,16 +8,17 @@ every load test, and ends with a report in one of two shapes.
 agent\mvnw.cmd -f agent\pom.xml package        (after runner\mvnw.cmd -f runner\pom.xml install)
 java -jar agent\target\devbuddy-agent.jar chat --check [--model <name>]
 java -jar agent\target\devbuddy-agent.jar chat --graph <g.rl> --base-url <url> [--body-file <f>] [--model <name>] [--target-p95-ms <n>]
+        [--app-start "<command>" [--app-ready-path </path>] [--app-ready-log "<text>"] [--app-ready-timeout-s <n>]]
 java -jar agent\target\devbuddy-agent.jar chat --resume <id> --graph <g.rl> --base-url <url> [--body-file <f>] [--model <name>] [--target-p95-ms <n>]
 java -jar agent\target\devbuddy-agent.jar chat --list
 ```
 
 **Run `chat --check` first, right after setting `GOOGLE_API_KEY`** (see "The API key" below).
-- It makes one minimal real Gemini call: the agent's instruction, all seven tool declarations and
+- It makes one minimal real Gemini call: the agent's instruction, all eight tool declarations and
   "reply ok". No graph or app is needed (`--graph` is accepted and ignored), and nothing is saved.
 - Before the call it checks every declaration against Gemini's rules locally (`DeclarationRules`).
 - On success it prints exactly one line:
-  `Gemini key, model gemini-2.5-flash and DevBuddy's 7 tools: OK`.
+  `Gemini key, model gemini-2.5-flash and DevBuddy's 8 tools: OK`.
 - On failure it prints the same plain line and exits with the same code as a chat (see "When
   Gemini fails"). The key is never printed.
 
@@ -32,6 +33,115 @@ to stderr. Every message is passed through `Redact`, so the key and absolute pat
 - `--model`: the Gemini model. Without it, `DEVBUDDY_MODEL`, else **`gemini-2.5-flash`**.
 - `--target-p95-ms <n>` (50-60000): the response-time target, "slowest 5% under n ms". Default
   **1000**. Saved in the chat file; `--resume` uses the saved one unless this option is given again.
+- `--app-start "<command>"`: DevBuddy starts your app itself and stops it when the chat ends (see
+  "DevBuddy starts your app" below). Without it nothing changes: you start the app, and experiments
+  are unavailable. `--app-ready-path` (default `/`), `--app-ready-log "<text>"` and
+  `--app-ready-timeout-s` (5-600, default 120) say when the app counts as ready.
+
+## Fresh tests only (2B-2b-2)
+
+Every chat runs its own step-up of a page before any verdict or report about that page. Runs from
+earlier chats are **history**:
+- `list_runs` and `run_hotspots` mark every run with its `session` (the step-up it belongs to: the
+  run id without `-users-NNN`), its local `date` and `fromThisChat` (true only for runs of this
+  chat's `run_stepup` and `run_experiment` results, also after `--resume`), plus a `historyNote`.
+- Numbers of runs from earlier chats are not in the ledger, so they never back a reply or a report.
+- `submit_report` before any step-up of its page in this chat is refused: `Run a fresh step-up first
+  (run_stepup); saved runs from earlier chats are history only.` (not a failed try).
+- A claim citing a run of an earlier chat fails like an unbacked claim (one retry, then removed). So
+  does a claim citing runs of two test sessions, except an experiment's baseline and experiment.
+- The verdict line uses this chat's latest step-up of the page; an experiment's step-up never
+  replaces it (the verdict is about the app as configured).
+- When the person declines the test (or a report is refused for want of one) and no report is shown,
+  the reply starts with `No fresh test, so no verdict.`; the last saved test may be mentioned only as
+  history with its date.
+
+## DevBuddy starts your app (`--app-start`)
+
+- **Before anything is created**, the base URL's port must be free (a connect attempt); otherwise:
+  `chat: the port of 127.0.0.1:8080 is already in use; stop that process first (or leave out
+  --app-start and start your app yourself). Nothing was started.` (exit 6).
+- At chat start: `DevBuddy will start your app with your --app-start command and stop it when this
+  chat ends.`, then `Starting your app...` and `Your app is ready (23 s).` Ready means any HTTP
+  answer from base URL + `--app-ready-path`, and (with `--app-ready-log`) a line of the app's output
+  containing that text. It is polled every 0.5 s until the timeout. If the app exits or is not ready
+  in time, the chat says why and stops (exit 6).
+- **The command** is split into words like a simple shell command (double quotes group words,
+  backslashes stay), and no shell runs it, so pipes and redirections don't work. It runs as your user,
+  from the current folder. **Placeholders**: `{pool_size}` is filled by DevBuddy for every start (the
+  current pool size for normal starts and the restore, the experiment's value for the experiment).
+- **Environment**: DevBuddy's own minus `GOOGLE_API_KEY`, `GEMINI_API_KEY` and every variable whose
+  name contains KEY, SECRET, TOKEN or PASSWORD (any case): the app never sees them.
+- **Output** goes to `<DevBuddy data folder>\apps\<chat id>-app.log` (not the repo, not the chat
+  file). The chat shows only the start, ready and stop lines.
+- **Stop**: at the end of the chat, after a failed question, and on Ctrl+C (a shutdown hook), with
+  `Stopped your app.` The innermost processes (the server itself) are ended first, then the start
+  command gets 20 s to clean up and exit by itself (start-demo then stops its Postgres container),
+  then whatever is left is ended. Windows' console host is never ended first. Ctrl+C during an
+  experiment stops the app with the experiment's value and says so; nothing was changed on disk.
+- The chat file records only `app start command: set`, never the command, so `--resume` needs
+  `--app-start` again.
+
+**For the demo** (port 8080 and 55432 free; start-demo builds missing jars first, so give it time):
+
+```
+$g = "$env:LOCALAPPDATA\DevBuddy\graphs\quickcart-demo.rl"
+java -jar agent\target\devbuddy-agent.jar chat --graph $g --base-url http://127.0.0.1:8080 `
+    --body-file $env:LOCALAPPDATA\DevBuddy\body.json --model gemini-flash-lite-latest `
+    --app-start "powershell -ExecutionPolicy Bypass -File tools\angio\start-demo.ps1 -Graph $g -Db postgres -Sample 0.1 -PoolSize {pool_size}" `
+    --app-ready-log "demo data:" --app-ready-timeout-s 300
+```
+
+`-PoolSize {pool_size}` hands the pool size to start-demo as an app argument for that start only.
+DevBuddy does not use the environment variable here, because start-demo sees a pool variable as
+`poolEnvOverride` and the runs would then record the pool size as unknown.
+
+## Setting experiments (`run_experiment`)
+
+The agent can test its own guess: "too few connections" or "too much work per request"?
+
+**Allowed settings** (`settings.Settings`, owned by our code; tool names and texts stay neutral):
+
+| Setting | Measurable | How it reaches the app | Current value | Allowed |
+|---|---|---|---|---|
+| `database connection pool size` | yes | the `{pool_size}` placeholder of `--app-start`; else, for a HikariCP pool, `SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE` for the experiment's start only; else refused: `DevBuddy does not know how to set the pool size for this app; add {pool_size} to your --app-start command.` | the map's pool size, else 10 (and the result says it was assumed) | 1..100 and at most 5x the current value |
+| `request thread count` | no: `DevBuddy does not measure the server's request queue yet.` | | | |
+| `request timeouts` | no: `timeouts change errors, not speed; DevBuddy cannot compare them yet.` | | | |
+
+**`run_experiment(page, setting, value)`**, in this order, all in code:
+1. Checks: DevBuddy started the app; the setting is on the list and measurable (otherwise its
+   reason, which the agent relays); the value is allowed; the page has a fresh step-up in this chat
+   (the **baseline**: its exact levels and seconds per level); the budget fits. The experiment costs
+   one test and its measured time; restarts are shown but not counted.
+2. Approval, every time: `Restart your app with database connection pool size = 50 (now 10), re-run
+   the same test (25, 50 users, 20 s each, about 56 s), then restart it back to 10? [y/n]`. A no costs
+   nothing.
+3. Restart with the value and wait until ready. An app that does not start with it is restored and
+   reported as a result (`the app did not start with database connection pool size = 50`).
+4. The same step-up, progress lines starting with `Experiment:`.
+5. **Always** (finally): restart with the value from before, `Restored database connection pool size
+   = 10, app is ready.` If that fails, one loud line: `!!! DevBuddy could not restart your app with
+   ... Start it yourself the way you normally do, then continue the chat.`, and no more experiments.
+6. Baseline vs experiment (`experiment.Comparison`), per level, from the runs' hotspots: average ms,
+   the wait for a connection (ms per request and share), database ms per request, everything else.
+   Classified at the highest level both reached (thresholds in `Thresholds`):
+
+| Classification | When |
+|---|---|
+| INCONCLUSIVE | either run has no traced data at that level, or an error share >= 1% |
+| NO_EFFECT (the pool is not the bottleneck) | the wait was already < 10% of the time, or fell by < 50% |
+| QUEUE_MOVED (the work per request is the cause) | the wait fell by >= 50% and database time per request rose by >= 25% |
+| CAPACITY (a bigger pool helps) | the wait fell by >= 50%, the average by >= 20%, and database time rose by < 25% |
+| INCONCLUSIVE | otherwise |
+
+The summary line is code-written from the runs' numbers, e.g. `Queue moved: with database connection
+pool size 50 the wait fell from 333 ms to 0 ms per request, but database time rose from 77 ms to
+202 ms. The work per request is the cause, not the database connection pool size.` The result holds
+both runs' ids, the per-level comparison, the classification, the summary, `restored` and the budget.
+
+**Findings:** an experiment adds an `EXPERIMENT` finding about the pool (its evidence: the pool's wait
+in both runs): CAPACITY "possible cause"; QUEUE_MOVED "not the cause (tested)" (the run's own
+MANY_DB_CALLS stays the possible cause); NO_EFFECT "not the bottleneck (tested)".
 
 ## The response-time target (our code decides "can handle")
 
@@ -93,9 +203,10 @@ Each tool returns small JSON and wraps the runner's tested code.
 |---|---|---|---|
 | `list_pages` | no | `GraphQueries.pages` | each page, its id and the step that handles it |
 | `describe_page(page)` | no | `GraphQueries.ask trace` + `pools` | the steps, databases, connection pools, outside services and settings, with certainty |
-| `list_runs(page?)` | no | `RunQueries.runs` | saved runs: page, users, avgMs, p95Ms, rateLimited, traced requests |
+| `list_runs(page?)` | no | `RunQueries.runs` | saved runs: page, users, avgMs, p95Ms, rateLimited, traced requests, session, date, fromThisChat |
 | `run_hotspots(runId)` | no | `RunQueries.hotspots` | per step, database and pool: calls, own and total ms per request, selfShare; the pool wait; the page's own time; the unexplained share; findings |
 | `run_stepup(page, levels, secondsPerLevel)` | **every time** | `angio.StepUpRun` | per level: users, avgMs, p95Ms, errors, rateLimited, runId, meetsTarget; target, meetsTargetUpToUsers, verdict; findings; breaking point; budget left |
+| `run_experiment(page, setting, value)` | **every time** | `experiment.ExperimentTool` (the app restarts, the same step-up, the restore) | baseline and experiment run ids, per-level comparison, classification, summary, finding, restored, budget left |
 | `set_target(p95Ms)` | no | `verdict.Target` | the new target and the verdict of every step-up in this chat against it |
 | `submit_report(...)` | no | our checker and renderer | accepted / sent back with the problems |
 
@@ -108,9 +219,9 @@ citable in the report) and `numbers` (the values its text uses, also derived one
 
 | Kind | Role | When (named constant) | Text |
 |---|---|---|---|
-| `MANY_DB_CALLS` | possible cause | database calls per request > `MANY_CALLS` (10) | `About 53 database calls per checkout — possible N+1 pattern (one database call per record). Most come from CartItemRepository.findById (50 per checkout).` |
-| `POOL_WAIT` | **symptom** | wait for a connection > `POOL_WAIT_SHARE` (0.30) of the time | `Requests wait for a free database connection (89.7% of time). This shows the line is full, not why — check how long each request holds a connection.` |
-| `SLOW_DB_STEP` | possible cause | a step that uses a database (or the database) with <= `SLOW_MAX_CALLS` (3) calls per request and > `SLOW_CALL_MS` (100) ms per call | `Report.build takes about 240 ms per call (1 call per checkout) — possible slow database step.` |
+| `MANY_DB_CALLS` | possible cause | database calls per request > `MANY_CALLS` (10) | `About 53 database calls per checkout - possible N+1 pattern (one database call per record). Most come from CartItemRepository.findById (50 per checkout).` |
+| `POOL_WAIT` | **symptom** | wait for a connection > `POOL_WAIT_SHARE` (0.30) of the time | `Requests wait for a free database connection (89.7% of time). This shows the line is full, not why - check how long each request holds a connection.` |
+| `SLOW_DB_STEP` | possible cause | a step that uses a database (or the database) with <= `SLOW_MAX_CALLS` (3) calls per request and > `SLOW_CALL_MS` (100) ms per call | `Report.build takes about 240 ms per call (1 call per checkout) - possible slow database step.` |
 | `UNEXPLAINED_TIME` | limit | unmatched share > `UNEXPLAINED_SHARE` (0.20) | `DevBuddy can't see where 23.4% of the time goes.` |
 
 Possible causes come first, then symptoms, then limits; a run without traced requests has none.
@@ -160,9 +271,10 @@ At most 30 model calls per question (ADK `RunConfig`).
 The model hands in the report as structured data (`submit_report`). Our code checks it and prints
 it; the model does not write the report text.
 
-- **Problem found:** Problem, Root cause (measured or hypothesis), Evidence, Proposed fix
-  (always "proposed, untested"), Proof (always "Not yet tested — no before/after run.": the
-  model's proof is ignored until proof runs exist), plus Limits and Still unknown.
+- **Problem found:** Problem, Root cause (measured or hypothesis), Evidence, Experiment (when one
+  ran), Proposed fix (always "proposed, untested"), Proof (always "Not yet tested - no before/after
+  run of a fix.": an experiment tests a guess, not a fix, and the model's proof is ignored until
+  proof runs exist), plus Limits and Still unknown.
 - **No problem found:** Verdict (e.g. "No problem found up to 100 users"; never "perfect"), Why it
   holds up (each reason with a measured number), Evidence, Limits of this test, Watch-outs (the
   part closest to its limit), plus Still unknown.
@@ -180,7 +292,22 @@ Each reference may carry the `value` the claim relies on.
 - the heading: `Target not met - <page>` when the page's latest step-up in this chat missed the
   response-time target, whatever shape the model chose (a healthy report then is sent back once);
 - `Measured against the target (DevBuddy)` with the verdict line, at the top of both shapes;
-- the fix's status, the proof, and the removal lines below.
+- the fix's status, the proof, and the removal lines below;
+- `Experiment (DevBuddy)`: for each experiment on the page, the setting and value (was ...), the
+  classification, the summary and the two run ids. It is not in the tool's schema.
+
+**Settings in the fix.** A proposed fix that suggests changing a setting whose experiment on the page
+showed QUEUE_MOVED or NO_EFFECT is sent back once; on the last try only its sentences (and `;`
+parts) about that setting are removed, with a visible line such as `(DevBuddy removed the part about
+the database connection pool size: the experiment showed it is not the cause.)`. A sentence that
+mixes the real fix and the setting goes as a whole. After CAPACITY, or without an experiment, the fix
+may name the setting; it stays "proposed (untested)".
+
+**For people:** numbers in claim and reply text are shown rounded (whole milliseconds, one decimal
+under 1 ms; one decimal for percentages; whole call counts from 10 on) after the guard checked them
+as written; evidence references keep the exact stored values. Everything printed is plain ASCII
+(" - " for a dash, "..." for an ellipsis, "x" for times), the model's text included, because a
+Windows PowerShell 5.1 console shows other characters as "?" (`AsciiTest`).
 
 **The evidence guard (`ReportValidator`).** Each claim fails when:
 - a reference does not exist (run, metric on that run or node, map node);
@@ -247,9 +374,10 @@ The agent's free-text replies are held back until its turn ends, then checked:
   | `approval` | `question`, `answer` y/n |
   | `report` | `verified`, `report` (the JSON) |
   | `notice` | `text` |
+  | `app` | `text`: always `app start command: set` |
 
 - **Never stored:** the API key, absolute paths (also removed from what you type), the base URL,
-  host names, SQL.
+  host names, SQL, the `--app-start` command.
 - **`chat --list`** shows each chat's id, start time, number of tests and first question.
 - **`chat --resume <id>`** (with `--graph` and `--base-url` again):
   - reprints the chat and its reports;
@@ -294,6 +422,7 @@ and `chat --check` runs the same check before its call.
 | 3 | code map missing or unreadable |
 | 4 | the chat could not be saved or opened |
 | 5 | model unavailable: 429 or 5xx after the retries (chat saved) |
+| 6 | with `--app-start`: the port was already in use, or the app did not start |
 
 ## Module rules
 
@@ -323,6 +452,11 @@ and `chat --check` runs the same check before its call.
   (`POST /bookings`, 18 calls per request, 45% connection wait, target 600 ms); `NoHardcodingTest`
   keeps demo words and numbers out of `src/main`.
 - `tools\angio\test-ports.ps1` (run by hand) tests start-demo's port check with a stub listener.
+- The app is a `FakeApp` (an in-process loopback HTTP stand-in behind `AppProcess.Launcher`) that
+  records each start's words and environment; `RealAppLauncherTest` uses tiny Java child processes
+  for the environment filter and the process-tree stop. `ExperimentChatTest` runs the whole chat of
+  2B-2b-2: fresh step-up, findings, a pool experiment (QUEUE_MOVED on the 25 Nov numbers), the report
+  with the code's Experiment section, and the follow-up "should I increase the pool?".
 - Load tests use `ScriptedExecutor` with a `FakeClock`, so nothing waits. The one exception is
   `StepUpRateLimitEndToEndTest` (about 30 s). It runs the real step-up against a stub app on
   127.0.0.1 that answers 429 above 50 requests per second.

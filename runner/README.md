@@ -714,4 +714,7 @@ The file is deterministic: fixed key order, 2-space indent, LF line endings, UTF
 
 ## Tests
 
+**Known issues:** `LoadGeneratorTest.connectionFailuresAreIoErrors` is flaky (timing-sensitive after
+`server.stop(0)`); it failed once on 2026-11-27 and passed when re-run. Not fixed yet.
+
 `runner/mvnw test`. Fixtures live in `src/test/resources/fixtures/`. Names that the repository's `.gitignore` hides are stored as `__node_modules` and `__target` and renamed when a fixture is loaded. No `.env` is committed: tests write one containing a random canary and check that it never appears in output. Likewise `quickcart-config` (in `application.yml`), `quickcart-endpoints` (in the deliberately broken `Broken.java`) and `quickcart-graph` (in `PaymentService.java`) commit only the placeholder `__CANARY__`, which the tests replace with a random value before scanning. The `quickcart-graph` canary test runs the runner as a separate process and checks the graph file's bytes, its properties, facts.json, stdout and stderr. `graph-cases` covers an interface with two implementations, overloads, a `var` receiver and a call cycle. The real-symlink tests are skipped (and reported as skipped) on Windows machines that can't create symlinks. Junction tests cover the same code paths there.

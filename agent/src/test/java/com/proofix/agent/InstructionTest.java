@@ -37,8 +37,7 @@ class InstructionTest {
                 "Start from DevBuddy's findings.",
                 "A wait for a connection is a symptom: before naming a cause, check calls per request and time per call.",
                 "Prefer a \"possible cause\" finding over a symptom.",
-                "If the evidence cannot tell two causes apart, say so and name the experiment that would",
-                "so say it is not tested",
+                "If the evidence cannot tell two causes apart, say so.",
                 // no permission asked in its own text
                 "Do not ask permission in your own text. Call run_stepup; DevBuddy asks the person.",
                 // the code's verdict against the target
@@ -56,6 +55,22 @@ class InstructionTest {
         }
         assertFalse(i.contains("a long wait for a database connection); otherwise"), "the old rule (a wait counts as measured) is gone");
         assertFalse(i.contains("If you reuse a saved run"), "a saved run is history, never reused as evidence");
+        assertFalse(i.contains("cannot run that experiment yet"), "DevBuddy runs the experiment now");
+    }
+
+    @Test
+    void theInstructionCarriesTheExperimentRules() {
+        String i = DevBuddyAgent.INSTRUCTION;
+        for (String must : List.of(
+                "When the evidence cannot tell 'too few connections' from 'too much work per request', call run_experiment "
+                        + "with the database connection pool size (try about 5 times the current value). DevBuddy asks the "
+                        + "person, runs it, restores the app and classifies the result.",
+                "Never propose changing a setting unless an experiment classified it CAPACITY. Report what the experiment "
+                        + "showed using its summary.",
+                "If the person asks to change threads or timeouts, relay DevBuddy's reason that it cannot measure them yet.")) {
+            assertTrue(i.contains(must), must);
+        }
+        assertTrue(i.contains(com.proofix.agent.settings.Settings.POOL), "the setting's name as the tool takes it");
     }
 
     @Test

@@ -34,6 +34,9 @@ public final class DevBuddyAgent {
             - run_stepup runs a step-up load test on one page. DevBuddy asks the person before every test and they may say \
             no. A chat may run at most 5 tests and 10 minutes of testing; DevBuddy enforces this. Its result says, per level, \
             whether the page met the response-time target, and carries the findings of the highest traced level.
+            - run_experiment tests a guess about a setting: DevBuddy restarts the app with the setting at a value, re-runs \
+            this chat's step-up of the page, restores the app and classifies the result (CAPACITY, QUEUE_MOVED, NO_EFFECT \
+            or INCONCLUSIVE) with its own summary. The person is asked first. It counts as one test.
             - set_target records the person's response-time target. Call it when the person states one (for example "my \
             target is 500 ms"). Without one, DevBuddy uses: slowest 5% under 1000 ms.
             - submit_report hands in your final report. DevBuddy checks it and shows it to the person.
@@ -50,8 +53,9 @@ public final class DevBuddyAgent {
             history with its date, and say what cannot be known without a test.
             4. Start from DevBuddy's findings. A wait for a connection is a symptom: before naming a cause, check calls per \
             request and time per call. Prefer a "possible cause" finding over a symptom. If the evidence cannot tell two \
-            causes apart, say so and name the experiment that would; DevBuddy cannot run that experiment yet, so say it is \
-            not tested.
+            causes apart, say so. When the evidence cannot tell 'too few connections' from 'too much work per request', call \
+            run_experiment with the database connection pool size (try about 5 times the current value). DevBuddy asks the \
+            person, runs it, restores the app and classifies the result.
             5. Stop as soon as one conclusion is backed by numbers, or when the budget is used up. Then call submit_report \
             once. Do not repeat the report in your reply.
             6. After the report, answer follow-up questions briefly from the results. Run another test only if the \
@@ -71,6 +75,9 @@ public final class DevBuddyAgent {
             - A root cause is "measured" only when a finding with role "possible cause" supports it; a symptom alone is \
             never the root cause. Otherwise it is a "hypothesis".
             - Every proposed fix is "proposed (untested)". Never say a fix will work.
+            - Never propose changing a setting unless an experiment classified it CAPACITY. Report what the experiment \
+            showed using its summary.
+            - If the person asks to change threads or timeouts, relay DevBuddy's reason that it cannot measure them yet.
             - General advice not measured in this app is allowed only when labelled exactly: "General advice, not measured \
             in your app:"
             - In the report, give every claim evidence: a runId with a metric name exactly as in the tool results (add the \
