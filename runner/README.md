@@ -360,7 +360,9 @@ java -jar runner\target\devbuddy-runner.jar angio verify-agent [<agent.jar>]
   - Never inside a scanned repository.
   - The runner starts no processes: `GitProcess` stays the only launcher.
   - `tools\angio\start-demo.ps1 -Graph <g.rl> [-Endpoint ...] [-ItemsPerCart N] [-Db h2|postgres]`
-    does the launching: build the jars if missing, `verify-agent`, `aim`, then
+    does the launching: check that port 8080 (and with `-Db postgres` 55432) is free (else it names
+    the busy port and how to find its process, and starts nothing; `toolsngio\ports.ps1`, tested by
+    `toolsngio	est-ports.ps1`), build the jars if missing, `verify-agent`, `aim`, then
     `java -javaagent:<jar> -Dotel.config.file=<otel.yaml> -jar quickcart-demo.jar` in the
     foreground.
 - **`stepup` (2B-1b-1): find the breaking point.**

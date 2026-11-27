@@ -3,7 +3,8 @@
 #   powershell -ExecutionPolicy Bypass -File tools\angio\start-demo.ps1 -Graph C:\work\demo.rl
 #       [-Endpoint "POST /checkout"] [-ItemsPerCart 50] [-Db h2|postgres] [-PoolSize N] [-Sample 0.1]
 #
-# Steps: build the runner and demo jars if missing -> verify the agent jar against the pinned
+# Steps: check that the app port (8080) and, with -Db postgres, 55432 are free (else: which port and how to
+# find its process, nothing started) -> build the runner and demo jars if missing -> verify the agent jar against the pinned
 # SHA-256 (refuses to start on a mismatch) -> "angio aim" writes the agent config into
 # %LOCALAPPDATA%\DevBuddy\angio\live\ -> run the app in this window (Ctrl+C stops it).
 # Traces go to %LOCALAPPDATA%\DevBuddy\angio\live\traces.jsonl. Run "angio measure" from another window.
@@ -43,6 +44,7 @@ $PgImage = 'postgres:18.7-alpine3.24@sha256:0115267ab5a509022df9319c77be365cef33
 $PgName = 'devbuddy-quickcart-pg'
 $PgPort = 55432
 $PgReadySeconds = 60
+$AppPort = 8080
 
 function Exit-Start([string]$message) {
     [Console]::Error.WriteLine('error: ' + $message)
@@ -83,6 +85,17 @@ if ($Sample) {
             $ratio -lt 0.001 -or $ratio -gt 1.0) {
         Exit-Start '-Sample must be a number between 0.001 and 1.0, like 0.1'
     }
+}
+
+# Before anything is built or started: the app's port (and with -Db postgres the database's) must be free.
+. (Join-Path $PSScriptRoot 'ports.ps1')
+$neededPorts = @{ $AppPort = 'the demo app' }
+if ($Db -eq 'postgres') { $neededPorts[$PgPort] = 'the Postgres container' }
+$busyMessages = @(Get-BusyPortMessages ([int[]]@($neededPorts.Keys | Sort-Object)) $neededPorts)
+if ($busyMessages.Count -gt 0) {
+    foreach ($m in $busyMessages) { [Console]::Error.WriteLine('error: ' + $m) }
+    [Console]::Error.WriteLine('Nothing was started. Stop that process (or the earlier demo) and run this again.')
+    exit 1
 }
 
 $live = Join-Path $env:LOCALAPPDATA 'DevBuddy\angio\live'
@@ -164,7 +177,7 @@ if ($Db -eq 'h2') {
     $code = 1
     try {
         Write-DemoStart
-        Write-Output "starting the demo on http://127.0.0.1:8080 with agent $agentJar, sample $startRatio, $poolText (Ctrl+C to stop)"
+        Write-Output "starting the demo on http://127.0.0.1:${AppPort} with agent $agentJar, sample $startRatio, $poolText (Ctrl+C to stop)"
         & java @appArgs
         $code = $LASTEXITCODE
     } finally {
@@ -212,7 +225,7 @@ try {
 
     $appArgs += '--spring.profiles.active=postgres'
     Write-DemoStart
-    Write-Output "starting the demo on http://127.0.0.1:8080 against Postgres with agent $agentJar, sample $startRatio, $poolText (Ctrl+C to stop)"
+    Write-Output "starting the demo on http://127.0.0.1:${AppPort} against Postgres with agent $agentJar, sample $startRatio, $poolText (Ctrl+C to stop)"
     & java @appArgs
     $code = $LASTEXITCODE
 } finally {
