@@ -142,6 +142,15 @@ public record Report(int schemaVersion, String shape, String page, Claim problem
         return out;
     }
 
+    /** This report with every evidence reference of every claim passed through {@code f}. */
+    public Report withRefs(java.util.function.UnaryOperator<Ref> f) {
+        java.util.function.UnaryOperator<Claim> c = x -> x == null ? null
+                : new Claim(x.text(), x.evidence().stream().map(f).toList(), x.status());
+        java.util.function.Function<List<Claim>, List<Claim>> l = xs -> xs.stream().map(c).toList();
+        return new Report(schemaVersion, shape, page, c.apply(problem), c.apply(rootCause), l.apply(evidence),
+                c.apply(proposedFix), proof, c.apply(verdict), l.apply(whyItHoldsUp), limits, l.apply(watchOuts), stillUnknown);
+    }
+
     public Report withRootCause(Claim c) {
         return new Report(schemaVersion, shape, page, problem, c, evidence, proposedFix, proof, verdict, whyItHoldsUp,
                 limits, watchOuts, stillUnknown);

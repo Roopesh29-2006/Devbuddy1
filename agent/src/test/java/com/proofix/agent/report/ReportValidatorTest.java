@@ -57,9 +57,27 @@ class ReportValidatorTest {
                 "node Method:shop.Nope.never() is not on the code map",
                 "node " + TestMap.CART_VIEW + " was not measured in run " + TestMap.RUN,
                 "run " + TestMap.RUN + " metric selfShare belongs to a step, database or pool: give its node too",
-                "run " + TestMap.RUN + " metric p95Ms belongs to the whole run: leave the node out",
                 "run " + TestMap.RUN + " metric poolSize was not recorded in that run"),
                 validator.check(a).issues().stream().map(ReportValidator.Issue::reason).toList());
+    }
+
+    @Test
+    void aNodeOnAWholeRunNumberIsDroppedWithANoteNotRefused() throws Exception {
+        Map<String, Object> a = Reports.problem();
+        a.put("evidence", List.of(claim("The slowest 5% take 499 ms.", nodeRef("Endpoint:POST /checkout", "p95Ms", 499)),
+                claim("50 calls per checkout.", nodeRef(TestMap.REPO, "callsPerRequest", 50))));
+        ReportValidator.Result r = validator.check(a);
+        assertEquals(List.of(), r.issues());
+        assertEquals(List.of(), r.problems());
+        assertTrue(r.notes().contains("evidence[0].evidence[0]: dropped the node of p95Ms (a whole-run number)"), r.notes().toString());
+        assertEquals(null, r.report().evidence().get(0).evidence().get(0).node());
+        assertEquals(TestMap.REPO, r.report().evidence().get(1).evidence().get(0).node(), "a node metric keeps its node");
+
+        Map<String, Object> wrong = Reports.problem();
+        wrong.put("evidence", List.of(claim("The slowest 5% take 600 ms.", nodeRef(TestMap.REPO, "p95Ms", 600))));
+        assertEquals(List.of("value 600 of p95Ms in run " + TestMap.RUN + " does not match the measured 499"),
+                validator.check(wrong).issues().stream().map(ReportValidator.Issue::reason).filter(s -> s.startsWith("value")).toList(),
+                "a wrong number is still refused");
     }
 
     @Test

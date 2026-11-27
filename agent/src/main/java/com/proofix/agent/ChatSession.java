@@ -199,6 +199,9 @@ public final class ChatSession {
                 if (tool.equals("submit_report") && ReportValidator.FRESH_FIRST.equals(result.get("error"))) noFreshTest = true;
                 ledger.addToolResult(result);
                 if (MAKES_RUNS.contains(tool) && Boolean.TRUE.equals(result.get("ran"))) reportTool.newRound();
+                if (debug != null && tool.equals("submit_report") && result.get("notes") instanceof List<?> notes) {
+                    for (Object n : notes) debug.println("report note: " + n); // what the checker changed, --debug only
+                }
                 if (tool.equals("run_stepup")) {
                     stepUps.add(result);
                     saveBudget();

@@ -210,6 +210,16 @@ public final class ReportValidator {
         List<String> problems = new ArrayList<>();
         Report report = Report.parse(args, problems);
         List<String> notes = new ArrayList<>();
+        // a node on a whole-run number (p95Ms, avgMs, ...) changes nothing it means: dropped, with a note, no try
+        for (Report.Placed p : report.placed()) {
+            List<Report.Ref> refs = p.claim().evidence();
+            for (int i = 0; i < refs.size(); i++) {
+                if (wholeRunWithNode(refs.get(i))) {
+                    notes.add(p.where() + ".evidence[" + i + "]: dropped the node of " + refs.get(i).metric() + " (a whole-run number)");
+                }
+            }
+        }
+        report = report.withRefs(r -> wholeRunWithNode(r) ? new Report.Ref(r.runId(), r.metric(), null, r.value()) : r);
         if (report.page() != null) {
             try {
                 Names.page(report.page());
@@ -363,6 +373,10 @@ public final class ReportValidator {
         return new Result(report, List.copyOf(problems), List.copyOf(issues), List.copyOf(notes), downgraded, cut);
     }
 
+    private static boolean wholeRunWithNode(Report.Ref r) {
+        return r.isRunMetric() && r.node() != null && Report.RUN_METRICS.contains(r.metric());
+    }
+
     /** True when the claim cites a run + metric + node that a possible-cause finding of that run rests on. */
     static boolean citesPossibleCause(Report.Claim c, Map<String, List<Finding>> findings) {
         for (Report.Ref r : c.evidence()) {
@@ -408,11 +422,7 @@ public final class ReportValidator {
             }
             return stored(answer, r) == null ? where + " was not recorded in that run" : null;
         }
-        if (!Report.NODE_METRICS.contains(r.metric())) {
-            return Report.RUN_METRICS.contains(r.metric())
-                    ? where + " belongs to the whole run: leave the node out"
-                    : where + " is not a known metric";
-        }
+        if (!Report.NODE_METRICS.contains(r.metric())) return where + " is not a known metric"; // a whole-run one lost its node above
         String pageKey = "Endpoint:" + answer.get("endpoint");
         if (r.node().equals(pageKey)) {
             return stored(answer, r) == null ? where + " is not recorded for the page itself (only selfShare and selfMsPerRequest)" : null;
