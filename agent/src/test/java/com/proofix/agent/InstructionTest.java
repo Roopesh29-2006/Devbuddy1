@@ -67,7 +67,9 @@ class InstructionTest {
                         + "person, runs it, restores the app and classifies the result.",
                 "Never propose changing a setting unless an experiment classified it CAPACITY. Report what the experiment "
                         + "showed using its summary.",
-                "If the person asks to change threads or timeouts, relay DevBuddy's reason that it cannot measure them yet.")) {
+                "If the person asks to change threads or timeouts, relay DevBuddy's reason that it cannot measure them yet.",
+                "When you mention an experiment, give its before and after numbers using DevBuddy's summary; never say a value "
+                        + "\"remained high\" when it improved.")) {
             assertTrue(i.contains(must), must);
         }
         assertTrue(i.contains(com.proofix.agent.settings.Settings.POOL), "the setting's name as the tool takes it");

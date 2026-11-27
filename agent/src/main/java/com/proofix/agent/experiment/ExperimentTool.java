@@ -52,12 +52,13 @@ public final class ExperimentTool extends AgentTool {
     private final AppController app;
     private final Settings.Pool pool;
     private final Experiments experiments;
+    private final com.proofix.agent.verdict.Target target;
     private final PrintStream out;
     private boolean restoreFailed;
 
     /** {@code app} and {@code pool} are null when DevBuddy did not start the app. */
     public ExperimentTool(Path graph, StepUps stepUps, Budget budget, Approver approver, StepUpTool stepUp, AppController app,
-                          Settings.Pool pool, Experiments experiments, PrintStream out) {
+                          Settings.Pool pool, Experiments experiments, com.proofix.agent.verdict.Target target, PrintStream out) {
         super("run_experiment", "Tests a guess about a setting: DevBuddy restarts the app with the setting at the given "
                 + "value, re-runs this chat's latest step-up of the page (the same levels and seconds), restarts the app "
                 + "with its value from before, and compares the two tests in code. The person is asked first. It counts as "
@@ -72,6 +73,7 @@ public final class ExperimentTool extends AgentTool {
         this.app = app;
         this.pool = pool;
         this.experiments = experiments;
+        this.target = target;
         this.out = out;
     }
 
@@ -185,7 +187,8 @@ public final class ExperimentTool extends AgentTool {
         for (Object o : expLevels) if (o instanceof Map<?, ?> l && l.get("runId") instanceof String id) expIds.add(id);
         @SuppressWarnings("unchecked")
         List<Map<?, ?>> exp = (List<Map<?, ?>>) (List<?>) expLevels;
-        Comparison.Result c = Comparison.compare(baseline, exp, id -> hotspots(page, id), setting.name(), value);
+        Comparison.Result c = Comparison.compare(baseline, exp, id -> hotspots(page, id),
+                new Comparison.Change(setting.noun(), value, pool.current(), target.p95Ms()));
         result.put("ran", true);
         result.put("experimentRunIds", expIds);
         result.put("experimentLevels", expLevels);

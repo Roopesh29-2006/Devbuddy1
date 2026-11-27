@@ -93,6 +93,8 @@ public final class Thresholds {
     public static final double EXPERIMENT_MIN_WAIT_SHARE = 0.10;
     /** INCONCLUSIVE when either run has at least this error share at the compared level. */
     public static final double EXPERIMENT_MAX_ERROR_SHARE = 0.01;
+    /** The summary says "improved" / "got worse" / "rose" / "fell" from this relative change on, else "barely changed" / "stayed near". */
+    public static final double EXPERIMENT_NOTICEABLE_CHANGE = 0.05;
 
     // --- sizes of what goes to the model and to disk -----------------------------------------------
     public static final int MAX_STEPS_SHOWN = 60;

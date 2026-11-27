@@ -92,7 +92,7 @@ class ExperimentToolTest {
             return answers.isEmpty() || answers.removeFirst();
         };
         return new ExperimentTool(graph, stepUps, budget, approver, stepUp, app, pool,
-                experiments, new PrintStream(out, true, StandardCharsets.UTF_8));
+                experiments, new com.proofix.agent.verdict.Target(), new PrintStream(out, true, StandardCharsets.UTF_8));
     }
 
     static final Settings.Pool PLACEHOLDER = new Settings.Pool(10, false, Settings.How.PLACEHOLDER);
@@ -121,8 +121,7 @@ class ExperimentToolTest {
                 + "20 s each, about 56 s), then restart it back to 10? [y/n] "), asked);
         assertEquals(true, r.get("ran"), r.toString());
         assertEquals("QUEUE_MOVED", r.get("classification"));
-        assertEquals("Queue moved: with database connection pool size 50 the wait fell from 333 ms to 0 ms per request, but database "
-                + "time rose from 77 ms to 202 ms. The work per request is the cause, not the database connection pool size.", r.get("summary"));
+        assertEquals("A bigger pool (50 instead of 10) improved the slowest 5% at 50 users from 499 to 256 ms, within your 1000 ms target. Database time per request rose from 77 to 202 ms and the connection wait fell from 80% to 0% of the time, so the wait moved into the database. More connections do not remove the work per request.", r.get("summary"));
         assertEquals(true, r.get("restored"));
         assertEquals(50, r.get("comparedAtUsers"));
         assertEquals(List.of("20261126-201501-abcdef-users-025", "20261126-201501-abcdef-users-050"), r.get("baselineRunIds"));
@@ -189,7 +188,7 @@ class ExperimentToolTest {
     void withoutAppStartOrAWayToSetThePoolItIsRefused() {
         startAppAndBaseline();
         ExperimentTool noApp = new ExperimentTool(graph, stepUps, budget, a -> true, stepUp, null, null, experiments,
-                new PrintStream(out, true, StandardCharsets.UTF_8));
+                new com.proofix.agent.verdict.Target(), new PrintStream(out, true, StandardCharsets.UTF_8));
         assertEquals(ExperimentTool.NO_APP, run(noApp, POOL, 50).get("refused"));
         assertEquals(Settings.UNKNOWN_HOW, run(tool(new Settings.Pool(10, false, Settings.How.UNKNOWN)), POOL, 50).get("refused"));
     }

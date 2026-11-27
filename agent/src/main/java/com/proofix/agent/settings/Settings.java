@@ -42,14 +42,14 @@ public final class Settings {
      * One setting: its neutral name; whether DevBuddy can measure its effect (else {@code reason}); and the
      * words that name it in a proposed fix ({@code mentions}).
      */
-    public record Setting(String name, boolean measurable, String reason, Pattern mentions) {}
+    public record Setting(String name, boolean measurable, String reason, Pattern mentions, String noun) {}
 
     public static final List<Setting> ALL = List.of(
-            new Setting(POOL, true, null, Pattern.compile("(?i)\\b(pool\\w*|connections?)\\b")),
+            new Setting(POOL, true, null, Pattern.compile("(?i)\\b(pool\\w*|connections?)\\b"), "pool"),
             new Setting(THREADS, false, "DevBuddy does not measure the server's request queue yet.",
-                    Pattern.compile("(?i)\\bthreads?\\b")),
+                    Pattern.compile("(?i)\\bthreads?\\b"), "thread count"),
             new Setting(TIMEOUTS, false, "timeouts change errors, not speed; DevBuddy cannot compare them yet.",
-                    Pattern.compile("(?i)\\btime-?outs?\\b")));
+                    Pattern.compile("(?i)\\btime-?outs?\\b"), "timeout"));
 
     /** The setting with this name (any case, spaces trimmed), or null. */
     public static Setting byName(String name) {

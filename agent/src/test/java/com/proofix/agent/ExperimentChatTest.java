@@ -146,9 +146,8 @@ class ExperimentChatTest {
         String r = o.substring(report);
         assertTrue(r.contains("Does not meet the target (slowest 5% under 500 ms) at any level tested; at 25 users: 1137 ms."), r);
         assertTrue(r.contains("Root cause (measured)\n  Each request makes 53 database calls, one per record (N+1)."), r);
-        assertTrue(r.contains(ReportRenderer.EXPERIMENT + "\n  database connection pool size = 50 (was 10): QUEUE_MOVED\n  Queue moved: "
-                + "with database connection pool size 50 the wait fell from 333 ms to 0 ms per request, but database time rose from "
-                + "77 ms to 202 ms. The work per request is the cause, not the database connection pool size.\n  Runs: baseline "
+        assertTrue(r.contains(ReportRenderer.EXPERIMENT + "\n  database connection pool size = 50 (was 10): QUEUE_MOVED\n  "
+                + "A bigger pool (50 instead of 10) improved the slowest 5% at 50 users from 499 to 260 ms, within your 500 ms target. Database time per request rose from 77 to 202 ms and the connection wait fell from 80% to 0% of the time, so the wait moved into the database. More connections do not remove the work per request.\n  Runs: baseline "
                 + BASE_50 + ", experiment " + EXP_50 + "\n"), r);
         String fix = r.substring(r.indexOf("Proposed fix"), r.indexOf("Proof\n"));
         assertFalse(fix.toLowerCase().contains("pool"), fix);

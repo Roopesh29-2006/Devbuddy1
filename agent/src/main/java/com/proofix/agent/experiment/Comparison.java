@@ -40,11 +40,11 @@ public final class Comparison {
      * One run at one level: average ms per request; the wait for a connection (ms per request and share
      * of the time); database time (ms per request, all databases); the error share; whether it was traced.
      */
-    public record Metrics(int users, String runId, double avgMs, double waitMs, double waitShare, double dbMs, double errorShare,
-                          boolean traced, String poolNode) {
-        public Metrics(int users, String runId, double avgMs, double waitMs, double waitShare, double dbMs, double errorShare,
-                       boolean traced) {
-            this(users, runId, avgMs, waitMs, waitShare, dbMs, errorShare, traced, null);
+    public record Metrics(int users, String runId, double avgMs, double p95Ms, double waitMs, double waitShare, double dbMs,
+                          double errorShare, boolean traced, String poolNode) {
+        public Metrics(int users, String runId, double avgMs, double p95Ms, double waitMs, double waitShare, double dbMs,
+                       double errorShare, boolean traced) {
+            this(users, runId, avgMs, p95Ms, waitMs, waitShare, dbMs, errorShare, traced, null);
         }
 
         public double otherMs() {
@@ -55,6 +55,7 @@ public final class Comparison {
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("runId", runId);
             m.put("avgMs", round1(avgMs));
+            m.put("p95Ms", round1(p95Ms));
             m.put("poolWaitMsPerRequest", round1(waitMs));
             m.put("poolWaitShare", Math.round(waitShare * 1000) / 1000.0);
             m.put("databaseMsPerRequest", round1(dbMs));
@@ -65,9 +66,10 @@ public final class Comparison {
         }
 
         /** From a run's hotspots answer ({@code RunQueries.hotspots}); {@code answer} null: not traced. */
-        public static Metrics of(int users, String runId, double errorShare, double levelAvgMs, Map<String, Object> answer) {
+        public static Metrics of(int users, String runId, double errorShare, double levelAvgMs, double levelP95Ms,
+                                 Map<String, Object> answer) {
             if (answer == null || !(answer.get("run") instanceof Map<?, ?> run) || num(run.get("tracedRequests")) <= 0) {
-                return new Metrics(users, runId, levelAvgMs, 0, 0, 0, errorShare, false);
+                return new Metrics(users, runId, levelAvgMs, levelP95Ms, 0, 0, 0, errorShare, false);
             }
             double wait = 0;
             double share = 0;
@@ -84,7 +86,8 @@ public final class Comparison {
                 }
             }
             double avg = run.get("avgMs") instanceof Number n ? n.doubleValue() : levelAvgMs;
-            return new Metrics(users, runId, avg, wait, share, db, errorShare, true, pool);
+            double p95 = run.get("p95Ms") instanceof Number n ? n.doubleValue() : levelP95Ms;
+            return new Metrics(users, runId, avg, p95, wait, share, db, errorShare, true, pool);
         }
     }
 
@@ -150,11 +153,17 @@ public final class Comparison {
     }
 
     /**
-     * Compares the levels of two step-ups ({@code run_stepup} result levels: users, runId, avgMs,
+     * What the experiment changed, for the summary: the setting's short noun ("pool"), the value tried,
+     * the value before, and the chat's response-time target (slowest 5% under it).
+     */
+    public record Change(String noun, int value, int current, int targetP95Ms) {}
+
+    /**
+     * Compares the levels of two step-ups ({@code run_stepup} result levels: users, runId, avgMs, p95Ms,
      * errorShare) of the same page, reading each run's hotspots through {@code hotspots} (null: not on the map).
      */
     public static Result compare(List<? extends Map<?, ?>> baseline, List<? extends Map<?, ?>> experiment,
-                                 Function<String, Map<String, Object>> hotspots, String setting, int value) {
+                                 Function<String, Map<String, Object>> hotspots, Change change) {
         List<Metrics[]> pairs = new ArrayList<>();
         for (Map<?, ?> b : baseline) {
             int u = (int) num(b.get("users"));
@@ -169,29 +178,71 @@ public final class Comparison {
         }
         Metrics[] top = pairs.get(pairs.size() - 1);
         Verdict v = classify(top[0], top[1]);
-        return new Result(pairs, top[0].users(), v, summary(v, top[0], top[1], setting, value));
+        return new Result(pairs, top[0].users(), v, summary(v, top[0], top[1], change));
     }
 
     private static Metrics metrics(Map<?, ?> level, Function<String, Map<String, Object>> hotspots) {
         String id = level.get("runId") instanceof String s ? s : null;
         return Metrics.of((int) num(level.get("users")), id, num(level.get("errorShare")), num(level.get("avgMs")),
-                id == null ? null : hotspots.apply(id));
+                num(level.get("p95Ms")), id == null ? null : hotspots.apply(id));
     }
 
-    /** The code-written summary line. */
-    static String summary(Verdict v, Metrics b, Metrics e, String setting, int value) {
-        String with = "with " + setting + " " + value;
+    /**
+     * The code-written summary: both sides, rounded for people. The setting and its two values, the
+     * slowest 5% at the compared level before and after and the target after, database time per request
+     * and the connection wait's share before and after, then what that means. QUEUE_MOVED reads: "A bigger
+     * pool (V instead of C) improved the slowest 5% at U users from B to A ms, still above your T ms target.
+     * Database time per request rose from B to A ms and the connection wait fell from B% to A% of the time,
+     * so the wait moved into the database. More connections do not remove the work per request."
+     */
+    static String summary(Verdict v, Metrics b, Metrics e, Change c) {
+        String what = (c.value() >= c.current() ? "A bigger " : "A smaller ") + c.noun() + " (" + c.value() + " instead of "
+                + c.current() + ")";
+        String at = "the slowest 5% at " + users(b.users());
+        double p95Change = drop(b.p95Ms(), e.p95Ms());
+        String p95 = p95Change >= Thresholds.EXPERIMENT_NOTICEABLE_CHANGE
+                ? "improved " + at + " from " + whole(b.p95Ms()) + " to " + ms(e.p95Ms())
+                : p95Change <= -Thresholds.EXPERIMENT_NOTICEABLE_CHANGE
+                ? "made " + at + " worse, from " + whole(b.p95Ms()) + " to " + ms(e.p95Ms())
+                : "barely changed " + at + " (" + whole(b.p95Ms()) + " to " + ms(e.p95Ms()) + ")";
+        String target = target(b.p95Ms(), e.p95Ms(), c.targetP95Ms());
+        String db = "Database time per request " + change(b.dbMs(), e.dbMs());
+        String wait = "the connection wait " + (Math.abs(b.waitShare() - e.waitShare()) * 100 < 1 && b.waitShare() > 0
+                ? "stayed at " + pct(b.waitShare()) + " of the time (" + pct(e.waitShare()) + " after)"
+                : (e.waitShare() < b.waitShare() ? "fell" : "rose") + " from " + pct(b.waitShare()) + " to " + pct(e.waitShare())
+                + " of the time");
         return switch (v.kind()) {
-            case QUEUE_MOVED -> "Queue moved: " + with + " the wait fell from " + ms(b.waitMs()) + " to " + ms(e.waitMs())
-                    + " per request, but database time rose from " + ms(b.dbMs()) + " to " + ms(e.dbMs())
-                    + ". The work per request is the cause, not the " + setting + ".";
-            case CAPACITY -> "More capacity helps: " + with + " the wait fell from " + ms(b.waitMs()) + " to " + ms(e.waitMs())
-                    + " per request and the average time from " + ms(b.avgMs()) + " to " + ms(e.avgMs())
-                    + ", while database time stayed near " + ms(b.dbMs()) + " (now " + ms(e.dbMs()) + ").";
-            case NO_EFFECT -> "No effect: " + with + " the wait went from " + ms(b.waitMs()) + " (" + pct(b.waitShare())
-                    + " of the time) to " + ms(e.waitMs()) + " per request. The " + setting + " is not the bottleneck.";
-            case INCONCLUSIVE -> "Inconclusive: " + v.reason() + ".";
+            case QUEUE_MOVED -> what + " " + p95 + ", " + target + ". " + db + " and " + wait
+                    + ", so the wait moved into the database. More connections do not remove the work per request.";
+            case CAPACITY -> what + " " + p95 + ", " + target + ". " + db + " and " + wait
+                    + ", so requests were waiting for too few connections.";
+            case NO_EFFECT -> what + " " + p95 + ", " + target + ". " + db + " and " + wait + ", so the " + c.noun()
+                    + " is not the bottleneck.";
+            case INCONCLUSIVE -> "Inconclusive: " + v.reason() + ". " + what + " changed " + at + " from " + whole(b.p95Ms())
+                    + " to " + ms(e.p95Ms()) + " (" + target + "); " + (b.traced() && e.traced()
+                    ? "database time per request " + whole(b.dbMs()) + " to " + ms(e.dbMs()) + "; connection wait "
+                    + pct(b.waitShare()) + " to " + pct(e.waitShare()) + " of the time."
+                    : "database time and connection wait were not traced.");
         };
+    }
+
+    /** "rose from 75 to 210 ms", "fell from ...", or "stayed near 100 ms (110 ms after)". */
+    private static String change(double before, double after) {
+        double r = rise(before, after);
+        if (Math.abs(r) < Thresholds.EXPERIMENT_NOTICEABLE_CHANGE) return "stayed near " + ms(before) + " (" + ms(after) + " after)";
+        return (r > 0 ? "rose" : "fell") + " from " + whole(before) + " to " + ms(after);
+    }
+
+    /** "still above your 500 ms target", "now within ...", "within ...", "now above ...". */
+    private static String target(double before, double after, int target) {
+        if (after < target) return (before < target ? "within" : "now within") + " your " + target + " ms target";
+        return (before < target ? "now above" : "still above") + " your " + target + " ms target";
+    }
+
+    /** A number of ms without its unit ("883"), for "from 883 to 669 ms". */
+    private static String whole(double v) {
+        String s = ms(v);
+        return s.substring(0, s.length() - 3);
     }
 
     static String ms(double v) {

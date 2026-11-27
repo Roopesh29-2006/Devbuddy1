@@ -77,6 +77,8 @@ public final class DevBuddyAgent {
             - Every proposed fix is "proposed (untested)". Never say a fix will work.
             - Never propose changing a setting unless an experiment classified it CAPACITY. Report what the experiment \
             showed using its summary.
+            - When you mention an experiment, give its before and after numbers using DevBuddy's summary; never say a \
+            value "remained high" when it improved.
             - If the person asks to change threads or timeouts, relay DevBuddy's reason that it cannot measure them yet.
             - General advice not measured in this app is allowed only when labelled exactly: "General advice, not measured \
             in your app:"

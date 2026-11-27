@@ -163,7 +163,7 @@ public final class ChatSession {
         List<AgentTool> tools = new ArrayList<>(ReadTools.all(graph, chatRuns));
         StepUpTool stepUp = new StepUpTool(graph, baseUrl, body, budget, logged, executor, out, target);
         tools.add(stepUp);
-        tools.add(new ExperimentTool(graph, stepUps, budget, logged, stepUp, app, pool, experiments, out));
+        tools.add(new ExperimentTool(graph, stepUps, budget, logged, stepUp, app, pool, experiments, target, out));
         tools.add(new SetTargetTool(target, stepUps, p95 -> {
             try {
                 chat.target(p95, "chat");
@@ -316,7 +316,8 @@ public final class ChatSession {
         tools.add(new StepUpTool(noGraph, "http://127.0.0.1:1", null, budget, p -> false, (p, l) -> {
             throw new IllegalStateException("no test runs during a check");
         }, nowhere));
-        tools.add(new ExperimentTool(noGraph, new StepUps(), budget, p -> false, null, null, null, new Experiments(), nowhere));
+        tools.add(new ExperimentTool(noGraph, new StepUps(), budget, p -> false, null, null, null, new Experiments(), new Target(),
+                nowhere));
         tools.add(new SetTargetTool(new Target(), new StepUps(), p -> { }));
         tools.add(new ReportTool(new ReportValidator(noGraph), nowhere, (r, v, t) -> { }));
         List<String> bad = new ArrayList<>();

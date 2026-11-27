@@ -70,7 +70,7 @@ class LastTryTest {
                     } catch (Exception e) {
                         return null;
                     }
-                }, Settings.POOL, 50);
+                }, new Comparison.Change("pool", 50, 10, 500));
         Map<String, Object> experiment = new LinkedHashMap<>(Map.of("ran", true, "page", PAGE, "setting", Settings.POOL, "value", 50,
                 "current", 10, "baselineRunIds", List.of(BASE_25, BASE_50), "experimentRunIds", List.of(EXP_50)));
         experiment.putAll(cmp.toJson());
