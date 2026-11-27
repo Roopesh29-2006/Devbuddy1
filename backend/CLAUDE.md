@@ -129,7 +129,7 @@ local chat agent (`agent/`, Gemini via Google ADK) that runs on the user's machi
   `com.google.adk:google-adk` 1.15.0, jackson-bom 2.23.0 (aligned to Relate; `DependencyVersionsTest`).
   The runner never depends on the agent; the agent never touches Relate (`ModuleBoundaryTest`).
   `java -jar agent/target/devbuddy-agent.jar chat --graph g.rl --base-url http://localhost:8080
-  [--body-file f] [--model m]`, `chat --list`, `chat --resume <id> ...`. Details: `agent/README.md`.
+  [--body-file f] [--model m] [--target-p95-ms n]`, `chat --list`, `chat --resume <id> ...`. Details: `agent/README.md`.
 - Gemini via ADK, model `--model` > `DEVBUDDY_MODEL` > `gemini-2.5-flash`. Key only from
   `GOOGLE_API_KEY` (passed explicitly, Gemini API mode); missing -> one line, exit 2. **Never
   print, log or save the key.** Only network: the Gemini API (ADK's OpenTelemetry stays no-op).
@@ -137,15 +137,32 @@ local chat agent (`agent/`, Gemini via Google ADK) that runs on the user's machi
   `run_hotspots` (read-only, wrap GraphQueries/RunQueries, no evidence/file names passed on),
   `run_stepup` (caps via `StepUpRun.prepare` + 5-120 s/level -> `Budget` 5 tests / 10 min,
   injected clock, re-checked per level -> `Approver` y/n in OUR code -> step-up with progress),
-  `submit_report` (structured report, two shapes; `ReportValidator` checks every evidence ref
-  EXISTS, sends back once, then prints UNVERIFIED; adds "tested with the rate limiter on";
-  renderer shows readable names, never raw keys). Value checking (evidence guard) is 2B-2b.
+  `set_target` (2B-2b-1), `submit_report` (structured report, two shapes; adds "tested with the
+  rate limiter on"; renderer shows readable names, never raw keys).
+- **2B-2b-1: our code decides, the model never overclaims.** Response-time target (`verdict`
+  package; default slowest 5% under 1000 ms, `--target-p95-ms`/`set_target`, saved, carried over on
+  resume): `run_stepup` gives per-level `meetsTarget` (p95 under target AND errors < 1%),
+  `meetsTargetUpToUsers` (from the lowest level) and the verdict line, printed by our code at the
+  top of the report ("Target not met" heading when missed). `findings.Findings` (MANY_DB_CALLS and
+  SLOW_DB_STEP = possible cause, POOL_WAIT = SYMPTOM, UNEXPLAINED_TIME = limit) in `run_hotspots`
+  and `run_stepup`. Evidence guard (`evidence.Ledger`/`NumberCheck`): every ref value and every
+  number in report claims and follow-up replies must match this chat's measurements (1%, 1 ms,
+  0.5 pp, percent = share, half the last digit from 2 significant digits; typed numbers only as
+  bare counts in replies); one retry, then a report claim is removed ("Removed: a claim not backed
+  by measurements.") and a reply gets a warning line; "measured" only when citing a possible-cause
+  finding, else downgraded; fix always "proposed (untested)"; proof "Not yet tested" (model's
+  ignored); untested-suggestion note on replies; every check saved as a `check` entry.
+  **No demo words or numbers in agent `src/main`** (`NoHardcodingTest`; `BookingsFixtureTest` is an
+  unrelated second app); every threshold/tolerance/default in `com.proofix.agent.Thresholds`.
+  Note: the root `.gitignore` hides any folder named `target`, so never name a package `target`.
 - Saved chats: `<data folder>/chats/<id>.json` (`%LOCALAPPDATA%\DevBuddy\chats`), never in a git
   tree; every string through `Redact` (key, absolute paths); graph by file name only, no base URL.
 - Model failures (`ModelErrors`, whole cause chain): one redacted line with Google's HTTP status and
   message, saved as a notice, chat stops. Key rejected (400 API_KEY_INVALID/401/403) or 404 -> exit 2;
-  other 400 -> 1; 429/5xx -> 3 retries (2/4/8 s, injected sleeper) then 5. `--debug`: redacted cause
-  chain to stderr. `chat --check`: one real call with all six declarations, prints one OK line.
+  other 400 -> 1; 429/5xx or no answer in 90 s -> 3 retries (2/4/8 s, injected sleeper, a line each:
+  "Gemini is busy, retrying ...") then 5. `--debug`: redacted cause chain to stderr. `chat --check`:
+  one real call with all seven declarations, prints one OK line; 404 suggests gemini-flash-latest or
+  gemini-flash-lite-latest. slf4j-nop silences SLF4J's warning. `chat --list` in local time.
   Declarations must pass `DeclarationRules` (Gemini refuses an OBJECT with empty properties: a tool
   without parameters sends none). Max 30 model calls per question. Tests: `ScriptedLlm` (ADK
   `BaseLlm`), no real AI or network.

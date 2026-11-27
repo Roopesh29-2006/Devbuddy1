@@ -1,4 +1,4 @@
-# DevBuddy agent — `chat` (Build 2B-2a)
+# DevBuddy agent — `chat` (Builds 2B-2a, 2B-2b-1)
 
 Ask a question about your app in plain words ("Can checkout handle 100 shoppers?") and DevBuddy
 answers with measured numbers. It reads the code map and saved test runs freely, asks you before
@@ -314,6 +314,15 @@ and `chat --check` runs the same check before its call.
 - **No real AI, no internet.** `ScriptedLlm` is a scripted model behind ADK's own model extension
   point (`BaseLlm`). It drives whole chats through ADK's real runner and tool loop.
 - Surefire blanks `GOOGLE_API_KEY` and `GEMINI_API_KEY`, so no test can reach a model.
+- The model's time limit uses a `TestScheduler` (`ModelCallTest`), so nothing waits for 90 s.
+- `NightReplayTest` replays the first real run (26 Nov): the scripted model names the full pool the
+  measured root cause, writes a wrong number and defends "increase the pool"; the test checks the
+  code's verdict (target not met at 100 users), the downgrade, the removed claim, the untested fix,
+  "Not yet tested", the reply's warning and note, and every saved check.
+- `BookingsFixtureTest` runs findings, verdict and the evidence guard on an unrelated app
+  (`POST /bookings`, 18 calls per request, 45% connection wait, target 600 ms); `NoHardcodingTest`
+  keeps demo words and numbers out of `src/main`.
+- `tools\angio\test-ports.ps1` (run by hand) tests start-demo's port check with a stub listener.
 - Load tests use `ScriptedExecutor` with a `FakeClock`, so nothing waits. The one exception is
   `StepUpRateLimitEndToEndTest` (about 30 s). It runs the real step-up against a stub app on
   127.0.0.1 that answers 429 above 50 requests per second.
