@@ -224,7 +224,7 @@ class ChatFlowTest {
         assertEquals(List.of(), ToolResultsAreSafeTest.leaks(saved.replace("[path removed]", ""), tmp));
 
         assertEquals(ChatMain.OK, chat(new ScriptedLlm(), "", "--list"));
-        assertTrue(output().startsWith(id + "  2026-11-26T20:15:00Z  1 test   \"Can checkout handle 25 shoppers?"), output());
+        assertTrue(output().startsWith(id + "  2026-11-26 20:15 (UTC)  1 test   \"Can checkout handle 25 shoppers?"), output());
 
         ScriptedLlm second = new ScriptedLlm().reply("At 25 users the average was 14 ms.");
         assertEquals(ChatMain.OK, chat(second, "What did we find?\n\n", "--resume", id));

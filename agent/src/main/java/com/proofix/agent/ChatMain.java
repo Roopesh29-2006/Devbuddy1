@@ -71,7 +71,7 @@ public final class ChatMain {
         }
         BufferedReader in = new BufferedReader(new InputStreamReader(System.in, Charset.defaultCharset()));
         Optional<ApiKey> key = ApiKey.read(System::getenv);
-        Environment environment = new Environment(System::getenv, in, out, err, Clock.systemUTC(), paths,
+        Environment environment = new Environment(System::getenv, in, out, err, Clock.systemDefaultZone(), paths,
                 name -> DevBuddyAgent.gemini(name, key.orElseThrow()), RetryingLlm.Sleeper.REAL, StepUpExecutor.real(paths));
         System.exit(run(args, environment));
     }
@@ -167,6 +167,19 @@ public final class ChatMain {
         return f.exitCode();
     }
 
+    private static final java.time.format.DateTimeFormatter LIST_TIME = java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
+
+    /** A saved start time ("2026-11-26T20:15:00Z") in the person's time zone: "2026-11-27 01:45 (UTC+05:30)". */
+    static String localTime(String instant, java.time.ZoneId zone) {
+        try {
+            java.time.ZonedDateTime t = java.time.Instant.parse(instant).atZone(zone);
+            String offset = t.getOffset().getId();
+            return LIST_TIME.format(t) + " (UTC" + (offset.equals("Z") ? "" : offset) + ")";
+        } catch (RuntimeException x) {
+            return String.valueOf(instant);
+        }
+    }
+
     private static int list(Environment e) {
         ChatStore store;
         try {
@@ -183,7 +196,7 @@ public final class ChatMain {
         for (ChatStore.Summary s : chats) {
             String q = s.firstQuestion() == null ? "(no question)" : s.firstQuestion();
             if (q.length() > 70) q = q.substring(0, 67) + "...";
-            e.out().println(s.id() + "  " + s.startedAt() + "  " + s.tests() + (s.tests() == 1 ? " test   " : " tests  ") + "\"" + q + "\"");
+            e.out().println(s.id() + "  " + localTime(s.startedAt(), e.clock().getZone()) + "  " + s.tests() + (s.tests() == 1 ? " test   " : " tests  ") + "\"" + q + "\"");
         }
         return OK;
     }
