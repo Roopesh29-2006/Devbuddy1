@@ -81,6 +81,16 @@ public final class Thresholds {
     public static final int POOL_SIZE_MAX_FACTOR = 5;
     /** The current pool size assumed when the map does not say (HikariCP's default; the result says it was assumed). */
     public static final int POOL_SIZE_IF_UNKNOWN = 10;
+    /** Baseline vs experiment (experiment.Comparison): the wait must fall by at least this share ... */
+    public static final double EXPERIMENT_WAIT_DROP = 0.50;
+    /** ... CAPACITY: and the average time by at least this share ... */
+    public static final double EXPERIMENT_TOTAL_DROP = 0.20;
+    /** ... with database time rising by less than this share; QUEUE_MOVED: rising by at least this share. */
+    public static final double EXPERIMENT_DB_RISE = 0.25;
+    /** NO_EFFECT also when the baseline's wait was already under this share of the time. */
+    public static final double EXPERIMENT_MIN_WAIT_SHARE = 0.10;
+    /** INCONCLUSIVE when either run has at least this error share at the compared level. */
+    public static final double EXPERIMENT_MAX_ERROR_SHARE = 0.01;
 
     // --- sizes of what goes to the model and to disk -----------------------------------------------
     public static final int MAX_STEPS_SHOWN = 60;
