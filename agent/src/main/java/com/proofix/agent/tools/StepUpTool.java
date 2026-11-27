@@ -3,6 +3,8 @@ package com.proofix.agent.tools;
 import com.google.genai.types.Type;
 import com.proofix.agent.approval.Approver;
 import com.proofix.agent.budget.Budget;
+import com.proofix.agent.findings.Finding;
+import com.proofix.agent.findings.Findings;
 import com.proofix.agent.verdict.Target;
 import com.proofix.agent.verdict.Verdict;
 import com.proofix.runner.angio.AngioException;
@@ -67,7 +69,8 @@ public final class StepUpTool extends AgentTool {
                 + "first and may say no. Each test counts toward the chat's budget of " + Budget.MAX_TESTS + " tests and "
                 + Budget.MAX_TIME.toMinutes() + " minutes. Rate-limited answers (HTTP 429, or 503 with Retry-After) are "
                 + "counted as rateLimited, never as errors or a breaking point. The result says per level whether the "
-                + "response-time target was met (meetsTarget) and gives DevBuddy's verdict.");
+                + "response-time target was met (meetsTarget), gives DevBuddy's verdict, and carries DevBuddy's findings "
+                + "for the highest level with traced data.");
         this.graph = graph;
         this.baseUrl = baseUrl;
         this.body = body;
@@ -212,6 +215,16 @@ public final class StepUpTool extends AgentTool {
             out.put("rateLimiterSeen", rl);
         }
         out.put("runIds", r.runIds().stream().filter(java.util.Objects::nonNull).toList());
+        for (int i = r.runIds().size() - 1; i >= 0; i--) { // the findings of the highest level with traced data
+            String id = r.runIds().get(i);
+            if (id == null) continue;
+            java.util.Optional<List<Finding>> f = Findings.forRun(graph, page.toString(), id);
+            if (f.isPresent()) {
+                out.put("findings", Finding.json(f.get()));
+                out.put("findingsFromRunId", id);
+                break;
+            }
+        }
         out.put("budget", budgetJson());
         return out;
     }

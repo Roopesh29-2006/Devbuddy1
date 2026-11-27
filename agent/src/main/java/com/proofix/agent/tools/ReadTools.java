@@ -1,6 +1,8 @@
 package com.proofix.agent.tools;
 
 import com.google.genai.types.Type;
+import com.proofix.agent.findings.Finding;
+import com.proofix.agent.findings.Findings;
 import com.proofix.runner.graph.store.GraphQueries;
 import com.proofix.runner.graph.store.GraphStore;
 import com.proofix.runner.graph.store.RunQueries;
@@ -274,7 +276,8 @@ public final class ReadTools {
         RunHotspots(Path graph) {
             super("run_hotspots", "Shows where the time went in one saved run: per step, database and connection pool its "
                     + "calls per request, own and total ms per request and share of the time (selfShare), the wait for a "
-                    + "database connection, the page's own time and the share nothing could explain. The field names are "
+                    + "database connection, the page's own time and the share nothing could explain, and DevBuddy's findings "
+                    + "(known problem patterns, each with its role: possible cause, symptom or limit). The field names are "
                     + "the metric names to cite as evidence.");
             this.graph = graph;
         }
@@ -351,6 +354,7 @@ public final class ReadTools {
             out.put("poolWait", poolWait);
             out.put("observedDatabases", ((List<?>) answer.get("observedDatastores")).stream().map(Names::database).toList());
             out.put("unexplainedShare", run.get("unmatchedShare"));
+            out.put("findings", Finding.json(Findings.from(answer)));
             return out;
         }
     }

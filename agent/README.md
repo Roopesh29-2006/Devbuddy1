@@ -94,10 +94,27 @@ Each tool returns small JSON and wraps the runner's tested code.
 | `list_pages` | no | `GraphQueries.pages` | each page, its id and the step that handles it |
 | `describe_page(page)` | no | `GraphQueries.ask trace` + `pools` | the steps, databases, connection pools, outside services and settings, with certainty |
 | `list_runs(page?)` | no | `RunQueries.runs` | saved runs: page, users, avgMs, p95Ms, rateLimited, traced requests |
-| `run_hotspots(runId)` | no | `RunQueries.hotspots` | per step, database and pool: calls, own and total ms per request, selfShare; the pool wait; the page's own time; the unexplained share |
-| `run_stepup(page, levels, secondsPerLevel)` | **every time** | `angio.StepUpRun` | per level: users, avgMs, p95Ms, errors, rateLimited, runId, meetsTarget; target, meetsTargetUpToUsers, verdict; breaking point; budget left |
+| `run_hotspots(runId)` | no | `RunQueries.hotspots` | per step, database and pool: calls, own and total ms per request, selfShare; the pool wait; the page's own time; the unexplained share; findings |
+| `run_stepup(page, levels, secondsPerLevel)` | **every time** | `angio.StepUpRun` | per level: users, avgMs, p95Ms, errors, rateLimited, runId, meetsTarget; target, meetsTargetUpToUsers, verdict; findings; breaking point; budget left |
 | `set_target(p95Ms)` | no | `verdict.Target` | the new target and the verdict of every step-up in this chat against it |
 | `submit_report(...)` | no | our checker and renderer | accepted / sent back with the problems |
+
+## Findings: known problem patterns (our code, not the AI)
+
+`findings.Findings` reads one run's measurements and flags known patterns. `run_hotspots` returns
+them for its run; `run_stepup` attaches those of the highest level with traced data
+(`findingsFromRunId`). Each finding has `kind`, `role`, `text`, `evidence` (runId + metric + node,
+citable in the report) and `numbers` (the values its text uses, also derived ones such as ms per call).
+
+| Kind | Role | When (named constant) | Text |
+|---|---|---|---|
+| `MANY_DB_CALLS` | possible cause | database calls per request > `MANY_CALLS` (10) | `About 53 database calls per checkout — possible N+1 pattern (one call per item). Most come from CartItemRepository.findById (50 per checkout).` |
+| `POOL_WAIT` | **symptom** | wait for a connection > `POOL_WAIT_SHARE` (0.30) of the time | `Requests wait for a free database connection (89.7% of time). This shows the line is full, not why — check how long each request holds a connection.` |
+| `SLOW_DB_STEP` | possible cause | a step that uses a database (or the database) with <= `SLOW_MAX_CALLS` (3) calls per request and > `SLOW_CALL_MS` (100) ms per call | `Report.build takes about 240 ms per call (1 call per checkout) — possible slow database step.` |
+| `UNEXPLAINED_TIME` | limit | unmatched share > `UNEXPLAINED_SHARE` (0.20) | `DevBuddy can't see where 23.4% of the time goes.` |
+
+Possible causes come first, then symptoms, then limits; a run without traced requests has none.
+A wait for a connection is a symptom: it shows the line is full, never why.
 
 ## Before every load test: caps, budget, approval (all in code)
 
