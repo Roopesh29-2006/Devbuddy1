@@ -30,6 +30,8 @@ public record Report(int schemaVersion, String shape, String page, Claim problem
     public static final int SCHEMA_VERSION = 1;
     public static final String PROBLEM = "problem";
     public static final String HEALTHY = "healthy";
+    /** The root cause's statuses. */
+    public static final Set<String> STATUSES = Set.of("measured", "hypothesis");
 
     /** Run-level metrics (a ref without a node). */
     public static final Set<String> RUN_METRICS = Set.of("avgMs", "p95Ms", "errors", "rateLimited", "requests",
@@ -168,7 +170,8 @@ public record Report(int schemaVersion, String shape, String page, Claim problem
         boolean problem = PROBLEM.equals(shape);
         Claim pr = claim(a, "problem", problem, problems);
         Claim rc = claim(a, "rootCause", problem, problems);
-        if (problem && rc != null && !(Set.of("measured", "hypothesis").contains(rc.status()))) {
+        // a missing status is not a shape problem: the validator makes it a hypothesis (Set.of(...).contains(null) throws)
+        if (problem && rc != null && rc.status() != null && !STATUSES.contains(rc.status())) {
             problems.add("rootCause.status must be \"measured\" or \"hypothesis\"");
         }
         List<Claim> ev = claims(a, "evidence", true, problems);

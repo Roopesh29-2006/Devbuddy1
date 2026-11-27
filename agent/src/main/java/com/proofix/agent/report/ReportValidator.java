@@ -327,6 +327,10 @@ public final class ReportValidator {
             report = report.withLimits(limits);
             notes.add("added \"" + RATE_LIMIT_LIMIT + "\" to the limits (a cited run was rate-limited)");
         }
+        if (report.isProblem() && report.rootCause() != null && report.rootCause().status() == null) {
+            report = report.withRootCause(report.rootCause().withStatus("hypothesis"));
+            notes.add("rootCause had no status: DevBuddy treats it as a hypothesis.");
+        }
         boolean downgraded = false;
         Report.Claim rc = report.rootCause();
         if (report.isProblem() && rc != null && "measured".equals(rc.status()) && !citesPossibleCause(rc, findings)) {

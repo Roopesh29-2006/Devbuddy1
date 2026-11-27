@@ -65,7 +65,8 @@ public final class ReportTool extends AgentTool {
             p.put("status", Schema.builder().type(Type.Known.STRING).enum_("measured", "hypothesis")
                     .description("measured when the numbers show it, else hypothesis.").build());
         }
-        return Schema.builder().type(Type.Known.OBJECT).properties(p).required("text", "evidence").build();
+        Schema.Builder b = Schema.builder().type(Type.Known.OBJECT).properties(p);
+        return (withStatus ? b.required("text", "evidence", "status") : b.required("text", "evidence")).build();
     }
 
     static Schema claims() {
