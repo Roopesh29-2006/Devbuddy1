@@ -10,7 +10,7 @@ import java.util.regex.Pattern;
  * <p><b>Numbers:</b> every number must be backed by this chat's tool results ({@link Ledger},
  * {@link NumberCheck} tolerances). Ignored: numbers in names, ids, versions, paths, clock times,
  * list numbering, "slowest 5%", and the target. Numbers the person typed are accepted only as bare
- * counts (users, shoppers, requests, levels), never with %, ms, s or x.
+ * counts (users, requests, levels), never with %, ms, s or x.
  *
  * <p><b>Untested suggestions</b> (a simple keyword check): a sentence (or clause, split at
  * {@code . ! ? ;} and line breaks) that has a change verb (increase, raise, lower, reduce, add,

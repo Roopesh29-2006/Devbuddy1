@@ -1,0 +1,71 @@
+package com.proofix.agent;
+
+import com.proofix.runner.angio.StepUp;
+
+import java.time.Duration;
+import java.util.List;
+
+/**
+ * Every threshold, tolerance, limit and default of the agent, in one place. Other classes refer to
+ * these (some keep their old names as aliases). Nothing here is about one app: names come from the
+ * map and the runs, numbers from the measurements.
+ */
+public final class Thresholds {
+    private Thresholds() {}
+
+    // --- findings (findings.Findings); "more than" unless said otherwise ---------------------------
+    /** MANY_DB_CALLS: more than this many database calls per request. */
+    public static final double MANY_DB_CALLS_PER_REQUEST = 10;
+    /** POOL_WAIT: the wait for a connection is more than this share of the request time. */
+    public static final double POOL_WAIT_SHARE = 0.30;
+    /** SLOW_DB_STEP: at most this many calls per request ... */
+    public static final double SLOW_STEP_MAX_CALLS = 3;
+    /** ... and more than this many ms per call. */
+    public static final double SLOW_STEP_MS_PER_CALL = 100;
+    /** UNEXPLAINED_TIME: more than this share of the time unmatched. */
+    public static final double UNEXPLAINED_SHARE = 0.20;
+
+    // --- the response-time target (verdict.Target, verdict.Verdict) --------------------------------
+    public static final int DEFAULT_TARGET_P95_MS = 1000;
+    public static final int MIN_TARGET_P95_MS = 50;
+    public static final int MAX_TARGET_P95_MS = 60_000;
+    /** A level meets the target only with an error share below this (the runner's breaking threshold). */
+    public static final double MAX_ERROR_SHARE_FOR_TARGET = StepUp.ERROR_SHARE;
+
+    // --- the evidence guard (evidence.NumberCheck, report.ReportValidator) -------------------------
+    /** Relative tolerance for every comparison. */
+    public static final double RELATIVE_TOLERANCE = 0.01;
+    /** Absolute tolerance for milliseconds. */
+    public static final double MS_TOLERANCE = 1;
+    /** Absolute tolerance for a percent, in percentage points. */
+    public static final double PERCENT_POINTS_TOLERANCE = 0.5;
+    /** Absolute tolerance for a reference value that is a count (rounding, 41.6 cited as 42). */
+    public static final double COUNT_VALUE_TOLERANCE = 0.5;
+    /** The half-a-unit-of-the-last-digit rule applies from this many significant digits. */
+    public static final int LAST_DIGIT_RULE_MIN_SIGNIFICANT_DIGITS = 2;
+
+    // --- model calls (model.RetryingLlm, ChatSession) ----------------------------------------------
+    public static final String DEFAULT_MODEL = "gemini-2.5-flash";
+    public static final int MODEL_RETRIES = 3;
+    public static final List<Duration> MODEL_RETRY_WAITS = List.of(Duration.ofSeconds(2), Duration.ofSeconds(4), Duration.ofSeconds(8));
+    public static final Duration MODEL_CALL_TIMEOUT = Duration.ofSeconds(90);
+    public static final int MAX_MODEL_CALLS_PER_QUESTION = 30;
+    public static final int MAX_MODEL_CALLS_PER_CORRECTION = 5;
+
+    // --- tests per chat (budget.Budget, tools.StepUpTool) ------------------------------------------
+    public static final int MAX_TESTS_PER_CHAT = 5;
+    public static final Duration MAX_TEST_TIME_PER_CHAT = Duration.ofMinutes(10);
+    public static final int MIN_SECONDS_PER_LEVEL = 5;
+    public static final int MAX_SECONDS_PER_LEVEL = 120;
+    public static final Duration PER_LEVEL_OVERHEAD = Duration.ofSeconds(3);
+
+    // --- sizes of what goes to the model and to disk -----------------------------------------------
+    public static final int MAX_STEPS_SHOWN = 60;
+    public static final int MAX_RUNS_SHOWN = 30;
+    public static final int MAX_HOTSPOTS_SHOWN = 12;
+    public static final int MAX_CLAIM_TEXT = 600;
+    public static final int MAX_ERROR_MESSAGE = 400;
+    public static final int MAX_BODY_BYTES = 64 * 1024;
+    public static final long MAX_CHAT_FILE_BYTES = 8L * 1024 * 1024;
+    public static final int MAX_RESUME_CONTEXT_CHARS = 20_000;
+}

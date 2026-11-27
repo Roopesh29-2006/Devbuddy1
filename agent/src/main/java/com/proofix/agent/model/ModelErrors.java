@@ -30,7 +30,7 @@ public final class ModelErrors {
         }
     }
 
-    static final int MAX_MESSAGE = 400;
+    static final int MAX_MESSAGE = com.proofix.agent.Thresholds.MAX_ERROR_MESSAGE;
 
     public static Failure classify(Throwable t, String model, Redact redact) {
         ApiException api = find(t, ApiException.class);

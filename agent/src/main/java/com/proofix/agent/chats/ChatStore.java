@@ -37,7 +37,7 @@ public final class ChatStore {
 
     public static final int SCHEMA_VERSION = 1;
     public static final Pattern ID = Pattern.compile("\\d{8}-\\d{6}-[0-9a-f]{4}");
-    static final long MAX_FILE_BYTES = 8L * 1024 * 1024;
+    static final long MAX_FILE_BYTES = com.proofix.agent.Thresholds.MAX_CHAT_FILE_BYTES;
     private static final DateTimeFormatter ID_TIME = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss");
     private static final SecureRandom RANDOM = new SecureRandom();
     private static final ObjectMapper JSON = new ObjectMapper().enable(SerializationFeature.INDENT_OUTPUT);

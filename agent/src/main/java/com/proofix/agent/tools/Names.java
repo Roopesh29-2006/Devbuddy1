@@ -4,8 +4,8 @@ import java.util.Locale;
 import java.util.Map;
 
 /**
- * Readable names for map nodes ("CheckoutService.checkout", "Postgres") and page strings
- * ("POST /checkout"). Raw node keys stay in the JSON as {@code id} for evidence references.
+ * Readable names for map nodes ("OrderService.place", "Postgres") and page strings
+ * ("POST /orders"). Raw node keys stay in the JSON as {@code id} for evidence references.
  */
 public final class Names {
     private Names() {}
@@ -13,7 +13,7 @@ public final class Names {
     private static final Map<String, String> DATABASES = Map.of("POSTGRESQL", "Postgres", "H2", "H2", "MYSQL", "MySQL",
             "MARIADB", "MariaDB", "MONGODB", "MongoDB", "REDIS", "Redis");
 
-    /** A page the user and the model name, "POST /checkout". */
+    /** A page the user and the model name, "POST /orders". */
     public record Page(String method, String path) {
         @Override
         public String toString() {
@@ -24,12 +24,12 @@ public final class Names {
     public static Page page(String text) throws ToolException {
         String[] parts = text == null ? new String[0] : text.strip().split("\\s+");
         if (parts.length != 2 || !parts[1].startsWith("/") || !parts[0].matches("[A-Za-z]{3,7}")) {
-            throw new ToolException("a page looks like \"POST /checkout\" (see list_pages)");
+            throw new ToolException("a page looks like \"POST /orders\" (see list_pages)");
         }
         return new Page(parts[0].toUpperCase(Locale.ROOT), parts[1]);
     }
 
-    /** "shop.web.CheckoutService" + "checkout" -> "CheckoutService.checkout". */
+    /** "shop.web.OrderService" + "place" -> "OrderService.place". */
     public static String step(Object type, Object name) {
         String t = type == null ? "" : type.toString();
         int dot = t.lastIndexOf('.');
@@ -37,7 +37,7 @@ public final class Names {
         return simple.isEmpty() ? String.valueOf(name) : simple + "." + name;
     }
 
-    /** "shop.web.CheckoutController.checkout" (a handler) -> "CheckoutController.checkout". */
+    /** "shop.web.OrderController.place" (a handler) -> "OrderController.place". */
     public static String handler(Object handler) {
         if (handler == null) return null;
         String h = handler.toString();

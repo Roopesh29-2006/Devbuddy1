@@ -33,9 +33,9 @@ public record ChatOptions(Mode mode, Path graph, String baseUrl, byte[] body, St
 
     public enum Mode { NEW, RESUME, LIST, CHECK }
 
-    public static final String DEFAULT_MODEL = "gemini-2.5-flash";
+    public static final String DEFAULT_MODEL = Thresholds.DEFAULT_MODEL;
     public static final String MODEL_ENV = "DEVBUDDY_MODEL";
-    static final int MAX_BODY_BYTES = 64 * 1024;
+    static final int MAX_BODY_BYTES = Thresholds.MAX_BODY_BYTES;
     private static final Pattern MODEL = Pattern.compile("[a-z0-9][a-z0-9.\\-]{0,63}");
     private static final Pattern CHAT_ID = Pattern.compile("\\d{8}-\\d{6}-[0-9a-f]{4}");
 

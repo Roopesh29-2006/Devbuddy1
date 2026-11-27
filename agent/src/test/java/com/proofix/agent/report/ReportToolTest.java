@@ -77,7 +77,7 @@ class ReportToolTest {
         Map<String, Object> second = tool.invoke(a);
         assertEquals(false, second.get("verified"));
         assertTrue(out.toString(StandardCharsets.UTF_8).contains("UNVERIFIED: some evidence references could not be found"));
-        assertTrue(out.toString(StandardCharsets.UTF_8).contains("  ! limits needs at least one item"));
+        assertTrue(out.toString(StandardCharsets.UTF_8).contains("  ! limits needs at least one entry"));
     }
 
     @Test

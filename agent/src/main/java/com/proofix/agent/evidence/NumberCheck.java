@@ -1,5 +1,7 @@
 package com.proofix.agent.evidence;
 
+import com.proofix.agent.Thresholds;
+
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -25,7 +27,7 @@ import java.util.regex.Pattern;
  *   <li>a bare number: against any value, |w-m| &lt;= 1% of m;</li>
  *   <li>x / times: against the ratio of two values of the same metric, within 1%;</li>
  *   <li>in every case also within half a unit of the last written digit when the number has two or
- *       more significant digits ("1.1 s" accepts 1050-1150 ms, "53" accepts 52.5-53.5; "1 s" does not
+ *       more significant digits ("1.1 s" accepts 1050-1150 ms, "42" accepts 41.5-42.5; "1 s" does not
  *       get this).</li>
  * </ul>
  * Numbers the person typed are accepted only as bare counts (no %, ms, s or x).
@@ -93,12 +95,12 @@ public final class NumberCheck {
         int dot = digits.indexOf('.');
         String all = digits.replace(".", "").replaceFirst("^0+", "");
         if (dot >= 0) {
-            if (all.length() < 2) return 0;
+            if (all.length() < Thresholds.LAST_DIGIT_RULE_MIN_SIGNIFICANT_DIGITS) return 0;
             int decimals = digits.length() - dot - 1;
             return 0.5 * Math.pow(10, -decimals);
         }
         String stripped = all.replaceFirst("0+$", "");
-        if (stripped.length() < 2) return 0;
+        if (stripped.length() < Thresholds.LAST_DIGIT_RULE_MIN_SIGNIFICANT_DIGITS) return 0;
         int trailing = all.length() - stripped.length();
         return 0.5 * Math.pow(10, trailing);
     }
@@ -110,17 +112,17 @@ public final class NumberCheck {
         switch (w.unit()) {
             case PERCENT -> {
                 for (Ledger.Value v : values) {
-                    if (v.kind() == Ledger.Kind.SHARE && near(w.value(), v.value() * 100, 0.5, w.halfLastDigit())) return true;
+                    if (v.kind() == Ledger.Kind.SHARE && near(w.value(), v.value() * 100, Thresholds.PERCENT_POINTS_TOLERANCE, w.halfLastDigit())) return true;
                 }
             }
             case MS -> {
                 for (Ledger.Value v : values) {
-                    if (v.kind() == Ledger.Kind.MS && near(w.value(), v.value(), 1, w.halfLastDigit())) return true;
+                    if (v.kind() == Ledger.Kind.MS && near(w.value(), v.value(), Thresholds.MS_TOLERANCE, w.halfLastDigit())) return true;
                 }
             }
             case SECONDS -> {
                 for (Ledger.Value v : values) {
-                    if (v.kind() == Ledger.Kind.MS && near(w.value() * 1000, v.value(), 1, w.halfLastDigit() * 1000)) return true;
+                    if (v.kind() == Ledger.Kind.MS && near(w.value() * 1000, v.value(), Thresholds.MS_TOLERANCE, w.halfLastDigit() * 1000)) return true;
                     if (v.kind() == Ledger.Kind.SECONDS && near(w.value(), v.value(), 0, w.halfLastDigit())) return true;
                 }
             }
@@ -143,7 +145,7 @@ public final class NumberCheck {
 
     /** |w - m| <= max(1% of m, abs, half). */
     static boolean near(double w, double m, double abs, double half) {
-        return Math.abs(w - m) <= Math.max(Math.max(0.01 * Math.abs(m), abs), half) + 1e-9;
+        return Math.abs(w - m) <= Math.max(Math.max(Thresholds.RELATIVE_TOLERANCE * Math.abs(m), abs), half) + 1e-9;
     }
 
     /** The written numbers of {@code text} that {@code ledger} does not back, as written. */

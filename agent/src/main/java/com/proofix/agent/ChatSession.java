@@ -43,9 +43,9 @@ import java.util.Map;
 public final class ChatSession {
 
     /** Model calls per question at most (ADK's RunConfig limit). */
-    public static final int MAX_MODEL_CALLS = 30;
+    public static final int MAX_MODEL_CALLS = Thresholds.MAX_MODEL_CALLS_PER_QUESTION;
     /** Model calls for the one correction of a reply whose numbers were not backed. */
-    public static final int MAX_CORRECTION_CALLS = 5;
+    public static final int MAX_CORRECTION_CALLS = Thresholds.MAX_MODEL_CALLS_PER_CORRECTION;
     static final String APP = "devbuddy";
     static final String USER = "local";
 
@@ -340,7 +340,7 @@ public final class ChatSession {
             if (line != null) s.append(line).append('\n');
         }
         String all = s.toString();
-        int max = 20_000;
+        int max = Thresholds.MAX_RESUME_CONTEXT_CHARS;
         return all.length() <= max ? all.strip() : "(Earlier in this chat, shortened.)\n" + all.substring(all.length() - max).strip();
     }
 

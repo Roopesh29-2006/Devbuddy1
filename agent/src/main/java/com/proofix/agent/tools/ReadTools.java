@@ -26,9 +26,9 @@ import java.util.TreeSet;
 public final class ReadTools {
     private ReadTools() {}
 
-    static final int MAX_STEPS = 60;
-    static final int MAX_RUNS = 30;
-    static final int MAX_HOTSPOTS = 12;
+    static final int MAX_STEPS = com.proofix.agent.Thresholds.MAX_STEPS_SHOWN;
+    static final int MAX_RUNS = com.proofix.agent.Thresholds.MAX_RUNS_SHOWN;
+    static final int MAX_HOTSPOTS = com.proofix.agent.Thresholds.MAX_HOTSPOTS_SHOWN;
 
     public static List<AgentTool> all(Path graph) {
         return List.of(new ListPages(graph), new DescribePage(graph), new ListRuns(graph), new RunHotspots(graph));
@@ -38,7 +38,7 @@ public final class ReadTools {
         return new ToolException("the code map could not be read (" + e.getMessage() + ")");
     }
 
-    /** The resolved pages on the map: "POST /checkout" -> node key. */
+    /** The resolved pages on the map: "POST /orders" -> node key. */
     static Map<String, String> pageKeys(Path graph) throws ToolException {
         try {
             Map<String, String> out = new LinkedHashMap<>();
@@ -65,7 +65,7 @@ public final class ReadTools {
 
         ListPages(Path graph) {
             super("list_pages", "Lists the pages (HTTP endpoints) on the code map, each with the step that handles it. "
-                    + "Use the page text exactly as shown (for example \"POST /checkout\") in the other tools.");
+                    + "Use the page text exactly as shown (for example \"POST /orders\") in the other tools.");
             this.graph = graph;
         }
 
@@ -123,7 +123,7 @@ public final class ReadTools {
 
         @Override
         public List<Param> params() {
-            return List.of(Param.of("page", Type.Known.STRING, "The page, for example \"POST /checkout\".", true));
+            return List.of(Param.of("page", Type.Known.STRING, "The page, for example \"POST /orders\".", true));
         }
 
         @Override
@@ -224,7 +224,7 @@ public final class ReadTools {
 
         @Override
         public List<Param> params() {
-            return List.of(Param.of("page", Type.Known.STRING, "Only runs of this page, for example \"POST /checkout\". "
+            return List.of(Param.of("page", Type.Known.STRING, "Only runs of this page, for example \"POST /orders\". "
                     + "Leave out for every page.", false));
         }
 

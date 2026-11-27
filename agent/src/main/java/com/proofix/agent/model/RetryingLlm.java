@@ -26,10 +26,10 @@ import java.util.concurrent.TimeoutException;
  */
 public final class RetryingLlm extends BaseLlm {
 
-    public static final int RETRIES = 3;
-    public static final List<Duration> WAITS = List.of(Duration.ofSeconds(2), Duration.ofSeconds(4), Duration.ofSeconds(8));
+    public static final int RETRIES = com.proofix.agent.Thresholds.MODEL_RETRIES;
+    public static final List<Duration> WAITS = com.proofix.agent.Thresholds.MODEL_RETRY_WAITS;
     /** One model call may take at most this long. */
-    public static final Duration CALL_TIMEOUT = Duration.ofSeconds(90);
+    public static final Duration CALL_TIMEOUT = com.proofix.agent.Thresholds.MODEL_CALL_TIMEOUT;
 
     /** Waits between tries. */
     public interface Sleeper {

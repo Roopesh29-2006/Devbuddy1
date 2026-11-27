@@ -7,7 +7,7 @@ import java.util.Locale;
 
 /**
  * Renders a checked report as plain text. Our code renders it, not the model. Readers see
- * readable names ("CheckoutService.checkout", "Postgres"), never raw node keys; the keys stay in
+ * readable names ("OrderService.place", "Postgres"), never raw node keys; the keys stay in
  * the report's JSON evidence references.
  *
  * <p>Our code also writes, never the model: the heading (when the page missed the response-time
@@ -117,7 +117,7 @@ public final class ReportRenderer {
         s.append(pad).append("[evidence: ").append(e).append("]\n");
     }
 
-    /** "p95Ms in run 2026...-users-050", "selfShare of CheckoutService.checkout in run ...", "CheckoutService.checkout (map)". */
+    /** "p95Ms in run 2026...-users-050", "selfShare of OrderService.place in run ...", "OrderService.place (map)". */
     static String ref(Report.Ref r) {
         if (r.runId() == null) return Names.forKey(r.node()) + " (map)";
         StringBuilder s = new StringBuilder(r.metric());

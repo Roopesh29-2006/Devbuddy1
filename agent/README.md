@@ -108,12 +108,18 @@ citable in the report) and `numbers` (the values its text uses, also derived one
 
 | Kind | Role | When (named constant) | Text |
 |---|---|---|---|
-| `MANY_DB_CALLS` | possible cause | database calls per request > `MANY_CALLS` (10) | `About 53 database calls per checkout — possible N+1 pattern (one call per item). Most come from CartItemRepository.findById (50 per checkout).` |
+| `MANY_DB_CALLS` | possible cause | database calls per request > `MANY_CALLS` (10) | `About 53 database calls per checkout — possible N+1 pattern (one database call per record). Most come from CartItemRepository.findById (50 per checkout).` |
 | `POOL_WAIT` | **symptom** | wait for a connection > `POOL_WAIT_SHARE` (0.30) of the time | `Requests wait for a free database connection (89.7% of time). This shows the line is full, not why — check how long each request holds a connection.` |
 | `SLOW_DB_STEP` | possible cause | a step that uses a database (or the database) with <= `SLOW_MAX_CALLS` (3) calls per request and > `SLOW_CALL_MS` (100) ms per call | `Report.build takes about 240 ms per call (1 call per checkout) — possible slow database step.` |
 | `UNEXPLAINED_TIME` | limit | unmatched share > `UNEXPLAINED_SHARE` (0.20) | `DevBuddy can't see where 23.4% of the time goes.` |
 
 Possible causes come first, then symptoms, then limits; a run without traced requests has none.
+The word "per checkout" comes from the page's own path (`POST /bookings` -> "per booking"); no page,
+step or number of the demo is written in the agent's code (`NoHardcodingTest` scans `src/main`;
+`BookingsFixtureTest` runs findings, verdict and the evidence guard on an unrelated app).
+
+**Every threshold, tolerance, limit and default** (findings, target, evidence tolerances, model
+retries and time limit, budget, sizes) is a named constant in `com.proofix.agent.Thresholds`.
 A wait for a connection is a symptom: it shows the line is full, never why.
 
 ## Before every load test: caps, budget, approval (all in code)

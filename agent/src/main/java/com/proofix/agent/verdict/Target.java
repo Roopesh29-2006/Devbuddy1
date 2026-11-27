@@ -7,9 +7,9 @@ package com.proofix.agent.verdict;
  */
 public final class Target {
 
-    public static final int DEFAULT_P95_MS = 1000;
-    public static final int MIN_P95_MS = 50;
-    public static final int MAX_P95_MS = 60_000;
+    public static final int DEFAULT_P95_MS = com.proofix.agent.Thresholds.DEFAULT_TARGET_P95_MS;
+    public static final int MIN_P95_MS = com.proofix.agent.Thresholds.MIN_TARGET_P95_MS;
+    public static final int MAX_P95_MS = com.proofix.agent.Thresholds.MAX_TARGET_P95_MS;
 
     /** Where the value came from: the default, {@code --target-p95-ms}, set_target in the chat, or the saved chat. */
     public enum Source { DEFAULT, OPTION, CHAT, SAVED }

@@ -15,7 +15,7 @@ public interface Approver {
             levels = List.copyOf(levels);
         }
 
-        /** "Run a step-up test on POST /checkout: 10, 25, 50 users, 30 s each (about 1 min 49 s)? [y/n] " */
+        /** "Run a step-up test on POST /orders: 10, 25, 50 users, 30 s each (about 1 min 49 s)? [y/n] " */
         public String question() {
             StringBuilder s = new StringBuilder("Run a step-up test on ").append(page).append(": ");
             for (int i = 0; i < levels.size(); i++) {

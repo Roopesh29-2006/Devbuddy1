@@ -34,11 +34,11 @@ import java.util.Optional;
 public final class Findings {
     private Findings() {}
 
-    public static final double MANY_CALLS = 10;
-    public static final double POOL_WAIT_SHARE = 0.30;
-    public static final double SLOW_MAX_CALLS = 3;
-    public static final double SLOW_CALL_MS = 100;
-    public static final double UNEXPLAINED_SHARE = 0.20;
+    public static final double MANY_CALLS = com.proofix.agent.Thresholds.MANY_DB_CALLS_PER_REQUEST;
+    public static final double POOL_WAIT_SHARE = com.proofix.agent.Thresholds.POOL_WAIT_SHARE;
+    public static final double SLOW_MAX_CALLS = com.proofix.agent.Thresholds.SLOW_STEP_MAX_CALLS;
+    public static final double SLOW_CALL_MS = com.proofix.agent.Thresholds.SLOW_STEP_MS_PER_CALL;
+    public static final double UNEXPLAINED_SHARE = com.proofix.agent.Thresholds.UNEXPLAINED_SHARE;
 
     public static final String MANY_DB_CALLS = "MANY_DB_CALLS";
     public static final String POOL_WAIT = "POOL_WAIT";
@@ -54,8 +54,7 @@ public final class Findings {
         if (run == null || num(run.get("tracedRequests")) <= 0) return List.of();
         String runId = String.valueOf(run.get("id"));
         String endpoint = String.valueOf(answer.get("endpoint"));
-        String noun = PlainSummary.noun(endpoint.contains(" ") ? endpoint.substring(endpoint.indexOf(' ') + 1) : endpoint);
-        String per = noun.equals("the endpoint") ? "request" : noun;
+        String per = per(endpoint);
         List<Map<?, ?>> hot = new ArrayList<>();
         for (Object o : (List<?>) answer.get("hotspots")) hot.add((Map<?, ?>) o);
 
@@ -105,7 +104,7 @@ public final class Findings {
         Map<String, Double> n = new LinkedHashMap<>();
         n.put("callsPerRequest", calls);
         StringBuilder text = new StringBuilder("About ").append(Math.round(calls)).append(" database calls per ").append(per)
-                .append(" — possible N+1 pattern (one call per item).");
+                .append(" — possible N+1 pattern (one database call per record).");
         Map<?, ?> busiest = hot.stream()
                 .filter(h -> "Method".equals(h.get("label")) && usesObserved(h, kind) && num(h.get("callsPerRequest")) > 1)
                 .max(Comparator.comparingDouble((Map<?, ?> h) -> num(h.get("callsPerRequest")))).orElse(null);
@@ -154,6 +153,19 @@ public final class Findings {
         } catch (GraphQueries.QuestionException | GraphStore.GraphStoreException | ToolException | RuntimeException e) {
             return Optional.empty();
         }
+    }
+
+    /**
+     * The word for one request of the page, from its own path ("POST /bookings" -> "booking",
+     * "GET /status" -> "status", no word -> "request"): the runner's noun, a plain plural "s" dropped.
+     */
+    static String per(String endpoint) {
+        String noun = PlainSummary.noun(endpoint.contains(" ") ? endpoint.substring(endpoint.indexOf(' ') + 1) : endpoint);
+        if (noun.equals("the endpoint")) return "request";
+        if (noun.length() > 3 && noun.endsWith("s") && !noun.endsWith("ss") && !noun.endsWith("us") && !noun.endsWith("is")) {
+            return noun.substring(0, noun.length() - 1);
+        }
+        return noun;
     }
 
     static String pct(double share) {

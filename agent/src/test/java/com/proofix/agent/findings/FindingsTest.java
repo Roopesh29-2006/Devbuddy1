@@ -82,7 +82,7 @@ class FindingsTest {
     void manyDatabaseCallsNamesTheBusiestStepAndIsAPossibleCause() {
         Finding f = Findings.from(answer(0, db(52.6, 77), step("shop.CartItemRepository", "findById", 50, 70, true))).get(0);
         assertEquals(Finding.POSSIBLE_CAUSE, f.role());
-        assertEquals("About 53 database calls per checkout — possible N+1 pattern (one call per item). Most come from "
+        assertEquals("About 53 database calls per checkout — possible N+1 pattern (one database call per record). Most come from "
                 + "CartItemRepository.findById (50 per checkout).", f.text());
         assertEquals(List.of(new Finding.Evidence(RUN, "callsPerRequest", TestMap.POSTGRES),
                 new Finding.Evidence(RUN, "callsPerRequest", "Method:shop.CartItemRepository.findById()")), f.evidence());
@@ -92,7 +92,7 @@ class FindingsTest {
     @Test
     void withoutASingleBusyStepOnlyTheCountIsGiven() {
         Finding f = Findings.from(answer(0, db(20, 10), step("shop.Cart", "load", 1, 5, true))).get(0);
-        assertEquals("About 20 database calls per checkout — possible N+1 pattern (one call per item).", f.text());
+        assertEquals("About 20 database calls per checkout — possible N+1 pattern (one database call per record).", f.text());
         Finding g = Findings.from(answer(0, db(40, 10), step("shop.Cart", "load", 12, 5, true))).get(0);
         assertTrue(g.text().endsWith(" The step making the most is Cart.load (12 per checkout)."), g.text());
     }

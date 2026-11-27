@@ -40,12 +40,12 @@ import java.util.Map;
  */
 public final class StepUpTool extends AgentTool {
 
-    public static final int MIN_SECONDS = 5;
-    public static final int MAX_SECONDS = 120;
+    public static final int MIN_SECONDS = com.proofix.agent.Thresholds.MIN_SECONDS_PER_LEVEL;
+    public static final int MAX_SECONDS = com.proofix.agent.Thresholds.MAX_SECONDS_PER_LEVEL;
     /** Warm-up before the first level, not counted (the runner's default). */
     public static final Duration WARMUP = StepUpRun.DEFAULT_WARMUP;
     /** Rough extra time per level: the wait for the last traces and the mapping. */
-    static final Duration PER_LEVEL_OVERHEAD = Duration.ofSeconds(3);
+    static final Duration PER_LEVEL_OVERHEAD = com.proofix.agent.Thresholds.PER_LEVEL_OVERHEAD;
 
     private final Path graph;
     private final String baseUrl;
@@ -84,7 +84,7 @@ public final class StepUpTool extends AgentTool {
     @Override
     public List<Param> params() {
         return List.of(
-                Param.of("page", Type.Known.STRING, "The page, for example \"POST /checkout\".", true),
+                Param.of("page", Type.Known.STRING, "The page, for example \"POST /orders\".", true),
                 Param.list("levels", Type.Known.INTEGER, "Virtual users per level, going up, for example [10, 25, 50, 100]. "
                         + "At most " + StepUp.MAX_LEVELS + " levels, each 1 to 200.", true),
                 Param.of("secondsPerLevel", Type.Known.INTEGER, "How long each level runs, " + MIN_SECONDS + " to "

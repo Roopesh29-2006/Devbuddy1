@@ -1,7 +1,5 @@
 package com.proofix.agent.verdict;
 
-import com.proofix.runner.angio.StepUp;
-
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -28,7 +26,7 @@ public final class Verdict {
         long limited = num(level.get("rateLimited")).longValue();
         if (requests <= 0 || limited >= requests) return null;
         return num(level.get("p95Ms")).doubleValue() < targetP95Ms
-                && num(level.get("errorShare")).doubleValue() < StepUp.ERROR_SHARE;
+                && num(level.get("errorShare")).doubleValue() < com.proofix.agent.Thresholds.MAX_ERROR_SHARE_FOR_TARGET;
     }
 
     /** The highest level of an unbroken run of levels meeting the target from the lowest; null when the first does not. */
@@ -81,7 +79,7 @@ public final class Verdict {
         return "Does not meet " + t + " at the lowest level tested: " + users(first) + " (" + why(first, targetP95Ms) + ").";
     }
 
-    /** "No verdict against the target (...): no step-up test of POST /checkout ran in this chat." */
+    /** "No verdict against the target (...): no step-up test of POST /orders ran in this chat." */
     public static String none(String page, int targetP95Ms) {
         return "No verdict against the target (" + Target.describe(targetP95Ms) + "): no step-up test of " + page
                 + " ran in this chat.";
@@ -96,7 +94,7 @@ public final class Verdict {
         if (meets(l, target) == null) return "not measurable: every request was rate-limited";
         String s = ms(num(l.get("p95Ms")).doubleValue());
         double errors = num(l.get("errorShare")).doubleValue();
-        if (errors >= StepUp.ERROR_SHARE) s += ", " + pct(errors) + " errors";
+        if (errors >= com.proofix.agent.Thresholds.MAX_ERROR_SHARE_FOR_TARGET) s += ", " + pct(errors) + " errors";
         return s;
     }
 

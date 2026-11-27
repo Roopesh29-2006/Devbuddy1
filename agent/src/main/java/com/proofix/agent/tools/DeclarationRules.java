@@ -95,10 +95,10 @@ public final class DeclarationRules {
             bad.add(where + ": properties/required only belong on an OBJECT");
         }
         if ("ARRAY".equals(type)) {
-            if (!s.has("items")) bad.add(where + ": an ARRAY needs items");
+            if (!s.has("items")) bad.add(where + ": an ARRAY needs \"items\"");
             else schema(s.get("items"), where + "[]", "OBJECT".equals(s.get("items").path("type").asText()) ? depth + 1 : depth, bad);
         } else if (s.has("items")) {
-            bad.add(where + ": items only belong on an ARRAY");
+            bad.add(where + ": \"items\" only belongs on an ARRAY");
         }
     }
 

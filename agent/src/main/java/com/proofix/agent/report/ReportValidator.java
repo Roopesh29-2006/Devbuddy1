@@ -1,5 +1,6 @@
 package com.proofix.agent.report;
 
+import com.proofix.agent.Thresholds;
 import com.proofix.agent.evidence.Ledger;
 import com.proofix.agent.evidence.NumberCheck;
 import com.proofix.agent.findings.Finding;
@@ -246,13 +247,13 @@ public final class ReportValidator {
 
     /** A reference value against the stored one: ms max(1%, 1 ms); share 1% or as percent 0.5 points; count max(1%, 0.5). */
     static boolean valueMatches(String metric, double v, double stored) {
-        double rel = 0.01 * Math.abs(stored);
+        double rel = Thresholds.RELATIVE_TOLERANCE * Math.abs(stored);
         String m = metric.toLowerCase(Locale.ROOT);
         if (m.contains("share")) {
-            return Math.abs(v - stored) <= rel + 1e-9 || Math.abs(v - stored * 100) <= Math.max(rel * 100, 0.5) + 1e-9;
+            return Math.abs(v - stored) <= rel + 1e-9 || Math.abs(v - stored * 100) <= Math.max(rel * 100, Thresholds.PERCENT_POINTS_TOLERANCE) + 1e-9;
         }
-        if (metric.endsWith("Ms") || metric.contains("MsPer")) return Math.abs(v - stored) <= Math.max(rel, 1) + 1e-9;
-        return Math.abs(v - stored) <= Math.max(rel, 0.5) + 1e-9;
+        if (metric.endsWith("Ms") || metric.contains("MsPer")) return Math.abs(v - stored) <= Math.max(rel, Thresholds.MS_TOLERANCE) + 1e-9;
+        return Math.abs(v - stored) <= Math.max(rel, Thresholds.COUNT_VALUE_TOLERANCE) + 1e-9;
     }
 
     private static NumberCheck.Written bare(double v) {

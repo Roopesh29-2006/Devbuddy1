@@ -195,7 +195,7 @@ public record Report(int schemaVersion, String shape, String page, Claim problem
         return claim(o, name, problems);
     }
 
-    static final int MAX_TEXT = 600;
+    static final int MAX_TEXT = com.proofix.agent.Thresholds.MAX_CLAIM_TEXT;
 
     private static Claim claim(Object o, String where, List<String> problems) {
         if (!(o instanceof Map<?, ?> m)) {
@@ -246,7 +246,7 @@ public record Report(int schemaVersion, String shape, String page, Claim problem
     private static List<Claim> claims(Map<String, Object> a, String name, boolean required, List<String> problems) {
         Object o = a.get(name);
         if (o == null || (o instanceof List<?> l0 && l0.isEmpty())) {
-            if (required) problems.add(name + " needs at least one item");
+            if (required) problems.add(name + " needs at least one entry");
             return List.of();
         }
         if (!(o instanceof List<?> l)) {
@@ -264,7 +264,7 @@ public record Report(int schemaVersion, String shape, String page, Claim problem
     private static List<String> strings(Map<String, Object> a, String name, boolean required, List<String> problems) {
         Object o = a.get(name);
         if (o == null || (o instanceof List<?> l0 && l0.isEmpty())) {
-            if (required) problems.add(name + " needs at least one item");
+            if (required) problems.add(name + " needs at least one entry");
             return List.of();
         }
         if (!(o instanceof List<?> l)) {

@@ -75,7 +75,7 @@ class ReportValidatorTest {
                 "rootCause.status must be \"measured\" or \"hypothesis\"",
                 "proposedFix is required"), validator.check(a).problems());
 
-        assertEquals(List.of("shape must be \"problem\" or \"healthy\"", "page is required", "evidence needs at least one item"),
+        assertEquals(List.of("shape must be \"problem\" or \"healthy\"", "page is required", "evidence needs at least one entry"),
                 validator.check(Map.of()).problems());
     }
 
@@ -86,7 +86,7 @@ class ReportValidatorTest {
         a.put("whyItHoldsUp", List.of(claim("The map shows one database.", mapRef(TestMap.POSTGRES))));
         a.remove("limits");
         assertEquals(List.of(
-                "limits needs at least one item",
+                "limits needs at least one entry",
                 "the verdict must not claim perfection: say what held up and up to what load (e.g. \"No problem found up to 100 users\")"),
                 validator.check(a).problems());
         assertEquals(List.of("whyItHoldsUp[0]: needs a measured number (a runId + metric reference)"),

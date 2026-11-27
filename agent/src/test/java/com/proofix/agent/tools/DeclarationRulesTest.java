@@ -47,7 +47,7 @@ class DeclarationRulesTest {
         assertEquals(List.of("t.parameters: required names unknown property b"),
                 check("{\"name\":\"t\",\"description\":\"d\",\"parameters\":{\"type\":\"OBJECT\",\"properties\":"
                         + "{\"a\":{\"type\":\"STRING\"}},\"required\":[\"b\"]}}"));
-        assertEquals(List.of("t.parameters.a: an ARRAY needs items"),
+        assertEquals(List.of("t.parameters.a: an ARRAY needs \"items\""),
                 check("{\"name\":\"t\",\"description\":\"d\",\"parameters\":{\"type\":\"OBJECT\",\"properties\":"
                         + "{\"a\":{\"type\":\"ARRAY\"}}}}"));
         assertEquals(List.of("t.parameters.a: enum is only for STRING"),
