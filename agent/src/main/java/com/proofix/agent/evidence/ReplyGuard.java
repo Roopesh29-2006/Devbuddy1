@@ -53,6 +53,12 @@ public final class ReplyGuard {
                 + "those numbers out. Reply with the corrected text only.)";
     }
 
+    /** True when {@code clause} has a change verb and no negation (for a setting named in it). */
+    public static boolean suggestsChange(String clause) {
+        String t = clause.replace('\u2019', '\'').toLowerCase(Locale.ROOT);
+        return CHANGE_VERB.matcher(t).find() && !NEGATION.matcher(t).find();
+    }
+
     /** True when the reply suggests a change without the untested or general-advice label. */
     public static boolean untestedSuggestion(String reply) {
         if (reply == null) return false;

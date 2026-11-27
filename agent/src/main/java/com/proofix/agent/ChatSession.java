@@ -150,7 +150,7 @@ public final class ChatSession {
             save("target", map("p95Ms", p95, "source", "chat"));
         }));
         this.validator = new ReportValidator(graph, ledger, stepUps, target, chatRuns);
-        validator.setSessionPairs(experiments::isPair); // baseline vs experiment is the one allowed cross-session comparison
+        validator.setExperiments(experiments); // their findings, the one allowed cross-session comparison, the setting rule
         this.reportTool = new ReportTool(validator, out, new ReportTool.Sink() {
             @Override
             public void printed(com.proofix.agent.report.Report r, boolean verified, String text) {

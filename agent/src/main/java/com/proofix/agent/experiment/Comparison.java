@@ -41,7 +41,12 @@ public final class Comparison {
      * of the time); database time (ms per request, all databases); the error share; whether it was traced.
      */
     public record Metrics(int users, String runId, double avgMs, double waitMs, double waitShare, double dbMs, double errorShare,
-                          boolean traced) {
+                          boolean traced, String poolNode) {
+        public Metrics(int users, String runId, double avgMs, double waitMs, double waitShare, double dbMs, double errorShare,
+                       boolean traced) {
+            this(users, runId, avgMs, waitMs, waitShare, dbMs, errorShare, traced, null);
+        }
+
         public double otherMs() {
             return Math.max(0, avgMs - waitMs - dbMs);
         }
@@ -67,6 +72,7 @@ public final class Comparison {
             double wait = 0;
             double share = 0;
             double db = 0;
+            String pool = null;
             for (Object o : (List<?>) answer.get("hotspots")) {
                 Map<?, ?> h = (Map<?, ?>) o;
                 String label = String.valueOf(h.get("label"));
@@ -74,10 +80,11 @@ public final class Comparison {
                 else if (!label.equals("Method")) { // the connection pool: its own time is the wait for a connection
                     wait += num(h.get("selfMsPerRequest"));
                     share += num(h.get("selfShare"));
+                    if (pool == null && h.get("key") instanceof String k) pool = k;
                 }
             }
             double avg = run.get("avgMs") instanceof Number n ? n.doubleValue() : levelAvgMs;
-            return new Metrics(users, runId, avg, wait, share, db, errorShare, true);
+            return new Metrics(users, runId, avg, wait, share, db, errorShare, true, pool);
         }
     }
 
@@ -130,6 +137,11 @@ public final class Comparison {
             }
             m.put("perLevel", per);
             m.put("comparedAtUsers", comparedAtUsers);
+            if (!levels.isEmpty()) {
+                Metrics[] top = levels.get(levels.size() - 1);
+                String pool = top[0].poolNode() != null ? top[0].poolNode() : top[1].poolNode();
+                if (pool != null) m.put("poolNode", pool);
+            }
             m.put("classification", verdict.kind().name());
             if (verdict.reason() != null) m.put("inconclusiveBecause", verdict.reason());
             m.put("summary", summary);

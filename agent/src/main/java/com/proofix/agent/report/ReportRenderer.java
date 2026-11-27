@@ -30,11 +30,20 @@ public final class ReportRenderer {
      * What our code adds: {@code verdictLine} (or null), {@code targetMissed} (the heading),
      * {@code unverified} (problems left on the last try), {@code downgraded} (rootCause changed).
      */
-    public record Context(String verdictLine, boolean targetMissed, List<String> unverified, boolean downgraded) {
+    public record Context(String verdictLine, boolean targetMissed, List<String> unverified, boolean downgraded,
+                          List<String> experiment, String fixNote) {
         public Context {
             unverified = unverified == null ? List.of() : List.copyOf(unverified);
+            experiment = experiment == null ? List.of() : List.copyOf(experiment);
+        }
+
+        public Context(String verdictLine, boolean targetMissed, List<String> unverified, boolean downgraded) {
+            this(verdictLine, targetMissed, unverified, downgraded, List.of(), null);
         }
     }
+
+    /** The heading of the code-written Experiment section (the model cannot write it). */
+    public static final String EXPERIMENT = "Experiment (DevBuddy)";
 
     public static String render(Report r, List<String> unverified) {
         return render(r, new Context(null, false, unverified, false));
@@ -60,15 +69,17 @@ public final class ReportRenderer {
             Report.Claim rc = r.rootCause();
             boolean shownStatus = rc != null && rc.status() != null && !rc.isRemoved();
             one(s, "Root cause" + (shownStatus ? " (" + rc.status() + ")" : ""), rc,
-                    ctx.downgraded() ? "(" + ReportValidator.DOWNGRADED + ")" : null);
+                    ctx.downgraded() && rc != null && !rc.isRemoved() ? "(" + ReportValidator.DOWNGRADED + ")" : null);
             many(s, "Evidence", r.evidence(), true);
-            one(s, "Proposed fix (proposed, untested)", r.proposedFix());
+            experiment(s, ctx.experiment());
+            one(s, "Proposed fix (proposed, untested)", r.proposedFix(), ctx.fixNote() == null ? null : "(" + ctx.fixNote() + ")");
             s.append("Proof\n  ").append(NOT_YET_TESTED).append("\n\n");
             texts(s, "Limits of this test", r.limits());
         } else {
             one(s, "Verdict", r.verdict());
             many(s, "Why it holds up", r.whyItHoldsUp(), true);
             many(s, "Evidence", r.evidence(), true);
+            experiment(s, ctx.experiment());
             texts(s, "Limits of this test", r.limits());
             many(s, "Watch-outs", r.watchOuts(), true);
         }
@@ -88,7 +99,7 @@ public final class ReportRenderer {
         }
         claim(s, c, "  ");
         if (c.isRemoved()) s.append("  ").append(NOT_ESTABLISHED).append('\n');
-        else if (note != null) s.append("  ").append(note).append('\n');
+        if (note != null) s.append("  ").append(note).append('\n');
         s.append('\n');
     }
 
@@ -97,6 +108,13 @@ public final class ReportRenderer {
         s.append(title).append('\n');
         for (Report.Claim c : cs) claim(s, c, "  - ");
         if (cs.stream().allMatch(Report.Claim::isRemoved)) s.append("  ").append(NOT_ESTABLISHED).append('\n');
+        s.append('\n');
+    }
+
+    private static void experiment(StringBuilder s, List<String> lines) {
+        if (lines.isEmpty()) return;
+        s.append(EXPERIMENT).append('\n');
+        for (String l : lines) s.append("  ").append(l).append('\n');
         s.append('\n');
     }
 

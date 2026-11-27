@@ -5,6 +5,10 @@ import com.proofix.agent.evidence.Ledger;
 import com.proofix.agent.evidence.NumberCheck;
 import com.proofix.agent.findings.Finding;
 import com.proofix.agent.findings.Findings;
+import com.proofix.agent.evidence.ReplyGuard;
+import com.proofix.agent.experiment.Comparison;
+import com.proofix.agent.experiment.Experiments;
+import com.proofix.agent.settings.Settings;
 import com.proofix.agent.tools.ChatRuns;
 import com.proofix.agent.tools.Names;
 import com.proofix.agent.tools.ToolException;
@@ -49,12 +53,26 @@ import java.util.regex.Pattern;
  * of more than one test session, unless the sessions are the baseline and experiment of one
  * experiment ({@link #setSessionPairs}). Only this chat's cited runs add numbers to the ledger.
  * Without {@link ChatRuns} (unit tests of the other rules, chat --check) these rules are off.
+ *
+ * <p><b>Settings</b> ({@link #setExperiments}): a proposed fix that suggests changing a setting whose
+ * experiment on this page showed QUEUE_MOVED or NO_EFFECT fails (one retry); on the last try only the
+ * sentences that suggest it are removed ({@link FixCut}), with a visible line. A fix may suggest a
+ * setting an experiment classified CAPACITY, or one not tested (it stays "proposed (untested)").
  */
 public final class ReportValidator {
 
     public static final String RATE_LIMIT_LIMIT = "tested with the rate limiter on";
     public static final String DOWNGRADED = "DevBuddy changed this from measured to hypothesis: no 'possible cause' finding supports it.";
     static final Pattern NEVER_IN_A_VERDICT = Pattern.compile("(?i)\\b(perfect|perfectly|flawless|guaranteed?|bulletproof)\\b");
+
+    /**
+     * The proposed fix with the clauses that suggest changing a tested setting taken out: {@code kept}
+     * (empty when nothing is left) and the visible lines saying what was removed.
+     */
+    public record FixCut(String kept, List<String> lines) {}
+
+    /** The start of the reason of a fix that suggests changing a setting an experiment ruled out. */
+    public static final String SETTING_RULED_OUT = "suggests changing the ";
 
     /** One failing claim: where it is and why. */
     public record Issue(String where, String reason) {
@@ -67,7 +85,12 @@ public final class ReportValidator {
      * {@code problems}: shape or rule problems; {@code issues}: failing claims; {@code notes}: what
      * our code changed; {@code downgraded}: rootCause was changed to hypothesis.
      */
-    public record Result(Report report, List<String> problems, List<Issue> issues, List<String> notes, boolean downgraded) {
+    public record Result(Report report, List<String> problems, List<Issue> issues, List<String> notes, boolean downgraded,
+                         FixCut fixCut) {
+        public Result(Report report, List<String> problems, List<Issue> issues, List<String> notes, boolean downgraded) {
+            this(report, problems, issues, notes, downgraded, null);
+        }
+
         public boolean ok() {
             return problems.isEmpty() && issues.isEmpty();
         }
@@ -117,6 +140,35 @@ public final class ReportValidator {
     /** Which sets of sessions one claim may compare (the baseline and experiment of one experiment). */
     public void setSessionPairs(java.util.function.Predicate<Set<String>> allowed) {
         this.sessionPairs = allowed == null ? s -> false : allowed;
+    }
+
+    private volatile Experiments experiments;
+
+    /**
+     * This chat's setting experiments: their findings count (a CAPACITY one is a possible cause), their two
+     * sessions may be compared in one claim, and a fix may not suggest changing a setting they ruled out
+     * (QUEUE_MOVED or NO_EFFECT).
+     */
+    public void setExperiments(Experiments e) {
+        this.experiments = e;
+        setSessionPairs(e == null ? null : e::isPair);
+    }
+
+    /** The code-written lines of the report's Experiment section for {@code page} (empty: none ran). */
+    public List<String> experimentLines(String page) {
+        String p = normal(page);
+        Experiments e = experiments;
+        if (p == null || e == null) return List.of();
+        List<String> out = new ArrayList<>();
+        for (Experiments.Done d : e.forPage(p)) out.addAll(d.lines());
+        return out;
+    }
+
+    /** Sentences and ";" parts of a text. */
+    static List<String> clauses(String text) {
+        List<String> out = new ArrayList<>();
+        for (String c : text.split("(?<=[.!?;])\\s+")) if (!c.isBlank()) out.add(c.strip());
+        return out;
     }
 
     /** The refusal when a report comes before any step-up of its page in this chat. */
@@ -199,6 +251,16 @@ public final class ReportValidator {
                 }
             }
         }
+        Experiments exps = experiments;
+        if (exps != null) { // an experiment's finding counts for both of its runs
+            for (Finding f : exps.findings()) {
+                for (Finding.Evidence ev : f.evidence()) {
+                    List<Finding> l = new ArrayList<>(findings.getOrDefault(ev.runId(), List.of()));
+                    l.add(f);
+                    findings.put(ev.runId(), l);
+                }
+            }
+        }
         Set<String> existing;
         try {
             existing = GraphQueries.existingKeys(graph, nodes);
@@ -272,10 +334,29 @@ public final class ReportValidator {
             notes.add("rootCause: " + DOWNGRADED + " A wait for a connection is a symptom; cite the evidence of a 'possible cause' finding to call a cause measured.");
             downgraded = true;
         }
+        FixCut cut = null;
+        String page = normal(report.page());
+        Report.Claim fix = report.proposedFix();
+        if (report.isProblem() && fix != null && fix.text() != null && exps != null && page != null) {
+            List<String> kept = clauses(fix.text());
+            List<String> lines = new ArrayList<>();
+            for (Settings.Setting s : Settings.ALL) {
+                Experiments.Done d = exps.latest(page, s.name());
+                if (d == null || !(d.kind() == Comparison.Kind.QUEUE_MOVED || d.kind() == Comparison.Kind.NO_EFFECT)) continue;
+                List<String> out = kept.stream().filter(c -> s.mentions().matcher(c).find() && ReplyGuard.suggestsChange(c)).toList();
+                if (out.isEmpty()) continue;
+                kept = kept.stream().filter(c -> !out.contains(c)).toList();
+                String shows = d.kind() == Comparison.Kind.QUEUE_MOVED ? "is not the cause" : "is not the bottleneck";
+                issues.add(new Issue("proposedFix", SETTING_RULED_OUT + s.name() + ", but DevBuddy's experiment showed it " + shows
+                        + " (" + d.kind() + "): " + d.summary() + " Leave it out of the fix."));
+                lines.add("DevBuddy removed the part about the " + s.name() + ": the experiment showed it " + shows + ".");
+            }
+            if (!lines.isEmpty()) cut = new FixCut(String.join(" ", kept), lines);
+        }
         if (report.isProblem() && report.proposedFix() != null) {
             report = report.withProposedFix(report.proposedFix().withStatus(Report.Claim.UNTESTED));
         }
-        return new Result(report, List.copyOf(problems), List.copyOf(issues), List.copyOf(notes), downgraded);
+        return new Result(report, List.copyOf(problems), List.copyOf(issues), List.copyOf(notes), downgraded, cut);
     }
 
     /** True when the claim cites a run + metric + node that a possible-cause finding of that run rests on. */

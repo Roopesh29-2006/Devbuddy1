@@ -18,6 +18,10 @@ public record Finding(String kind, String role, String text, List<Evidence> evid
     public static final String POSSIBLE_CAUSE = "possible cause";
     public static final String SYMPTOM = "symptom";
     public static final String LIMIT = "limit";
+    /** A setting an experiment showed is not the cause (the work per request is). */
+    public static final String NOT_THE_CAUSE_TESTED = "not the cause (tested)";
+    /** A setting an experiment showed is not the bottleneck. */
+    public static final String NOT_THE_BOTTLENECK_TESTED = "not the bottleneck (tested)";
 
     /** {@code node} is null for a run-level metric. */
     public record Evidence(String runId, String metric, String node) {}

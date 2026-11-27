@@ -190,6 +190,8 @@ public final class ExperimentTool extends AgentTool {
         result.put("experimentRunIds", expIds);
         result.put("experimentLevels", expLevels);
         result.putAll(c.toJson());
+        Experiments.Done done = Experiments.parse(result);
+        if (done != null && done.finding() != null) result.put("findings", com.proofix.agent.findings.Finding.json(List.of(done.finding())));
         result.put("note", "Report what the experiment showed using its summary. Never propose changing a setting unless an "
                 + "experiment classified it CAPACITY.");
         result.put("budget", budgetJson());

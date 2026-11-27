@@ -1,5 +1,6 @@
 package com.proofix.agent.experiment;
 
+import com.proofix.agent.findings.Finding;
 import com.proofix.agent.tools.ChatRuns;
 
 import java.util.ArrayList;
@@ -16,10 +17,36 @@ public final class Experiments {
 
     /** One experiment that ran: the setting, its value and the value before, the classification and summary, the two sessions' runs. */
     public record Done(String page, String setting, int value, int current, Comparison.Kind kind, String summary,
-                       List<String> baselineRunIds, List<String> experimentRunIds) {
+                       List<String> baselineRunIds, List<String> experimentRunIds, String baselineRunId, String experimentRunId,
+                       String poolNode) {
         public Done {
             baselineRunIds = List.copyOf(baselineRunIds);
             experimentRunIds = List.copyOf(experimentRunIds);
+        }
+
+        /**
+         * The EXPERIMENT finding: CAPACITY is a possible cause (the pool); QUEUE_MOVED says the pool is not
+         * the cause (tested), the run's own findings keep the work per request as the possible cause;
+         * NO_EFFECT says the pool is not the bottleneck (tested). INCONCLUSIVE has none. Its evidence is
+         * the pool's wait in both compared runs.
+         */
+        public Finding finding() {
+            String role = switch (kind) {
+                case CAPACITY -> Finding.POSSIBLE_CAUSE;
+                case QUEUE_MOVED -> Finding.NOT_THE_CAUSE_TESTED;
+                case NO_EFFECT -> Finding.NOT_THE_BOTTLENECK_TESTED;
+                case INCONCLUSIVE -> null;
+            };
+            if (role == null || poolNode == null || baselineRunId == null || experimentRunId == null) return null;
+            return new Finding(KIND, role, summary, List.of(new Finding.Evidence(baselineRunId, "selfMsPerRequest", poolNode),
+                    new Finding.Evidence(experimentRunId, "selfMsPerRequest", poolNode)), Map.of("value", (double) value,
+                    "current", (double) current));
+        }
+
+        /** The code-written lines of the report's Experiment section. */
+        public List<String> lines() {
+            return List.of(setting + " = " + value + " (was " + current + "): " + kind.name(), summary,
+                    "Runs: baseline " + baselineRunId + ", experiment " + experimentRunId);
         }
 
         public Set<String> sessions() {
@@ -45,8 +72,15 @@ public final class Experiments {
             return null;
         }
         try {
+            String b = null;
+            String e = null;
+            if (r.get("perLevel") instanceof List<?> per && !per.isEmpty() && per.get(per.size() - 1) instanceof Map<?, ?> top) {
+                if (top.get("baseline") instanceof Map<?, ?> bm && bm.get("runId") instanceof String id) b = id;
+                if (top.get("experiment") instanceof Map<?, ?> em && em.get("runId") instanceof String id) e = id;
+            }
             return new Done(page, setting, value.intValue(), current.intValue(), Comparison.Kind.valueOf(kind), summary,
-                    strings(r.get("baselineRunIds")), strings(r.get("experimentRunIds")));
+                    strings(r.get("baselineRunIds")), strings(r.get("experimentRunIds")), b, e,
+                    r.get("poolNode") instanceof String p ? p : null);
         } catch (IllegalArgumentException e) {
             return null;
         }
@@ -67,11 +101,23 @@ public final class Experiments {
         return done.stream().filter(d -> d.page().equals(page)).toList();
     }
 
-    /** The latest experiment on {@code setting} (any page), or null. */
-    public synchronized Done latest(String setting) {
-        for (int i = done.size() - 1; i >= 0; i--) if (done.get(i).setting().equals(setting)) return done.get(i);
+    /** The latest experiment on {@code setting} of {@code page}, or null. */
+    public synchronized Done latest(String page, String setting) {
+        for (int i = done.size() - 1; i >= 0; i--) {
+            if (done.get(i).page().equals(page) && done.get(i).setting().equals(setting)) return done.get(i);
+        }
         return null;
     }
+
+    /** The EXPERIMENT findings of this chat. */
+    public synchronized List<Finding> findings() {
+        List<Finding> out = new ArrayList<>();
+        for (Done d : done) if (d.finding() != null) out.add(d.finding());
+        return out;
+    }
+
+    /** The kind of finding an experiment makes. */
+    public static final String KIND = "EXPERIMENT";
 
     /** True when {@code sessions} are exactly one experiment's baseline and experiment sessions. */
     public synchronized boolean isPair(Set<String> sessions) {

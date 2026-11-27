@@ -123,10 +123,21 @@ public final class ReportTool extends AgentTool {
             return answer;
         }
         Report shown = r.report();
-        if (!r.issues().isEmpty()) shown = shown.withRemoved(r.failingClaims());
+        java.util.Set<String> failing = new java.util.LinkedHashSet<>(r.failingClaims());
+        String fixNote = null;
+        boolean onlySettingIssues = r.fixCut() != null && r.issues().stream().filter(i -> i.where().equals("proposedFix"))
+                .allMatch(i -> i.reason().startsWith(ReportValidator.SETTING_RULED_OUT));
+        if (onlySettingIssues) { // the rest of the fix stays: only the sentences about the ruled-out setting go
+            fixNote = String.join(" ", r.fixCut().lines());
+            if (!r.fixCut().kept().isBlank()) {
+                failing.remove("proposedFix");
+                shown = shown.withProposedFix(new Report.Claim(r.fixCut().kept(), shown.proposedFix().evidence(), Report.Claim.UNTESTED));
+            }
+        }
+        if (!failing.isEmpty()) shown = shown.withRemoved(failing);
         boolean verified = r.problems().isEmpty();
         String text = ReportRenderer.render(shown, new ReportRenderer.Context(validator.verdictLine(shown.page()),
-                validator.targetMissed(shown.page()), r.problems(), r.downgraded()));
+                validator.targetMissed(shown.page()), r.problems(), r.downgraded(), validator.experimentLines(shown.page()), fixNote));
         out.println();
         out.print(text);
         out.flush();
