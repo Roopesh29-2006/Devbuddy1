@@ -1,6 +1,12 @@
 package com.proofix.agent.text;
 
+import com.proofix.agent.evidence.NumberCheck;
+
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.text.Normalizer;
+import java.util.Locale;
+import java.util.regex.Pattern;
 
 /**
  * Text as the person sees it on the console. {@link #ascii}: everything DevBuddy prints is plain
@@ -51,5 +57,35 @@ public final class ForPeople {
             }
         }
         return out.toString();
+    }
+
+    private static final Pattern CALLS_AFTER = Pattern.compile("^\\s+(?:database\\s+|db\\s+)?(?:calls?|quer(?:y|ies))\\b",
+            Pattern.CASE_INSENSITIVE);
+
+    /** {@code s} with its numbers rounded for people (null stays null). */
+    public static String round(String s) {
+        if (s == null) return null;
+        StringBuilder out = new StringBuilder();
+        int at = 0;
+        for (NumberCheck.Found f : NumberCheck.find(s)) {
+            NumberCheck.Written w = f.written();
+            String digits = s.substring(f.start(), f.digitsEnd());
+            int decimals = digits.contains(".") ? digits.length() - digits.indexOf('.') - 1 : 0;
+            int wanted = switch (w.unit()) {
+                case MS -> Math.abs(w.value()) < 1 ? 1 : 0;
+                case PERCENT -> 1;
+                case NONE -> w.value() >= 10 && CALLS_AFTER.matcher(s.substring(f.digitsEnd())).find() ? 0 : decimals;
+                default -> decimals;
+            };
+            if (decimals <= wanted) continue;
+            out.append(s, at, f.start()).append(format(w.value(), wanted, digits.contains(",")));
+            at = f.digitsEnd();
+        }
+        return out.append(s.substring(at)).toString();
+    }
+
+    private static String format(double v, int decimals, boolean grouping) {
+        BigDecimal b = BigDecimal.valueOf(v).setScale(decimals, RoundingMode.HALF_UP);
+        return grouping ? String.format(Locale.ROOT, "%,." + decimals + "f", b) : b.toPlainString();
     }
 }

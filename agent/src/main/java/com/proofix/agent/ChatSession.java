@@ -20,6 +20,7 @@ import com.proofix.agent.model.ModelErrors;
 import com.proofix.agent.model.RetryingLlm;
 import com.proofix.agent.report.ReportTool;
 import com.proofix.agent.report.ReportValidator;
+import com.proofix.agent.text.ForPeople;
 import com.proofix.agent.verdict.SetTargetTool;
 import com.proofix.agent.verdict.StepUps;
 import com.proofix.agent.verdict.Target;
@@ -274,7 +275,7 @@ public final class ChatSession {
             bad = ReplyGuard.unbacked(reply, ledger, target.p95Ms());
             attempt = 2;
         }
-        StringBuilder shown = new StringBuilder(reply);
+        StringBuilder shown = new StringBuilder(ForPeople.round(reply)); // checked above as written, shown rounded
         if (!bad.isEmpty()) shown.append('\n').append(ReplyGuard.WARNING_PREFIX).append(String.join(", ", bad));
         boolean note = ReplyGuard.untestedSuggestion(reply);
         if (note) shown.append('\n').append(ReplyGuard.UNTESTED_NOTE);

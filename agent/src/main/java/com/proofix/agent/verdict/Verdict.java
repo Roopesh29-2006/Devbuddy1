@@ -106,8 +106,10 @@ public final class Verdict {
         return n + (n == 1 ? " user" : " users");
     }
 
+    /** Whole milliseconds for people (one decimal under 1 ms). */
     static String ms(double v) {
-        return (v == Math.rint(v) ? Long.toString((long) v) : String.format(Locale.ROOT, "%.1f", v)) + " ms";
+        if (Math.abs(v) >= 1 || v == Math.rint(v)) return Math.round(v) + " ms";
+        return String.format(Locale.ROOT, "%.1f", v) + " ms";
     }
 
     static String pct(double share) {

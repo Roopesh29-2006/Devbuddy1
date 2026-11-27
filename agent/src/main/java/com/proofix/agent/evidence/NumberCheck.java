@@ -46,8 +46,16 @@ public final class NumberCheck {
             Pattern.CASE_INSENSITIVE);
     private static final Pattern SLOWEST = Pattern.compile("(?i)slowest\\s+5\\s?%");
 
+    /** One written number and where it is in the text: {@code start} to {@code end} (digits and unit). */
+    public record Found(Written written, int start, int end, int digitsEnd) {}
+
     public static List<Written> extract(String text) {
-        List<Written> out = new ArrayList<>();
+        return find(text).stream().map(Found::written).toList();
+    }
+
+    /** Every written number with its place in {@code text} (same rules as {@link #extract}). */
+    public static List<Found> find(String text) {
+        List<Found> out = new ArrayList<>();
         if (text == null) return out;
         String t = SLOWEST.matcher(text).replaceAll(m -> " ".repeat(m.group().length()));
         Matcher m = NUMBER.matcher(t);
@@ -77,7 +85,8 @@ public final class NumberCheck {
                 continue; // "2xx", "95th", "3rd"
             }
             String digits = m.group().replace(",", "");
-            out.add(new Written(m.group() + t.substring(e, e + unitLen), Double.parseDouble(digits), unit, halfLastDigit(digits)));
+            out.add(new Found(new Written(m.group() + t.substring(e, e + unitLen), Double.parseDouble(digits), unit,
+                    halfLastDigit(digits)), s, e + unitLen, e));
         }
         return out;
     }

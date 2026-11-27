@@ -173,8 +173,10 @@ public final class Findings {
         return (p == Math.rint(p) ? Long.toString((long) p) : String.format(Locale.ROOT, "%.1f", p)) + "%";
     }
 
+    /** A count for people: whole from 10 on, else at most one decimal. */
     static String count(double v) {
-        return v == Math.rint(v) ? Long.toString((long) v) : String.format(Locale.ROOT, "%.1f", v);
+        if (v >= 10 || v == Math.rint(v)) return Long.toString(Math.round(v));
+        return String.format(Locale.ROOT, "%.1f", v);
     }
 
     private static double num(Object o) {

@@ -1,5 +1,6 @@
 package com.proofix.agent.report;
 
+import com.proofix.agent.text.ForPeople;
 import com.proofix.agent.tools.Names;
 
 import java.util.List;
@@ -15,7 +16,8 @@ import java.util.Locale;
  * at the top of both shapes, "Removed: a claim not backed by measurements." for each removed claim,
  * "Not established by the measurements." for a required section left empty, the fix's status
  * "proposed, untested", and the proof ("Not yet tested - no before/after run of a fix."). An unverified report
- * says so at the top.
+ * says so at the top. Numbers in the model's text are shown rounded for people ({@link ForPeople#round});
+ * the evidence references keep the exact stored values.
  */
 public final class ReportRenderer {
     private ReportRenderer() {}
@@ -101,12 +103,12 @@ public final class ReportRenderer {
     private static void texts(StringBuilder s, String title, List<String> ts) {
         if (ts.isEmpty()) return;
         s.append(title).append('\n');
-        for (String t : ts) s.append("  - ").append(t).append('\n');
+        for (String t : ts) s.append("  - ").append(ForPeople.round(t)).append('\n');
         s.append('\n');
     }
 
     private static void claim(StringBuilder s, Report.Claim c, String lead) {
-        s.append(lead).append(or(c.text(), "(no text)")).append('\n');
+        s.append(lead).append(or(ForPeople.round(c.text()), "(no text)")).append('\n'); // checked as written, shown rounded
         if (c.evidence().isEmpty()) return;
         String pad = " ".repeat(lead.length());
         StringBuilder e = new StringBuilder();
