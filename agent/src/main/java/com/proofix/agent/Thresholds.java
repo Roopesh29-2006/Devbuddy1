@@ -72,6 +72,16 @@ public final class Thresholds {
     /** After its server process is ended, how long a start command gets to clean up and exit by itself. */
     public static final Duration APP_STOP_GRACE = Duration.ofSeconds(20);
 
+    // --- setting experiments (settings.Settings) ---------------------------------------------------
+    /** The pool size an experiment may set: at least this ... */
+    public static final int POOL_SIZE_MIN = 1;
+    /** ... at most this ... */
+    public static final int POOL_SIZE_MAX = 100;
+    /** ... and at most this many times the current size. */
+    public static final int POOL_SIZE_MAX_FACTOR = 5;
+    /** The current pool size assumed when the map does not say (HikariCP's default; the result says it was assumed). */
+    public static final int POOL_SIZE_IF_UNKNOWN = 10;
+
     // --- sizes of what goes to the model and to disk -----------------------------------------------
     public static final int MAX_STEPS_SHOWN = 60;
     public static final int MAX_RUNS_SHOWN = 30;

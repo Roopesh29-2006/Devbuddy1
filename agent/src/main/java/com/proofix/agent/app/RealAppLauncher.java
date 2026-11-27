@@ -48,7 +48,7 @@ public final class RealAppLauncher implements AppProcess.Launcher {
             ProcessHandle root = process.toHandle();
             List<ProcessHandle> all = root.descendants().toList();
             // the innermost first: the server itself; its start command then sees it exit and cleans up
-            for (ProcessHandle h : all) if (h.children().findAny().isEmpty()) h.destroy();
+            for (ProcessHandle h : all) if (h.children().findAny().isEmpty() && !consoleHost(h)) h.destroy();
             if (!waitFor(root, grace)) {
                 for (ProcessHandle h : root.descendants().toList()) h.destroyForcibly();
                 root.destroyForcibly();
@@ -56,6 +56,11 @@ public final class RealAppLauncher implements AppProcess.Launcher {
             }
             for (ProcessHandle h : all) if (h.isAlive()) h.destroyForcibly(); // nothing it started is left behind
             return !root.isAlive() && all.stream().noneMatch(ProcessHandle::isAlive);
+        }
+
+        /** Windows' console host of a console program: not the app; ending it first would kill the app abruptly. */
+        static boolean consoleHost(ProcessHandle h) {
+            return h.info().command().map(c -> c.toLowerCase(java.util.Locale.ROOT).endsWith("conhost.exe")).orElse(false);
         }
 
         private static boolean waitFor(ProcessHandle h, Duration d) {

@@ -149,6 +149,20 @@ class AppChatTest {
     }
 
     @Test
+    void aPoolSizePlaceholderGetsTheCurrentValueForTheNormalStart() throws Exception {
+        assertEquals(ChatMain.OK, chat(new ScriptedLlm().reply("Hello."), "hi\n\n", "--app-start",
+                "powershell -File start.ps1 -PoolSize {pool_size}"));
+        assertEquals(List.of("powershell", "-File", "start.ps1", "-PoolSize", "10"), fake.last().words(), "the map's pool size");
+    }
+
+    @Test
+    void anUnknownPlaceholderIsAStartError() throws Exception {
+        assertEquals(ChatMain.APP_ERROR, chat(new ScriptedLlm(), "hi\n\n", "--app-start", "run {threads}"));
+        assertTrue(output().contains("Your app did not start: the --app-start command has {threads}, which DevBuddy does not fill."),
+                output());
+    }
+
+    @Test
     void withoutAppStartNothingIsStarted() throws Exception {
         assertEquals(ChatMain.OK, chat(new ScriptedLlm().reply("Hello."), "hi\n\n"));
         assertEquals(0, fake.starts.size());

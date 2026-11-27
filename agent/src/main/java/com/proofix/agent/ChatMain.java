@@ -6,6 +6,7 @@ import com.proofix.agent.app.AppHost;
 import com.proofix.agent.app.CommandWords;
 import com.proofix.agent.app.ReadyCheck;
 import com.proofix.agent.approval.ConsoleApprover;
+import com.proofix.agent.settings.Settings;
 import com.proofix.agent.budget.Budget;
 import com.proofix.agent.chats.ChatStore;
 import com.proofix.agent.chats.Redact;
@@ -182,6 +183,7 @@ public final class ChatMain {
                     + " s of testing left) ---");
         }
         AppController app = null;
+        Settings.Pool pool = null;
         Thread hook = null;
         if (appWords != null) {
             app = new AppController(new AppController.Config(appWords, options.baseUrl().replaceAll("/+$", "")
@@ -198,7 +200,8 @@ public final class ChatMain {
                 out.println("chat: warning: " + x.getMessage());
             }
             out.println("Starting your app...");
-            AppController.Started s = app.start(AppController.Start.PLAIN);
+            pool = Settings.pool(options.graph(), app.placeholders());
+            AppController.Started s = app.start(pool.normal()); // {pool_size}: the current value
             if (!s.ready()) {
                 notice(chat, out, "Your app did not start: " + s.why() + ". Its output is in the log " + app.log());
                 app.shutdown();
