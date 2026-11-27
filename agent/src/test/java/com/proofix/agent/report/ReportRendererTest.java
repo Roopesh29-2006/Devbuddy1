@@ -29,7 +29,8 @@ class ReportRendererTest {
 
     @Test
     void theProblemShape() throws Exception {
-        String text = ReportRenderer.render(validator.check(Reports.problem()).report(), List.of());
+        ReportValidator.Result checked = validator.check(Reports.problem());
+        String text = ReportRenderer.render(checked.report(), new ReportRenderer.Context(null, false, List.of(), checked.downgraded()));
         assertEquals("""
                 ============================================================
                 Problem found - POST /checkout
@@ -38,9 +39,10 @@ class ReportRendererTest {
                   At 50 users checkout averages 420 ms and the slowest 5%% take 499 ms.
                   [evidence: avgMs = 420 in run %1$s; p95Ms = 499 in run %1$s]
 
-                Root cause (measured)
+                Root cause (hypothesis)
                   Checkouts wait for a free database connection: 80%% of the time.
                   [evidence: selfShare of the database connection pool = 0.8 in run %1$s]
+                  (DevBuddy changed this from measured to hypothesis: no 'possible cause' finding supports it.)
 
                 Evidence
                   - CartItemRepository.findById runs 50 times per checkout.
@@ -48,13 +50,12 @@ class ReportRendererTest {
                   - Postgres takes 18%% of the time over 53 calls.
                     [evidence: selfShare of Postgres = 0.18 in run %1$s]
 
-                Proposed fix
+                Proposed fix (proposed, untested)
                   Load the cart items in one query in CheckoutService.checkout instead of one per item.
                   [evidence: CheckoutService.checkout (map)]
 
                 Proof
-                  - The pool wait is 333 ms per checkout.
-                    [evidence: selfMsPerRequest of the database connection pool = 333 in run %1$s]
+                  Not yet tested - no before/after run of a fix.
 
                 Limits of this test
                   - one page only

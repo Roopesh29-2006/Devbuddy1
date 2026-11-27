@@ -49,6 +49,15 @@ public final class ScriptedLlm extends BaseLlm {
         return this;
     }
 
+    /** A call that never answers (the time limit has to end it). */
+    public ScriptedLlm hang() {
+        steps.add(r -> NEVER);
+        return this;
+    }
+
+    /** Marker for {@link #hang()}. */
+    private static final LlmResponse NEVER = LlmResponse.builder().build();
+
     public ScriptedLlm fail(RuntimeException e) {
         steps.add(r -> {
             throw e;
@@ -94,7 +103,8 @@ public final class ScriptedLlm extends BaseLlm {
         requests.add(request);
         Function<LlmRequest, LlmResponse> step = steps.poll();
         if (step == null) return Flowable.just(response(Part.fromText("(script ended)")));
-        return Flowable.just(step.apply(request));
+        LlmResponse r = step.apply(request);
+        return r == NEVER ? Flowable.never() : Flowable.just(r);
     }
 
     @Override

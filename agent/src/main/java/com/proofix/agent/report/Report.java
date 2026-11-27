@@ -17,8 +17,11 @@ import java.util.Set;
  * Both may carry {@code limits} and {@code stillUnknown}. Every claim carries evidence
  * references: a run metric ({@code runId} + {@code metric}, optionally the {@code node} the
  * metric belongs to) or a map node ({@code node}). {@code value} is the number the claim relies
- * on; this build checks only that each reference exists, so the later evidence guard can compare
- * values without changing the shape.
+ * on; the evidence guard ({@link ReportValidator}) compares it with the stored measurement.
+ *
+ * <p>{@code proof} stays in the schema for compatibility, but the model's proof is ignored: our
+ * code renders "Not yet tested" until proof runs exist. A claim our code removed has status
+ * {@value Claim#REMOVED}; the proposed fix always has status {@value Claim#UNTESTED}.
  */
 public record Report(int schemaVersion, String shape, String page, Claim problem, Claim rootCause, List<Claim> evidence,
                      Claim proposedFix, List<Claim> proof, Claim verdict, List<Claim> whyItHoldsUp, List<String> limits,
@@ -27,6 +30,8 @@ public record Report(int schemaVersion, String shape, String page, Claim problem
     public static final int SCHEMA_VERSION = 1;
     public static final String PROBLEM = "problem";
     public static final String HEALTHY = "healthy";
+    /** The root cause's statuses. */
+    public static final Set<String> STATUSES = Set.of("measured", "hypothesis");
 
     /** Run-level metrics (a ref without a node). */
     public static final Set<String> RUN_METRICS = Set.of("avgMs", "p95Ms", "errors", "rateLimited", "requests",
@@ -40,10 +45,36 @@ public record Report(int schemaVersion, String shape, String page, Claim problem
         }
     }
 
-    /** {@code status} is set only on rootCause. */
+    /** {@code status}: measured|hypothesis on rootCause, {@value #UNTESTED} on proposedFix, {@value #REMOVED} on a removed claim. */
     public record Claim(String text, List<Ref> evidence, String status) {
+        public static final String REMOVED = "removed";
+        public static final String UNTESTED = "proposed (untested)";
+        public static final String REMOVED_TEXT = "Removed: a claim not backed by measurements.";
+
         public Claim {
             evidence = evidence == null ? List.of() : List.copyOf(evidence);
+        }
+
+        public static Claim removed() {
+            return new Claim(REMOVED_TEXT, List.of(), REMOVED);
+        }
+
+        public boolean isRemoved() {
+            return REMOVED.equals(status);
+        }
+
+        public Claim withStatus(String s) {
+            return new Claim(text, evidence, s);
+        }
+    }
+
+    /** A claim with its place: {@code section} ("problem", "evidence", ...) and {@code index} (0 for a single claim). */
+    public record Placed(String section, int index, Claim claim) {
+        public String where() {
+            return switch (section) {
+                case "problem", "rootCause", "proposedFix", "verdict" -> section;
+                default -> section + "[" + index + "]";
+            };
         }
     }
 
@@ -64,26 +95,70 @@ public record Report(int schemaVersion, String shape, String page, Claim problem
         return PROBLEM.equals(shape);
     }
 
-    /** Every claim, in report order. */
+    /** Every claim the model wrote that counts (not the ignored proof), in report order. */
     public List<Claim> claims() {
-        List<Claim> all = new ArrayList<>();
+        return placed().stream().map(Placed::claim).toList();
+    }
+
+    /** Every counted claim with its place, in report order. */
+    public List<Placed> placed() {
+        List<Placed> all = new ArrayList<>();
         if (isProblem()) {
-            add(all, problem);
-            add(all, rootCause);
-            all.addAll(evidence);
-            add(all, proposedFix);
-            all.addAll(proof);
+            one(all, "problem", problem);
+            one(all, "rootCause", rootCause);
+            many(all, "evidence", evidence);
+            one(all, "proposedFix", proposedFix);
         } else {
-            add(all, verdict);
-            all.addAll(whyItHoldsUp);
-            all.addAll(evidence);
-            all.addAll(watchOuts);
+            one(all, "verdict", verdict);
+            many(all, "whyItHoldsUp", whyItHoldsUp);
+            many(all, "evidence", evidence);
+            many(all, "watchOuts", watchOuts);
         }
         return all;
     }
 
-    private static void add(List<Claim> l, Claim c) {
-        if (c != null) l.add(c);
+    private static void one(List<Placed> l, String section, Claim c) {
+        if (c != null) l.add(new Placed(section, 0, c));
+    }
+
+    private static void many(List<Placed> l, String section, List<Claim> cs) {
+        for (int i = 0; i < cs.size(); i++) l.add(new Placed(section, i, cs.get(i)));
+    }
+
+    /** This report with the claims at {@code where} (see {@link Placed#where()}) replaced by {@link Claim#removed()}. */
+    public Report withRemoved(java.util.Set<String> where) {
+        return new Report(schemaVersion, shape, page, gone(where, "problem", problem), gone(where, "rootCause", rootCause),
+                gone(where, "evidence", evidence), gone(where, "proposedFix", proposedFix), proof, gone(where, "verdict", verdict),
+                gone(where, "whyItHoldsUp", whyItHoldsUp), limits, gone(where, "watchOuts", watchOuts), stillUnknown);
+    }
+
+    private static Claim gone(java.util.Set<String> where, String section, Claim c) {
+        return c != null && where.contains(section) ? Claim.removed() : c;
+    }
+
+    private static List<Claim> gone(java.util.Set<String> where, String section, List<Claim> cs) {
+        List<Claim> out = new ArrayList<>();
+        for (int i = 0; i < cs.size(); i++) out.add(where.contains(section + "[" + i + "]") ? Claim.removed() : cs.get(i));
+        return out;
+    }
+
+    /** This report with every evidence reference of every claim passed through {@code f}. */
+    public Report withRefs(java.util.function.UnaryOperator<Ref> f) {
+        java.util.function.UnaryOperator<Claim> c = x -> x == null ? null
+                : new Claim(x.text(), x.evidence().stream().map(f).toList(), x.status());
+        java.util.function.Function<List<Claim>, List<Claim>> l = xs -> xs.stream().map(c).toList();
+        return new Report(schemaVersion, shape, page, c.apply(problem), c.apply(rootCause), l.apply(evidence),
+                c.apply(proposedFix), proof, c.apply(verdict), l.apply(whyItHoldsUp), limits, l.apply(watchOuts), stillUnknown);
+    }
+
+    public Report withRootCause(Claim c) {
+        return new Report(schemaVersion, shape, page, problem, c, evidence, proposedFix, proof, verdict, whyItHoldsUp,
+                limits, watchOuts, stillUnknown);
+    }
+
+    public Report withProposedFix(Claim c) {
+        return new Report(schemaVersion, shape, page, problem, rootCause, evidence, c, proof, verdict, whyItHoldsUp,
+                limits, watchOuts, stillUnknown);
     }
 
     public Report withLimits(List<String> newLimits) {
@@ -104,12 +179,13 @@ public record Report(int schemaVersion, String shape, String page, Claim problem
         boolean problem = PROBLEM.equals(shape);
         Claim pr = claim(a, "problem", problem, problems);
         Claim rc = claim(a, "rootCause", problem, problems);
-        if (problem && rc != null && !(Set.of("measured", "hypothesis").contains(rc.status()))) {
+        // a missing status is not a shape problem: the validator makes it a hypothesis (Set.of(...).contains(null) throws)
+        if (problem && rc != null && rc.status() != null && !STATUSES.contains(rc.status())) {
             problems.add("rootCause.status must be \"measured\" or \"hypothesis\"");
         }
         List<Claim> ev = claims(a, "evidence", true, problems);
         Claim fix = claim(a, "proposedFix", problem, problems);
-        List<Claim> proof = claims(a, "proof", problem, problems);
+        List<Claim> proof = List.of(); // the model's proof is ignored: no before/after run exists yet
         Claim verdict = claim(a, "verdict", HEALTHY.equals(shape), problems);
         List<Claim> why = claims(a, "whyItHoldsUp", HEALTHY.equals(shape), problems);
         List<String> limits = strings(a, "limits", HEALTHY.equals(shape), problems);
@@ -131,7 +207,7 @@ public record Report(int schemaVersion, String shape, String page, Claim problem
         return claim(o, name, problems);
     }
 
-    static final int MAX_TEXT = 600;
+    static final int MAX_TEXT = com.proofix.agent.Thresholds.MAX_CLAIM_TEXT;
 
     private static Claim claim(Object o, String where, List<String> problems) {
         if (!(o instanceof Map<?, ?> m)) {
@@ -182,7 +258,7 @@ public record Report(int schemaVersion, String shape, String page, Claim problem
     private static List<Claim> claims(Map<String, Object> a, String name, boolean required, List<String> problems) {
         Object o = a.get(name);
         if (o == null || (o instanceof List<?> l0 && l0.isEmpty())) {
-            if (required) problems.add(name + " needs at least one item");
+            if (required) problems.add(name + " needs at least one entry");
             return List.of();
         }
         if (!(o instanceof List<?> l)) {
@@ -200,7 +276,7 @@ public record Report(int schemaVersion, String shape, String page, Claim problem
     private static List<String> strings(Map<String, Object> a, String name, boolean required, List<String> problems) {
         Object o = a.get(name);
         if (o == null || (o instanceof List<?> l0 && l0.isEmpty())) {
-            if (required) problems.add(name + " needs at least one item");
+            if (required) problems.add(name + " needs at least one entry");
             return List.of();
         }
         if (!(o instanceof List<?> l)) {

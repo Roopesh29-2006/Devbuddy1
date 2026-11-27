@@ -13,11 +13,25 @@ import com.proofix.agent.approval.Approver;
 import com.proofix.agent.budget.Budget;
 import com.proofix.agent.chats.ChatStore;
 import com.proofix.agent.chats.Redact;
+import com.proofix.agent.evidence.Ledger;
+import com.proofix.agent.evidence.NumberCheck;
+import com.proofix.agent.evidence.ReplyGuard;
 import com.proofix.agent.model.ModelErrors;
 import com.proofix.agent.model.RetryingLlm;
 import com.proofix.agent.report.ReportTool;
 import com.proofix.agent.report.ReportValidator;
+import com.proofix.agent.text.ForPeople;
+import com.proofix.agent.verdict.SetTargetTool;
+import com.proofix.agent.verdict.StepUps;
+import com.proofix.agent.verdict.Target;
+import com.proofix.agent.app.AppController;
+import com.proofix.agent.experiment.ExperimentTool;
+import com.proofix.agent.experiment.Experiments;
+import com.proofix.agent.settings.Settings;
+import com.proofix.agent.chats.ErrorLog;
 import com.proofix.agent.tools.AgentTool;
+import com.proofix.agent.tools.CrashReporter;
+import com.proofix.agent.tools.ChatRuns;
 import com.proofix.agent.tools.ReadTools;
 import com.proofix.agent.tools.StepUpExecutor;
 import com.proofix.agent.tools.StepUpTool;
@@ -37,9 +51,17 @@ import java.util.Map;
 public final class ChatSession {
 
     /** Model calls per question at most (ADK's RunConfig limit). */
-    public static final int MAX_MODEL_CALLS = 30;
+    public static final int MAX_MODEL_CALLS = Thresholds.MAX_MODEL_CALLS_PER_QUESTION;
+    /** Model calls for the one correction of a reply whose numbers were not backed. */
+    public static final int MAX_CORRECTION_CALLS = Thresholds.MAX_MODEL_CALLS_PER_CORRECTION;
     static final String APP = "devbuddy";
     static final String USER = "local";
+
+    /** Starts a reply when a test was declined (or a report refused) and no report was shown in that question. */
+    public static final String NO_FRESH_TEST = "No fresh test, so no verdict.";
+
+    /** The tools whose results hold this chat's own runs. */
+    static final java.util.Set<String> MAKES_RUNS = java.util.Set.of("run_stepup", "run_experiment");
 
     /** FAILED: the question could not be answered; {@link #lastFailure()} says why. */
     public enum Outcome { ANSWERED, CALL_LIMIT, FAILED }
@@ -52,6 +74,13 @@ public final class ChatSession {
     private final ChatStore.Chat chat;
     private final Budget budget;
     private final ReportTool reportTool;
+    private final ReportValidator validator;
+    /** In the current question: a report was shown; a test was declined or a report refused for want of one. */
+    private boolean reportShown;
+    private boolean noFreshTest;
+    /** In the current question: the pages a fresh step-up or experiment ran on, and whether submit_report was called. */
+    private final java.util.Set<String> testedPages = new java.util.LinkedHashSet<>();
+    private boolean submitCalled;
     private final InMemoryRunner runner;
     private final Session session;
     private String context;
@@ -59,6 +88,17 @@ public final class ChatSession {
     private final Redact redact;
     private final PrintStream debug;
     private ModelErrors.Failure lastFailure;
+    private final Target target;
+    private final StepUps stepUps = new StepUps();
+    /** This chat's setting experiments. */
+    private final Experiments experiments = new Experiments();
+    /** The runs this chat made (every other saved run is history). */
+    private final ChatRuns chatRuns;
+    /** The numbers this chat's tool results back (and what the person typed): the evidence guard's reference. */
+    private final Ledger ledger = new Ledger();
+    private boolean toldTarget;
+    /** The agent's text of the current run, held back until it is checked. */
+    private final List<String> pending = new ArrayList<>();
 
     /**
      * {@code model} is wrapped in {@link RetryingLlm} by the caller; {@code context} (or null) is
@@ -67,8 +107,48 @@ public final class ChatSession {
      */
     public ChatSession(Path graph, String baseUrl, byte[] body, BaseLlm model, Approver approver, StepUpExecutor executor,
                        Budget budget, PrintStream out, ChatStore.Chat chat, String context, String modelName, Redact redact,
-                       PrintStream debug) {
+                       PrintStream debug, Target target, java.time.ZoneId zone) {
+        this(graph, baseUrl, body, model, approver, executor, budget, out, chat, context, modelName, redact, debug, target, zone,
+                null, null);
+    }
+
+    /**
+     * {@code app} and {@code pool}: the app DevBuddy started (--app-start) and how its pool size is set;
+     * null when the person started the app (then experiments are unavailable, and the tool says why).
+     */
+    public ChatSession(Path graph, String baseUrl, byte[] body, BaseLlm model, Approver approver, StepUpExecutor executor,
+                       Budget budget, PrintStream out, ChatStore.Chat chat, String context, String modelName, Redact redact,
+                       PrintStream debug, Target target, java.time.ZoneId zone, AppController app, Settings.Pool pool) {
+        this(graph, baseUrl, body, model, approver, executor, budget, out, chat, context, modelName, redact, debug, target, zone,
+                app, pool, null, null);
+    }
+
+    /**
+     * {@code errorLog} (or null): where unexpected tool failures are logged; {@code beforeCall} (or null):
+     * run before every tool call (tests inject a crash with it).
+     */
+    public ChatSession(Path graph, String baseUrl, byte[] body, BaseLlm model, Approver approver, StepUpExecutor executor,
+                       Budget budget, PrintStream out, ChatStore.Chat chat, String context, String modelName, Redact redact,
+                       PrintStream debug, Target target, java.time.ZoneId zone, AppController app, Settings.Pool pool,
+                       ErrorLog errorLog, java.util.function.Consumer<String> beforeCall) {
         this.out = out;
+        this.target = target;
+        this.chatRuns = new ChatRuns(zone);
+        boolean roundFinalAtResume = false;
+        for (Map<String, Object> e : chat.entries()) { // a resumed chat: its earlier results and step-ups still count
+            if ("report".equals(e.get("type"))) roundFinalAtResume = true;
+            if ("check".equals(e.get("type")) && "crash".equals(e.get("kind")) && "submit_report".equals(e.get("tool"))) {
+                roundFinalAtResume = true;
+            }
+            if ("tool_result".equals(e.get("type")) && e.get("result") instanceof Map<?, ?> r) {
+                ledger.addToolResult(r);
+                if ("run_stepup".equals(e.get("tool"))) stepUps.add(r);
+                if (MAKES_RUNS.contains(String.valueOf(e.get("tool")))) chatRuns.add(r);
+                if ("run_experiment".equals(e.get("tool"))) experiments.add(r);
+                if (MAKES_RUNS.contains(String.valueOf(e.get("tool"))) && Boolean.TRUE.equals(r.get("ran"))) roundFinalAtResume = false;
+            }
+            if ("user".equals(e.get("type")) && e.get("text") instanceof String t) ledger.addTyped(t);
+        }
         this.modelName = modelName;
         this.redact = redact;
         this.debug = debug;
@@ -80,24 +160,79 @@ public final class ChatSession {
             save("approval", map("question", p.question().strip(), "answer", yes ? "y" : "n"));
             return yes;
         };
-        List<AgentTool> tools = new ArrayList<>(ReadTools.all(graph));
-        tools.add(new StepUpTool(graph, baseUrl, body, budget, logged, executor, out));
-        this.reportTool = new ReportTool(new ReportValidator(graph), out,
-                (r, verified, text) -> save("report", map("verified", verified, "report", r.toJson())));
+        List<AgentTool> tools = new ArrayList<>(ReadTools.all(graph, chatRuns));
+        StepUpTool stepUp = new StepUpTool(graph, baseUrl, body, budget, logged, executor, out, target);
+        tools.add(stepUp);
+        tools.add(new ExperimentTool(graph, stepUps, budget, logged, stepUp, app, pool, experiments, target, out));
+        tools.add(new SetTargetTool(target, stepUps, p95 -> {
+            try {
+                chat.target(p95, "chat");
+            } catch (ChatStore.StoreException x) {
+                out.println("chat: warning: " + x.getMessage());
+            }
+            save("target", map("p95Ms", p95, "source", "chat"));
+        }));
+        this.validator = new ReportValidator(graph, ledger, stepUps, target, chatRuns);
+        validator.setExperiments(experiments); // their findings, the one allowed cross-session comparison, the setting rule
+        this.reportTool = new ReportTool(validator, out, new ReportTool.Sink() {
+            @Override
+            public void printed(com.proofix.agent.report.Report r, boolean verified, String text) {
+                reportShown = true;
+                save("report", map("verified", verified, "report", r.toJson(), "rendered", text));
+            }
+
+            @Override
+            public void checked(int attempt, List<String> failed, String action) {
+                save("check", map("kind", "report", "attempt", attempt, "failed", failed, "action", action));
+            }
+        });
         tools.add(reportTool);
+        if (roundFinalAtResume) reportTool.markFinal(); // a resumed chat whose last round already has its report
         ToolObserver observer = new ToolObserver() {
             @Override
             public void called(String tool, Map<String, Object> args) {
                 save("tool_call", map("tool", tool, "args", args));
+                if (tool.equals("submit_report")) submitCalled = true;
             }
 
             @Override
             public void returned(String tool, Map<String, Object> result) {
                 save("tool_result", map("tool", tool, "result", result));
-                if (tool.equals("run_stepup")) saveBudget();
+                if (MAKES_RUNS.contains(tool)) chatRuns.add(result); // its runs are this chat's
+                if (tool.equals("run_stepup")) noFreshTest = !Boolean.TRUE.equals(result.get("ran"));
+                if (tool.equals("submit_report") && ReportValidator.FRESH_FIRST.equals(result.get("error"))) noFreshTest = true;
+                ledger.addToolResult(result);
+                if (MAKES_RUNS.contains(tool) && Boolean.TRUE.equals(result.get("ran"))) {
+                    reportTool.newRound();
+                    if (result.get("page") instanceof String p) testedPages.add(p);
+                }
+                if (debug != null && tool.equals("submit_report") && result.get("notes") instanceof List<?> notes) {
+                    for (Object n : notes) debug.println("report note: " + n); // what the checker changed, --debug only
+                }
+                if (tool.equals("run_stepup")) {
+                    stepUps.add(result);
+                    saveBudget();
+                }
+                if (tool.equals("run_experiment")) {
+                    experiments.add(result);
+                    saveBudget();
+                }
             }
         };
-        for (AgentTool t : tools) t.observer(observer);
+        CrashReporter crashes = (tool, e) -> {
+            boolean saved = errorLog != null && errorLog.write(tool, e);
+            String line = "DevBuddy hit a bug while " + CrashReporter.doing(tool) + "."
+                    + (saved ? " Details saved to " + errorLog.relative() : " The details could not be saved.");
+            out.println(line);
+            if (debug != null) debug.print(ModelErrors.trace(e, redact));
+            save("check", map("kind", "crash", "tool", tool, "log", saved ? errorLog.relative() : null, "action", "shown: " + line));
+            if (tool.equals("submit_report")) reportTool.markFinal(); // no more tries in this round
+        };
+        for (AgentTool t : tools) {
+            t.observer(observer);
+            t.crashes(crashes);
+            t.beforeCall(beforeCall);
+        }
         LlmAgent agent = DevBuddyAgent.build(model, tools);
         this.runner = new InMemoryRunner(agent, APP);
         this.session = runner.sessionService().createSession(APP, USER).blockingGet();
@@ -105,24 +240,47 @@ public final class ChatSession {
 
     /** The full list of tool names (fixed). */
     public static List<String> toolNames() {
-        return List.of("list_pages", "describe_page", "list_runs", "run_hotspots", "run_stepup", "submit_report");
+        return List.of("list_pages", "describe_page", "list_runs", "run_hotspots", "run_stepup", "run_experiment", "set_target",
+                "submit_report");
     }
 
     /** One question: runs the agent until it answers, prints its replies, saves everything. */
     public Outcome ask(String question) {
         save("user", map("text", question));
-        reportTool.reset();
+        ledger.addTyped(question);
+        reportShown = false;
+        noFreshTest = false;
+        testedPages.clear();
+        submitCalled = false;
         String message = question;
+        String targetLine = null;
+        if (!toldTarget) { // once per session; set_target results tell the model about later changes
+            targetLine = "(DevBuddy's response-time target for this chat: " + target.describe() + ".)";
+            toldTarget = true;
+        }
         if (context != null) {
-            message = context + "\n\nThe person's new question: " + question;
+            message = context + (targetLine == null ? "" : "\n" + targetLine) + "\n\nThe person's new question: " + question;
             context = null;
+        } else if (targetLine != null) {
+            message = targetLine + "\n" + question;
         }
         RunConfig config = RunConfig.builder().setMaxLlmCalls(MAX_MODEL_CALLS).build();
         try {
             runner.runAsync(USER, session.id(), Content.fromParts(Part.fromText(message)), config)
                     .blockingForEach(this::onEvent);
+            if (!testedPages.isEmpty() && !submitCalled) { // one nudge, not a retry: the report keeps its two tries
+                save("check", map("kind", "nudge", "text", NUDGE));
+                runner.runAsync(USER, session.id(), Content.fromParts(Part.fromText(NUDGE)),
+                        RunConfig.builder().setMaxLlmCalls(Thresholds.MAX_MODEL_CALLS_PER_NUDGE).build()).blockingForEach(this::onEvent);
+            }
+            boolean unchecked = fallbackIfNeeded();
+            String reply = takePending();
+            if (reply != null) show(reply, true, unchecked);
             return Outcome.ANSWERED;
         } catch (RuntimeException e) {
+            boolean unchecked = fallbackIfNeeded();
+            String partial = takePending();
+            if (partial != null) show(partial, false, unchecked); // what the model said before it failed, checked, no retry
             if (find(e, LlmCallsLimitExceededException.class) != null) {
                 String line = "DevBuddy stopped: this question used its " + MAX_MODEL_CALLS + " model calls. Ask again, or ask something narrower.";
                 save("notice", map("text", line));
@@ -147,7 +305,7 @@ public final class ChatSession {
     static final String CHECK_PROMPT = "This is a connection check. Reply with the single word ok and do not call any tool.";
 
     /**
-     * {@code chat --check}: one minimal real model call through the same agent, instruction and six
+     * {@code chat --check}: one minimal real model call through the same agent, instruction and eight
      * tool declarations as a chat (no graph, no app, nothing saved). Null when it worked.
      */
     public static ModelErrors.Failure check(BaseLlm model, String modelName, Redact redact, PrintStream debug) {
@@ -158,6 +316,9 @@ public final class ChatSession {
         tools.add(new StepUpTool(noGraph, "http://127.0.0.1:1", null, budget, p -> false, (p, l) -> {
             throw new IllegalStateException("no test runs during a check");
         }, nowhere));
+        tools.add(new ExperimentTool(noGraph, new StepUps(), budget, p -> false, null, null, null, new Experiments(), new Target(),
+                nowhere));
+        tools.add(new SetTargetTool(new Target(), new StepUps(), p -> { }));
         tools.add(new ReportTool(new ReportValidator(noGraph), nowhere, (r, v, t) -> { }));
         List<String> bad = new ArrayList<>();
         for (AgentTool t : tools) bad.addAll(com.proofix.agent.tools.DeclarationRules.check(t.declaration().orElseThrow()));
@@ -188,10 +349,78 @@ public final class ChatSession {
             }
         });
         String t = text.toString().strip();
-        if (t.isEmpty()) return;
+        if (!t.isEmpty()) pending.add(t);
+    }
+
+    private String takePending() {
+        if (pending.isEmpty()) return null;
+        String all = String.join("\n\n", pending);
+        pending.clear();
+        return all;
+    }
+
+    /**
+     * The evidence guard for a free-text reply: numbers not backed by this chat's tool results get
+     * one correction request (when {@code mayRetry}); still unbacked, the reply is shown with a warning
+     * line. A suggested change without the untested or general-advice label gets a note. Every check
+     * is saved.
+     */
+    /** The one extra message after a turn with fresh tests and no submit_report (never shown to the person). */
+    public static final String NUDGE = "You ran tests in this turn but did not call submit_report. Call it now.";
+    /** The line before the model's reply when no checked report was shown. */
+    public static final String NOT_CHECKED = "Not checked as a report:";
+
+    /**
+     * When this turn ran fresh tests and no checked report was shown: prints DevBuddy's own results (the
+     * code's verdict and Experiment section) and saves that it did. True when it did.
+     */
+    private boolean fallbackIfNeeded() {
+        if (testedPages.isEmpty() || reportShown) return false;
+        List<String> verdicts = new ArrayList<>();
+        List<String> experimentLines = new ArrayList<>();
+        for (String page : testedPages) {
+            verdicts.add(validator.verdictLine(page));
+            experimentLines.addAll(validator.experimentLines(page));
+        }
+        String text = com.proofix.agent.report.ReportRenderer.fallback(verdicts, experimentLines);
         out.println();
-        out.println("DevBuddy> " + t);
-        save("agent", map("text", t));
+        out.print(text);
+        out.flush();
+        save("fallback", map("pages", new ArrayList<>(testedPages), "rendered", text));
+        return true;
+    }
+
+    private void show(String reply, boolean mayRetry) {
+        show(reply, mayRetry, false);
+    }
+
+    /** {@code unchecked}: no checked report was shown this turn, so the reply is labelled {@value #NOT_CHECKED}. */
+    private void show(String reply, boolean mayRetry, boolean unchecked) {
+        int attempt = 1;
+        List<String> bad = ReplyGuard.unbacked(reply, ledger, target.p95Ms());
+        if (!bad.isEmpty() && mayRetry) {
+            save("check", map("kind", "reply", "attempt", 1, "text", reply, "checked", NumberCheck.written(reply), "failed", bad,
+                    "action", "asked to correct"));
+            runner.runAsync(USER, session.id(), Content.fromParts(Part.fromText(ReplyGuard.correction(bad))),
+                    RunConfig.builder().setMaxLlmCalls(MAX_CORRECTION_CALLS).build()).blockingForEach(this::onEvent);
+            String again = takePending();
+            if (again != null) reply = again;
+            bad = ReplyGuard.unbacked(reply, ledger, target.p95Ms());
+            attempt = 2;
+        }
+        StringBuilder shown = new StringBuilder(ForPeople.round(reply)); // checked above as written, shown rounded
+        if (noFreshTest && !reportShown && testedPages.isEmpty() && !reply.toLowerCase(java.util.Locale.ROOT).contains(NO_FRESH_TEST.toLowerCase(java.util.Locale.ROOT))) {
+            shown.insert(0, NO_FRESH_TEST + " "); // no test ran: never a verdict
+        }
+        if (!bad.isEmpty()) shown.append('\n').append(ReplyGuard.WARNING_PREFIX).append(String.join(", ", bad));
+        boolean note = ReplyGuard.untestedSuggestion(reply);
+        if (note) shown.append('\n').append(ReplyGuard.UNTESTED_NOTE);
+        save("check", map("kind", "reply", "attempt", attempt, "text", reply, "checked", NumberCheck.written(reply), "failed", bad,
+                "action", bad.isEmpty() ? "shown" : "shown with a warning", "untestedNote", note));
+        out.println();
+        if (unchecked) out.println(NOT_CHECKED);
+        out.println("DevBuddy> " + ForPeople.plain(shown.toString())); // no Markdown marks on the console
+        save("agent", map("text", shown.toString())); // the text as the model wrote it (rounded)
     }
 
     private static <T extends Throwable> T find(Throwable t, Class<T> type) {
@@ -249,7 +478,7 @@ public final class ChatSession {
             if (line != null) s.append(line).append('\n');
         }
         String all = s.toString();
-        int max = 20_000;
+        int max = Thresholds.MAX_RESUME_CONTEXT_CHARS;
         return all.length() <= max ? all.strip() : "(Earlier in this chat, shortened.)\n" + all.substring(all.length() - max).strip();
     }
 
@@ -258,11 +487,16 @@ public final class ChatSession {
         for (Map<String, Object> e : chat.entries()) {
             switch (String.valueOf(e.get("type"))) {
                 case "user" -> out.println("you> " + e.get("text"));
-                case "agent" -> out.println("DevBuddy> " + e.get("text"));
+                case "agent" -> out.println("DevBuddy> " + ForPeople.plain(String.valueOf(e.get("text"))));
                 case "approval" -> out.println(e.get("question") + " " + e.get("answer"));
                 case "notice" -> out.println(e.get("text"));
+                case "fallback" -> {
+                    if (e.get("rendered") instanceof String text) out.print(text);
+                }
                 case "report" -> {
-                    if (e.get("report") instanceof Map<?, ?> m) {
+                    if (e.get("rendered") instanceof String text) {
+                        out.print(text); // exactly what was shown then
+                    } else if (e.get("report") instanceof Map<?, ?> m) {
                         @SuppressWarnings("unchecked")
                         Map<String, Object> args = (Map<String, Object>) m;
                         com.proofix.agent.report.Report r = com.proofix.agent.report.Report.parse(args, new ArrayList<>());

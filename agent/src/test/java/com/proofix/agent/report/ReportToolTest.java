@@ -51,20 +51,33 @@ class ReportToolTest {
     }
 
     @Test
-    void anUnknownReferenceIsSentBackOnceThenPrintedUnverified() {
+    void anUnknownReferenceIsSentBackOnceThenItsClaimIsRemoved() {
         Map<String, Object> first = tool.invoke(withUnknownRef());
         assertEquals(false, first.get("accepted"));
-        assertEquals(List.of("run 20990101-000000-000000 is not a saved run"), first.get("problems"));
+        assertEquals(List.of("evidence[0]: run 20990101-000000-000000 is not a saved run"), first.get("problems"));
         assertEquals(List.of(), printed, "nothing shown yet");
         assertEquals("", out.toString(StandardCharsets.UTF_8));
 
         Map<String, Object> second = tool.invoke(withUnknownRef());
         assertEquals(true, second.get("accepted"));
+        assertEquals(true, second.get("verified"), "the failing claim was removed cleanly: no UNVERIFIED banner");
+        assertEquals(List.of("evidence[0]: run 20990101-000000-000000 is not a saved run"), second.get("removedClaims"));
+        assertEquals(List.of("healthy true"), printed);
+        String o = out.toString(StandardCharsets.UTF_8).replace("\r\n", "\n");
+        assertTrue(o.contains("Evidence\n  - Removed: a claim not backed by measurements.\n  Not established by the measurements.\n"), o);
+        assertFalse(o.contains("UNVERIFIED"), o);
+        assertFalse(o.contains("Average 420 ms."), o);
+    }
+
+    @Test
+    void aShapeProblemLeftOnTheLastTryKeepsTheUnverifiedBanner() {
+        Map<String, Object> a = Reports.healthy();
+        a.remove("limits");
+        tool.invoke(a);
+        Map<String, Object> second = tool.invoke(a);
         assertEquals(false, second.get("verified"));
-        assertEquals(List.of("healthy false"), printed);
-        assertTrue(out.toString(StandardCharsets.UTF_8).contains(
-                "UNVERIFIED: some evidence references could not be found on the map or in the saved runs:\n"
-                        + "  ! run 20990101-000000-000000 is not a saved run\n"), out.toString(StandardCharsets.UTF_8));
+        assertTrue(out.toString(StandardCharsets.UTF_8).contains("UNVERIFIED: some evidence references could not be found"));
+        assertTrue(out.toString(StandardCharsets.UTF_8).contains("  ! limits needs at least one entry"));
     }
 
     @Test

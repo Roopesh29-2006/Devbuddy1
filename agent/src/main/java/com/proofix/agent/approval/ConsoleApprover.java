@@ -20,7 +20,7 @@ public final class ConsoleApprover implements Approver {
     }
 
     @Override
-    public boolean approve(Proposal proposal) {
+    public boolean approve(Ask proposal) {
         for (int attempt = 0; attempt < 3; attempt++) {
             out.print(attempt == 0 ? proposal.question() : "Please answer y or n: ");
             out.flush();

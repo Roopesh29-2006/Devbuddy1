@@ -105,11 +105,16 @@ class ModelErrorsTest {
     private void assertStops(ScriptedLlm model, int code, String line) throws Exception {
         assertEquals(code, chat(model), stdout());
         String full = line + ChatSession.savedSuffix(chatId());
-        assertTrue(stdout().endsWith("you> " + full + "\n"), stdout());
+        assertTrue(withoutRetryLines(stdout()).endsWith("you> " + full + "\n"), stdout());
         assertFalse(stdout().contains("Chat saved:"), "no second prompt or closing line after a failure");
         assertEquals("notice", lastEntry().get("type"));
         assertEquals(full, lastEntry().get("text"));
         assertNoKey();
+    }
+
+    /** The retry lines ("Gemini is busy, retrying in 2 s (attempt 1 of 3)...") removed. */
+    static String withoutRetryLines(String s) {
+        return s.replaceAll("Gemini is busy, retrying in \\d+ s \\(attempt \\d of 3\\)\\.\\.\\.\n", "");
     }
 
     private void assertNoKey() throws Exception {
@@ -142,7 +147,7 @@ class ModelErrorsTest {
     @Test
     void anUnknownModelExitsTwoAndSuggestsAnother() throws Exception {
         assertStops(failing(() -> new ClientException(404, "NOT_FOUND", "models/gemini-9 is not found"), 1), 2,
-                "Gemini has no model gemini-2.5-flash for this key (HTTP 404 NOT_FOUND); try --model gemini-flash-latest");
+                "Gemini has no model gemini-2.5-flash for this key (HTTP 404 NOT_FOUND); try --model gemini-flash-latest or --model gemini-flash-lite-latest");
     }
 
     @Test
@@ -192,7 +197,7 @@ class ModelErrorsTest {
     void checkMakesOneCallWithAllSixToolsAndSaysOk() throws Exception {
         ScriptedLlm model = new ScriptedLlm().reply("ok");
         assertEquals(ChatMain.OK, run(model, "", "--check"));
-        assertEquals("Gemini key, model gemini-2.5-flash and DevBuddy's 6 tools: OK\n", stdout());
+        assertEquals("Gemini key, model gemini-2.5-flash and DevBuddy's 8 tools: OK\n", stdout());
         assertEquals(1, model.requests.size());
         assertEquals(ChatSession.toolNames().stream().sorted().toList(),
                 model.requests.get(0).tools().keySet().stream().sorted().toList());
@@ -205,7 +210,7 @@ class ModelErrorsTest {
     void checkNamesTheModelAndAcceptsAGraph() throws Exception {
         assertEquals(ChatMain.OK, run(new ScriptedLlm().reply("ok"), "", "--check", "--model", "gemini-flash-latest",
                 "--graph", graph.toString()));
-        assertEquals("Gemini key, model gemini-flash-latest and DevBuddy's 6 tools: OK\n", stdout());
+        assertEquals("Gemini key, model gemini-flash-latest and DevBuddy's 8 tools: OK\n", stdout());
     }
 
     @Test
@@ -220,7 +225,7 @@ class ModelErrorsTest {
                 new Case(() -> new ClientException(403, "PERMISSION_DENIED", "no"), 1, 2,
                         "Gemini rejected the key in GOOGLE_API_KEY (HTTP 403 PERMISSION_DENIED: no)"),
                 new Case(() -> new ClientException(404, "NOT_FOUND", "no"), 1, 2,
-                        "Gemini has no model gemini-2.5-flash for this key (HTTP 404 NOT_FOUND); try --model gemini-flash-latest"),
+                        "Gemini has no model gemini-2.5-flash for this key (HTTP 404 NOT_FOUND); try --model gemini-flash-latest or --model gemini-flash-lite-latest"),
                 new Case(() -> new ClientException(400, "INVALID_ARGUMENT", "bad schema"), 1, 1,
                         "Gemini refused the request (HTTP 400 INVALID_ARGUMENT): bad schema (ClientException)"),
                 new Case(() -> new ClientException(429, "RESOURCE_EXHAUSTED", "quota"), 4, 5, "Gemini is rate-limiting your key"),
@@ -228,7 +233,8 @@ class ModelErrorsTest {
                         "Gemini is not answering right now (server errors) (HTTP 503 UNAVAILABLE)"));
         for (Case c : cases) {
             assertEquals(c.code(), run(failing(c.error(), c.times()), "", "--check"), c.line());
-            assertEquals(c.line() + "\n", stdout());
+            assertEquals(c.line() + "\n", withoutRetryLines(stdout()));
+            assertEquals(c.times() == 4 ? 3 : 0, stdout().split("Gemini is busy, retrying", -1).length - 1, stdout());
             assertNoKey();
         }
     }

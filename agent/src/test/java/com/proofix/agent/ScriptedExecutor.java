@@ -28,6 +28,8 @@ public final class ScriptedExecutor implements StepUpExecutor {
     /** Extra clock time per level beyond its planned duration. */
     public Duration levelOverrun = Duration.ZERO;
     public final List<StepUpRun.Prepared> runs = new ArrayList<>();
+    /** Called after each level with (users, runId), e.g. to put a mapped run on the map. */
+    public java.util.function.BiConsumer<Integer, String> onLevel = (u, id) -> { };
 
     public ScriptedExecutor(FakeClock clock, IntFunction<LoadGenerator.Result> level) {
         this.clock = clock;
@@ -80,6 +82,7 @@ public final class ScriptedExecutor implements StepUpExecutor {
             folders.add(f);
             ids.add(folder + "-" + f);
             notMapped.add(null);
+            onLevel.accept(users, folder + "-" + f);
             listener.levelDone(l, f, folder + "-" + f, null);
             stop = StepUp.earlyStop(measured, r.levels());
             if (stop != null) break;

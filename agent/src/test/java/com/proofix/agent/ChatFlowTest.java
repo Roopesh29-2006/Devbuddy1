@@ -53,7 +53,18 @@ class ChatFlowTest {
         paths = new AngioPaths(tmp.resolve("data"));
         clock = new FakeClock();
         executor = ScriptedExecutor.healthy(clock);
+        executor.onLevel = (users, id) -> { // a fresh step-up's levels land on the map, with the saved run's numbers
+            try {
+                TestMap.addRun(graph, TestMap.freshLevel(id, users));
+            } catch (Exception e) {
+                throw new IllegalStateException(e);
+            }
+        };
     }
+
+    /** The top level of the chat's first step-up up to 50 users, and up to 25. */
+    static final String FRESH_50 = "20261126-201501-abcdef-users-050";
+    static final String FRESH_25 = "20261126-201501-abcdef-users-025";
 
     private int chat(ScriptedLlm model, String typed, String... extra) {
         out = new ByteArrayOutputStream();
@@ -92,20 +103,21 @@ class ChatFlowTest {
         return entries().stream().map(e -> e.get("type")).toList();
     }
 
-    static Map<String, Object> ref(String metric) {
-        return Map.of("runId", TestMap.RUN, "metric", metric);
+    static Map<String, Object> healthyReport() {
+        return healthyReport(FRESH_50);
     }
 
-    static Map<String, Object> healthyReport() {
+    static Map<String, Object> healthyReport(String run) {
+        java.util.function.Function<String, Map<String, Object>> ref = metric -> Map.of("runId", run, "metric", metric);
         Map<String, Object> a = new HashMap<>();
         a.put("shape", "healthy");
         a.put("page", "POST /checkout");
-        a.put("verdict", Map.of("text", "No problem found up to 50 users.", "evidence", List.of(ref("users"))));
-        a.put("whyItHoldsUp", List.of(Map.of("text", "0 errors at 50 users.", "evidence", List.of(ref("errors")))));
-        a.put("evidence", List.of(Map.of("text", "Average 420 ms.", "evidence", List.of(ref("avgMs")))));
+        a.put("verdict", Map.of("text", "No problem found up to 50 users.", "evidence", List.of(ref.apply("users"))));
+        a.put("whyItHoldsUp", List.of(Map.of("text", "0 errors at 50 users.", "evidence", List.of(ref.apply("errors")))));
+        a.put("evidence", List.of(Map.of("text", "Average 420 ms.", "evidence", List.of(ref.apply("avgMs")))));
         a.put("limits", List.of("not tested above 50 users"));
         a.put("watchOuts", List.of(Map.of("text", "The connection pool wait is the largest share.",
-                "evidence", List.of(Map.of("runId", TestMap.RUN, "metric", "selfShare", "node", TestMap.POOL)))));
+                "evidence", List.of(Map.of("runId", run, "metric", "selfShare", "node", TestMap.POOL)))));
         return a;
     }
 
@@ -132,8 +144,8 @@ class ChatFlowTest {
         assertEquals(1, executor.calls());
         assertEquals(0, model.left());
 
-        assertEquals(List.of("user", "tool_call", "tool_result", "tool_call", "approval", "tool_result", "tool_call", "report",
-                "tool_result", "agent", "user", "agent"), types());
+        assertEquals(List.of("user", "tool_call", "tool_result", "tool_call", "approval", "tool_result", "tool_call", "check",
+                "report", "tool_result", "check", "agent", "user", "check", "agent"), types());
         Map<String, Object> approval = entries().get(4);
         assertEquals("y", approval.get("answer"));
 
@@ -147,16 +159,31 @@ class ChatFlowTest {
     }
 
     @Test
+    void aReportWithoutAFreshStepUpIsRefusedAndTheReplySaysNoVerdict() throws Exception {
+        ScriptedLlm model = new ScriptedLlm()
+                .call("list_runs", Map.of("page", "POST /checkout"))
+                .call("submit_report", healthyReport(TestMap.RUN))
+                .reply("The last saved test, on 2026-11-25 10:15, is history only.");
+        assertEquals(ChatMain.OK, chat(model, "Can checkout handle 50 shoppers?\n\n"));
+        String o = output();
+        assertFalse(o.contains("No problem found"), "no report: " + o);
+        assertTrue(o.contains("DevBuddy> " + ChatSession.NO_FRESH_TEST + " The last saved test, on 2026-11-25 10:15, is history only.\n"), o);
+        String refusal = new ObjectMapper().writeValueAsString(ScriptedLlm.lastToolResult(model.requests.get(2)));
+        assertTrue(refusal.contains(com.proofix.agent.report.ReportValidator.FRESH_FIRST), refusal);
+        assertFalse(o.contains("Warning:"), "a date is not a measurement: " + o);
+    }
+
+    @Test
     void aDeclinedTestIsNotRunAndTheAgentContinues() throws Exception {
         ScriptedLlm model = new ScriptedLlm()
                 .call("run_stepup", Map.of("page", "POST /checkout", "levels", List.of(10, 100), "secondsPerLevel", 30))
-                .reply("Without that test I can only say what the saved run at 50 users shows.");
+                .reply("Without that test I can only say what the saved run shows.");
         assertEquals(ChatMain.OK, chat(model, "Can checkout handle 100 shoppers?\nn\n\n"));
         assertEquals(0, executor.calls());
         String lastResult = new ObjectMapper().writeValueAsString(
                 ScriptedLlm.lastToolResult(model.requests.get(model.requests.size() - 1)));
         assertTrue(lastResult.contains("\"approved\":false"), lastResult);
-        assertTrue(output().contains("DevBuddy> Without that test"), output());
+        assertTrue(output().contains("DevBuddy> " + ChatSession.NO_FRESH_TEST + " Without that test"), output());
         assertTrue(types().contains("approval"));
         assertEquals("n", entries().stream().filter(e -> "approval".equals(e.get("type"))).findFirst().orElseThrow().get("answer"));
     }
@@ -209,7 +236,7 @@ class ChatFlowTest {
     void aSavedChatListsAndResumesWithItsBudgetAndHoldsNoKeyOrPath() throws Exception {
         ScriptedLlm first = new ScriptedLlm()
                 .call("run_stepup", Map.of("page", "POST /checkout", "levels", List.of(10, 25), "secondsPerLevel", 20))
-                .call("submit_report", healthyReport())
+                .call("submit_report", healthyReport(FRESH_25))
                 .reply("Done for now.");
         chat(first, "Can checkout handle 25 shoppers? My notes are in C:\\Users\\arun\\notes.txt\ny\n\n");
         Path file = onlyChatFile();
@@ -224,7 +251,7 @@ class ChatFlowTest {
         assertEquals(List.of(), ToolResultsAreSafeTest.leaks(saved.replace("[path removed]", ""), tmp));
 
         assertEquals(ChatMain.OK, chat(new ScriptedLlm(), "", "--list"));
-        assertTrue(output().startsWith(id + "  2026-11-26T20:15:00Z  1 test   \"Can checkout handle 25 shoppers?"), output());
+        assertTrue(output().startsWith(id + "  2026-11-26 20:15 (UTC)  1 test   \"Can checkout handle 25 shoppers?"), output());
 
         ScriptedLlm second = new ScriptedLlm().reply("At 25 users the average was 14 ms.");
         assertEquals(ChatMain.OK, chat(second, "What did we find?\n\n", "--resume", id));

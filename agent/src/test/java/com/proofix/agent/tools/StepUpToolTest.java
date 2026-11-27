@@ -32,7 +32,7 @@ class StepUpToolTest {
     private Path graph;
     private final FakeClock clock = new FakeClock();
     private final ByteArrayOutputStream progress = new ByteArrayOutputStream();
-    private final List<Approver.Proposal> asked = new ArrayList<>();
+    private final List<Approver.Ask> asked = new ArrayList<>();
     private Budget budget;
     private ScriptedExecutor executor;
 

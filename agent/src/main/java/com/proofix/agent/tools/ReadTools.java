@@ -1,6 +1,9 @@
 package com.proofix.agent.tools;
 
 import com.google.genai.types.Type;
+import com.proofix.agent.findings.Finding;
+import com.proofix.agent.findings.Findings;
+import com.proofix.agent.text.ForPeople;
 import com.proofix.runner.graph.store.GraphQueries;
 import com.proofix.runner.graph.store.GraphStore;
 import com.proofix.runner.graph.store.RunQueries;
@@ -24,19 +27,29 @@ import java.util.TreeSet;
 public final class ReadTools {
     private ReadTools() {}
 
-    static final int MAX_STEPS = 60;
-    static final int MAX_RUNS = 30;
-    static final int MAX_HOTSPOTS = 12;
+    static final int MAX_STEPS = com.proofix.agent.Thresholds.MAX_STEPS_SHOWN;
+    static final int MAX_RUNS = com.proofix.agent.Thresholds.MAX_RUNS_SHOWN;
+    static final int MAX_HOTSPOTS = com.proofix.agent.Thresholds.MAX_HOTSPOTS_SHOWN;
 
+    /** Without a chat (chat --check, tests): every saved run is history. */
     public static List<AgentTool> all(Path graph) {
-        return List.of(new ListPages(graph), new DescribePage(graph), new ListRuns(graph), new RunHotspots(graph));
+        return all(graph, new ChatRuns());
     }
+
+    /** {@code runs}: the runs this chat made; every other saved run is marked as history. */
+    public static List<AgentTool> all(Path graph, ChatRuns runs) {
+        return List.of(new ListPages(graph), new DescribePage(graph), new ListRuns(graph, runs), new RunHotspots(graph, runs));
+    }
+
+    /** The note on results that hold runs from earlier chats. */
+    public static final String HISTORY_NOTE = "Runs with fromThisChat false are history from earlier chats: you may mention them "
+            + "with their date, never as evidence. Before any verdict, run a fresh step-up in this chat (run_stepup).";
 
     static ToolException graphError(GraphStore.GraphStoreException e) {
         return new ToolException("the code map could not be read (" + e.getMessage() + ")");
     }
 
-    /** The resolved pages on the map: "POST /checkout" -> node key. */
+    /** The resolved pages on the map: "POST /orders" -> node key. */
     static Map<String, String> pageKeys(Path graph) throws ToolException {
         try {
             Map<String, String> out = new LinkedHashMap<>();
@@ -63,7 +76,7 @@ public final class ReadTools {
 
         ListPages(Path graph) {
             super("list_pages", "Lists the pages (HTTP endpoints) on the code map, each with the step that handles it. "
-                    + "Use the page text exactly as shown (for example \"POST /checkout\") in the other tools.");
+                    + "Use the page text exactly as shown (for example \"POST /orders\") in the other tools.");
             this.graph = graph;
         }
 
@@ -121,7 +134,7 @@ public final class ReadTools {
 
         @Override
         public List<Param> params() {
-            return List.of(Param.of("page", Type.Known.STRING, "The page, for example \"POST /checkout\".", true));
+            return List.of(Param.of("page", Type.Known.STRING, "The page, for example \"POST /orders\".", true));
         }
 
         @Override
@@ -213,16 +226,19 @@ public final class ReadTools {
 
     static final class ListRuns extends AgentTool {
         private final Path graph;
+        private final ChatRuns chatRuns;
 
-        ListRuns(Path graph) {
+        ListRuns(Path graph, ChatRuns chatRuns) {
             super("list_runs", "Lists saved load test runs on the map, newest last: page, users, average and slowest-5% "
-                    + "times, rate-limited answers and how many requests were traced. Optionally only for one page.");
+                    + "times, rate-limited answers and how many requests were traced, each with its test session (one "
+                    + "step-up), its date and fromThisChat. Runs from earlier chats are history only. Optionally only for one page.");
             this.graph = graph;
+            this.chatRuns = chatRuns;
         }
 
         @Override
         public List<Param> params() {
-            return List.of(Param.of("page", Type.Known.STRING, "Only runs of this page, for example \"POST /checkout\". "
+            return List.of(Param.of("page", Type.Known.STRING, "Only runs of this page, for example \"POST /orders\". "
                     + "Leave out for every page.", false));
         }
 
@@ -240,13 +256,18 @@ public final class ReadTools {
             for (Object o : runs) {
                 Map<?, ?> r = (Map<?, ?>) o;
                 if (page != null && !page.toString().equals(r.get("endpoint"))) continue;
-                out.add(run(r));
+                Map<String, Object> e = run(r);
+                e.put("session", ChatRuns.session((String) r.get("id")));
+                if (r.get("startedAt") instanceof String at) e.put("date", ForPeople.localTime(at, chatRuns.zone()));
+                e.put("fromThisChat", chatRuns.fromThisChat((String) r.get("id")));
+                out.add(e);
             }
             Map<String, Object> answer = new LinkedHashMap<>();
             int older = Math.max(0, out.size() - MAX_RUNS);
             answer.put("runs", older > 0 ? out.subList(older, out.size()) : out);
             if (older > 0) answer.put("olderRunsNotShown", older);
             if (out.isEmpty()) answer.put("note", "no saved runs" + (page == null ? "" : " for " + page) + " yet");
+            else if (out.stream().anyMatch(e -> Boolean.FALSE.equals(e.get("fromThisChat")))) answer.put("historyNote", HISTORY_NOTE);
             return answer;
         }
 
@@ -270,13 +291,16 @@ public final class ReadTools {
 
     static final class RunHotspots extends AgentTool {
         private final Path graph;
+        private final ChatRuns chatRuns;
 
-        RunHotspots(Path graph) {
+        RunHotspots(Path graph, ChatRuns chatRuns) {
             super("run_hotspots", "Shows where the time went in one saved run: per step, database and connection pool its "
                     + "calls per request, own and total ms per request and share of the time (selfShare), the wait for a "
-                    + "database connection, the page's own time and the share nothing could explain. The field names are "
-                    + "the metric names to cite as evidence.");
+                    + "database connection, the page's own time and the share nothing could explain, and DevBuddy's findings "
+                    + "(known problem patterns, each with its role: possible cause, symptom or limit). The field names are "
+                    + "the metric names to cite as evidence. A run from an earlier chat (fromThisChat false) is history only.");
             this.graph = graph;
+            this.chatRuns = chatRuns;
         }
 
         @Override
@@ -305,6 +329,11 @@ public final class ReadTools {
             Map<String, Object> out = new LinkedHashMap<>();
             out.put("runId", runId);
             out.put("page", answer.get("endpoint"));
+            out.put("session", ChatRuns.session(runId));
+            if (run.get("startedAt") instanceof String at) out.put("date", ForPeople.localTime(at, chatRuns.zone()));
+            boolean ours = chatRuns.fromThisChat(runId);
+            out.put("fromThisChat", ours);
+            if (!ours) out.put("historyNote", HISTORY_NOTE);
             for (String k : List.of("users", "requests", "avgMs", "p95Ms", "errors", "rateLimited", "tracedRequests",
                     "sampleRatio", "unmatchedShare", "poolSize")) {
                 out.put(k, run.get(k));
@@ -351,6 +380,7 @@ public final class ReadTools {
             out.put("poolWait", poolWait);
             out.put("observedDatabases", ((List<?>) answer.get("observedDatastores")).stream().map(Names::database).toList());
             out.put("unexplainedShare", run.get("unmatchedShare"));
+            out.put("findings", Finding.json(Findings.from(answer)));
             return out;
         }
     }

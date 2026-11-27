@@ -9,9 +9,16 @@ import java.time.ZoneOffset;
 /** A clock tests move by hand: nothing ever waits on it. */
 public final class FakeClock extends Clock {
     private Instant now;
+    private final ZoneId zone;
 
     public FakeClock(Instant start) {
+        this(start, ZoneOffset.UTC);
+    }
+
+    /** A clock whose zone is {@code zone} (the person's local time zone). */
+    public FakeClock(Instant start, ZoneId zone) {
         this.now = start;
+        this.zone = zone;
     }
 
     public FakeClock() {
@@ -29,7 +36,7 @@ public final class FakeClock extends Clock {
 
     @Override
     public ZoneId getZone() {
-        return ZoneOffset.UTC;
+        return zone;
     }
 
     @Override

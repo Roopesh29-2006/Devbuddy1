@@ -1,4 +1,4 @@
-# DevBuddy agent — `chat` (Build 2B-2a)
+# DevBuddy agent — `chat` (Builds 2B-2a, 2B-2b-1, 2B-2b-2, 2B-2b-3)
 
 Ask a question about your app in plain words ("Can checkout handle 100 shoppers?") and DevBuddy
 answers with measured numbers. It reads the code map and saved test runs freely, asks you before
@@ -7,17 +7,18 @@ every load test, and ends with a report in one of two shapes.
 ```
 agent\mvnw.cmd -f agent\pom.xml package        (after runner\mvnw.cmd -f runner\pom.xml install)
 java -jar agent\target\devbuddy-agent.jar chat --check [--model <name>]
-java -jar agent\target\devbuddy-agent.jar chat --graph <g.rl> --base-url <url> [--body-file <f>] [--model <name>]
-java -jar agent\target\devbuddy-agent.jar chat --resume <id> --graph <g.rl> --base-url <url> [--body-file <f>] [--model <name>]
+java -jar agent\target\devbuddy-agent.jar chat --graph <g.rl> --base-url <url> [--body-file <f>] [--model <name>] [--target-p95-ms <n>]
+        [--app-start "<command>" [--app-ready-path </path>] [--app-ready-log "<text>"] [--app-ready-timeout-s <n>]]
+java -jar agent\target\devbuddy-agent.jar chat --resume <id> --graph <g.rl> --base-url <url> [--body-file <f>] [--model <name>] [--target-p95-ms <n>]
 java -jar agent\target\devbuddy-agent.jar chat --list
 ```
 
 **Run `chat --check` first, right after setting `GOOGLE_API_KEY`** (see "The API key" below).
-- It makes one minimal real Gemini call: the agent's instruction, all six tool declarations and
+- It makes one minimal real Gemini call: the agent's instruction, all eight tool declarations and
   "reply ok". No graph or app is needed (`--graph` is accepted and ignored), and nothing is saved.
 - Before the call it checks every declaration against Gemini's rules locally (`DeclarationRules`).
 - On success it prints exactly one line:
-  `Gemini key, model gemini-2.5-flash and DevBuddy's 6 tools: OK`.
+  `Gemini key, model gemini-2.5-flash and DevBuddy's 8 tools: OK`.
 - On failure it prints the same plain line and exits with the same code as a chat (see "When
   Gemini fails"). The key is never printed.
 
@@ -30,6 +31,141 @@ to stderr. Every message is passed through `Redact`, so the key and absolute pat
 - `--body-file` (at most 64 KB): sent as the JSON body to every page that is not a GET (one body
   per chat in this build).
 - `--model`: the Gemini model. Without it, `DEVBUDDY_MODEL`, else **`gemini-2.5-flash`**.
+- `--target-p95-ms <n>` (50-60000): the response-time target, "slowest 5% under n ms". Default
+  **1000**. Saved in the chat file; `--resume` uses the saved one unless this option is given again.
+- `--app-start "<command>"`: DevBuddy starts your app itself and stops it when the chat ends (see
+  "DevBuddy starts your app" below). Without it nothing changes: you start the app, and experiments
+  are unavailable. `--app-ready-path` (default `/`), `--app-ready-log "<text>"` and
+  `--app-ready-timeout-s` (5-600, default 120) say when the app counts as ready.
+
+## Fresh tests only (2B-2b-2)
+
+Every chat runs its own step-up of a page before any verdict or report about that page. Runs from
+earlier chats are **history**:
+- `list_runs` and `run_hotspots` mark every run with its `session` (the step-up it belongs to: the
+  run id without `-users-NNN`), its local `date` and `fromThisChat` (true only for runs of this
+  chat's `run_stepup` and `run_experiment` results, also after `--resume`), plus a `historyNote`.
+- Numbers of runs from earlier chats are not in the ledger, so they never back a reply or a report.
+- `submit_report` before any step-up of its page in this chat is refused: `Run a fresh step-up first
+  (run_stepup); saved runs from earlier chats are history only.` (not a failed try).
+- A claim citing a run of an earlier chat fails like an unbacked claim (one retry, then removed). So
+  does a claim citing runs of two test sessions, except an experiment's baseline and experiment.
+- The verdict line uses this chat's latest step-up of the page; an experiment's step-up never
+  replaces it (the verdict is about the app as configured).
+- When the person declines the test (or a report is refused for want of one) and no report is shown,
+  the reply starts with `No fresh test, so no verdict.`; the last saved test may be mentioned only as
+  history with its date.
+
+## DevBuddy starts your app (`--app-start`)
+
+- **Before anything is created**, the base URL's port must be free (a connect attempt); otherwise:
+  `chat: the port of 127.0.0.1:8080 is already in use; stop that process first (or leave out
+  --app-start and start your app yourself). Nothing was started.` (exit 6).
+- At chat start: `DevBuddy will start your app with your --app-start command and stop it when this
+  chat ends.`, then `Starting your app...` and `Your app is ready (23 s).` Ready means any HTTP
+  answer from base URL + `--app-ready-path`, and (with `--app-ready-log`) a line of the app's output
+  containing that text. It is polled every 0.5 s until the timeout. If the app exits or is not ready
+  in time, the chat says why and stops (exit 6).
+- **The command** is split into words like a simple shell command (double quotes group words,
+  backslashes stay), and no shell runs it, so pipes and redirections don't work. It runs as your user,
+  from the current folder. **Placeholders**: `{pool_size}` is filled by DevBuddy for every start (the
+  current pool size for normal starts and the restore, the experiment's value for the experiment).
+- **Environment**: DevBuddy's own minus `GOOGLE_API_KEY`, `GEMINI_API_KEY` and every variable whose
+  name contains KEY, SECRET, TOKEN or PASSWORD (any case): the app never sees them.
+- **Output** goes to `<DevBuddy data folder>\apps\<chat id>-app.log` (not the repo, not the chat
+  file). The chat shows only the start, ready and stop lines.
+- **Stop**: at the end of the chat, after a failed question, and on Ctrl+C (a shutdown hook), with
+  `Stopped your app.` The innermost processes (the server itself) are ended first, then the start
+  command gets 20 s to clean up and exit by itself (start-demo then stops its Postgres container),
+  then whatever is left is ended. Windows' console host is never ended first. Ctrl+C during an
+  experiment stops the app with the experiment's value and says so; nothing was changed on disk.
+- The chat file records only `app start command: set`, never the command, so `--resume` needs
+  `--app-start` again.
+
+**For the demo** (port 8080 and 55432 free; start-demo builds missing jars first, so give it time):
+
+```
+$g = "$env:LOCALAPPDATA\DevBuddy\graphs\quickcart-demo.rl"
+java -jar agent\target\devbuddy-agent.jar chat --graph $g --base-url http://127.0.0.1:8080 `
+    --body-file $env:LOCALAPPDATA\DevBuddy\body.json --model gemini-flash-lite-latest `
+    --app-start "powershell -ExecutionPolicy Bypass -File tools\angio\start-demo.ps1 -Graph $g -Db postgres -Sample 0.1 -PoolSize {pool_size}" `
+    --app-ready-log "demo data:" --app-ready-timeout-s 300
+```
+
+`-PoolSize {pool_size}` hands the pool size to start-demo as an app argument for that start only.
+DevBuddy does not use the environment variable here, because start-demo sees a pool variable as
+`poolEnvOverride` and the runs would then record the pool size as unknown.
+
+## Setting experiments (`run_experiment`)
+
+The agent can test its own guess: "too few connections" or "too much work per request"?
+
+**Allowed settings** (`settings.Settings`, owned by our code; tool names and texts stay neutral):
+
+| Setting | Measurable | How it reaches the app | Current value | Allowed |
+|---|---|---|---|---|
+| `database connection pool size` | yes | the `{pool_size}` placeholder of `--app-start`; else, for a HikariCP pool, `SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE` for the experiment's start only; else refused: `DevBuddy does not know how to set the pool size for this app; add {pool_size} to your --app-start command.` | the map's pool size, else 10 (and the result says it was assumed) | 1..100 and at most 5x the current value |
+| `request thread count` | no: `DevBuddy does not measure the server's request queue yet.` | | | |
+| `request timeouts` | no: `timeouts change errors, not speed; DevBuddy cannot compare them yet.` | | | |
+
+**`run_experiment(page, setting, value)`**, in this order, all in code:
+1. Checks: DevBuddy started the app; the setting is on the list and measurable (otherwise its
+   reason, which the agent relays); the value is allowed; the page has a fresh step-up in this chat
+   (the **baseline**: its exact levels and seconds per level); the budget fits. The experiment costs
+   one test and its measured time; restarts are shown but not counted.
+2. Approval, every time: `Restart your app with database connection pool size = 50 (now 10), re-run
+   the same test (25, 50 users, 20 s each, about 56 s), then restart it back to 10? [y/n]`. A no costs
+   nothing.
+3. Restart with the value and wait until ready. An app that does not start with it is restored and
+   reported as a result (`the app did not start with database connection pool size = 50`).
+4. The same step-up, progress lines starting with `Experiment:`.
+5. **Always** (finally): restart with the value from before, `Restored database connection pool size
+   = 10, app is ready.` If that fails, one loud line: `!!! DevBuddy could not restart your app with
+   ... Start it yourself the way you normally do, then continue the chat.`, and no more experiments.
+6. Baseline vs experiment (`experiment.Comparison`), per level, from the runs' hotspots: average ms,
+   the wait for a connection (ms per request and share), database ms per request, everything else.
+   Classified at the highest level both reached (thresholds in `Thresholds`):
+
+| Classification | When |
+|---|---|
+| INCONCLUSIVE | either run has no traced data at that level, or an error share >= 1% |
+| NO_EFFECT (the pool is not the bottleneck) | the wait was already < 10% of the time, or fell by < 50% |
+| QUEUE_MOVED (the work per request is the cause) | the wait fell by >= 50% and database time per request rose by >= 25% |
+| CAPACITY (a bigger pool helps) | the wait fell by >= 50%, the average by >= 20%, and database time rose by < 25% |
+| INCONCLUSIVE | otherwise |
+
+The summary is code-written from the runs' numbers and always tells both sides, rounded for people:
+the setting and its two values, the slowest 5% at the compared level before -> after ("improved",
+"made ... worse" or "barely changed") and where it stands against the target after, database time
+per request before -> after, and the connection wait's share before -> after. For example
+(QUEUE_MOVED, the 27 Nov numbers): `A bigger pool (50 instead of 10) improved the slowest 5% at 100
+users from 883 to 669 ms, still above your 500 ms target. Database time per request rose from 75 to
+210 ms and the connection wait fell from 62% to 0% of the time, so the wait moved into the database.
+More connections do not remove the work per request.` CAPACITY ends "so requests were waiting for
+too few connections.", NO_EFFECT "so the pool is not the bottleneck.", and INCONCLUSIVE starts with
+its reason. The result holds both runs' ids, the per-level comparison, the classification, the
+summary, `restored` and the budget.
+
+**Findings:** an experiment adds an `EXPERIMENT` finding about the pool (its evidence: the pool's wait
+in both runs): CAPACITY "possible cause"; QUEUE_MOVED "not the cause (tested)" (the run's own
+MANY_DB_CALLS stays the possible cause); NO_EFFECT "not the bottleneck (tested)".
+
+## The response-time target (our code decides "can handle")
+
+Every step-up level is judged against the target **by our code**, never by the model:
+- a level `meetsTarget` when it answered requests, its p95 is under the target, and its error share
+  is below the runner's 1% breaking threshold (errors count, but never decide on their own); a level
+  whose every request was rate-limited is not measurable (`null`);
+- `meetsTargetUpToUsers` counts up from the lowest level and stops at the first miss (null when the
+  first level misses);
+- the verdict line, e.g. `Meets the target (slowest 5% under 1000 ms) up to 50 users; not at 100
+  (1137 ms).`, also `... at every level tested, up to 100 users.`, `Does not meet the target (...)
+  at any level tested; at 10 users: 1290 ms.`, and `No verdict against the target (...): no
+  step-up test of POST /checkout ran in this chat.`
+
+When the person states a target in the chat ("my target is 500 ms"), the model calls `set_target`;
+the new value is used from then on and saved (`target` in the chat file, plus a `target` entry).
+The model is told the target once at the start of each session.
 
 ## Data notice
 
@@ -74,10 +210,35 @@ Each tool returns small JSON and wraps the runner's tested code.
 |---|---|---|---|
 | `list_pages` | no | `GraphQueries.pages` | each page, its id and the step that handles it |
 | `describe_page(page)` | no | `GraphQueries.ask trace` + `pools` | the steps, databases, connection pools, outside services and settings, with certainty |
-| `list_runs(page?)` | no | `RunQueries.runs` | saved runs: page, users, avgMs, p95Ms, rateLimited, traced requests |
-| `run_hotspots(runId)` | no | `RunQueries.hotspots` | per step, database and pool: calls, own and total ms per request, selfShare; the pool wait; the page's own time; the unexplained share |
-| `run_stepup(page, levels, secondsPerLevel)` | **every time** | `angio.StepUpRun` | per level: users, avgMs, p95Ms, errors, rateLimited, runId; breaking point; budget left |
+| `list_runs(page?)` | no | `RunQueries.runs` | saved runs: page, users, avgMs, p95Ms, rateLimited, traced requests, session, date, fromThisChat |
+| `run_hotspots(runId)` | no | `RunQueries.hotspots` | per step, database and pool: calls, own and total ms per request, selfShare; the pool wait; the page's own time; the unexplained share; findings |
+| `run_stepup(page, levels, secondsPerLevel)` | **every time** | `angio.StepUpRun` | per level: users, avgMs, p95Ms, errors, rateLimited, runId, meetsTarget; target, meetsTargetUpToUsers, verdict; findings; breaking point; budget left |
+| `run_experiment(page, setting, value)` | **every time** | `experiment.ExperimentTool` (the app restarts, the same step-up, the restore) | baseline and experiment run ids, per-level comparison, classification, summary, finding, restored, budget left |
+| `set_target(p95Ms)` | no | `verdict.Target` | the new target and the verdict of every step-up in this chat against it |
 | `submit_report(...)` | no | our checker and renderer | accepted / sent back with the problems |
+
+## Findings: known problem patterns (our code, not the AI)
+
+`findings.Findings` reads one run's measurements and flags known patterns. `run_hotspots` returns
+them for its run; `run_stepup` attaches those of the highest level with traced data
+(`findingsFromRunId`). Each finding has `kind`, `role`, `text`, `evidence` (runId + metric + node,
+citable in the report) and `numbers` (the values its text uses, also derived ones such as ms per call).
+
+| Kind | Role | When (named constant) | Text |
+|---|---|---|---|
+| `MANY_DB_CALLS` | possible cause | database calls per request > `MANY_CALLS` (10) | `About 53 database calls per checkout - possible N+1 pattern (one database call per record). Most come from CartItemRepository.findById (50 per checkout).` |
+| `POOL_WAIT` | **symptom** | wait for a connection > `POOL_WAIT_SHARE` (0.30) of the time | `Requests wait for a free database connection (89.7% of time). This shows the line is full, not why - check how long each request holds a connection.` |
+| `SLOW_DB_STEP` | possible cause | a step that uses a database (or the database) with <= `SLOW_MAX_CALLS` (3) calls per request and > `SLOW_CALL_MS` (100) ms per call | `Report.build takes about 240 ms per call (1 call per checkout) - possible slow database step.` |
+| `UNEXPLAINED_TIME` | limit | unmatched share > `UNEXPLAINED_SHARE` (0.20) | `DevBuddy can't see where 23.4% of the time goes.` |
+
+Possible causes come first, then symptoms, then limits; a run without traced requests has none.
+The word "per checkout" comes from the page's own path (`POST /bookings` -> "per booking"); no page,
+step or number of the demo is written in the agent's code (`NoHardcodingTest` scans `src/main`;
+`BookingsFixtureTest` runs findings, verdict and the evidence guard on an unrelated app).
+
+**Every threshold, tolerance, limit and default** (findings, target, evidence tolerances, model
+retries and time limit, budget, sizes) is a named constant in `com.proofix.agent.Thresholds`.
+A wait for a connection is a symptom: it shows the line is full, never why.
 
 ## Before every load test: caps, budget, approval (all in code)
 
@@ -117,8 +278,10 @@ At most 30 model calls per question (ADK `RunConfig`).
 The model hands in the report as structured data (`submit_report`). Our code checks it and prints
 it; the model does not write the report text.
 
-- **Problem found:** Problem, Root cause (measured or hypothesis), Evidence, Proposed fix, Proof,
-  plus Limits and Still unknown.
+- **Problem found:** Problem, Root cause (measured or hypothesis), Evidence, Experiment (when one
+  ran), Proposed fix (always "proposed, untested"), Proof (always "Not yet tested - no before/after
+  run of a fix.": an experiment tests a guess, not a fix, and the model's proof is ignored until
+  proof runs exist), plus Limits and Still unknown.
 - **No problem found:** Verdict (e.g. "No problem found up to 100 users"; never "perfect"), Why it
   holds up (each reason with a measured number), Evidence, Limits of this test, Watch-outs (the
   part closest to its limit), plus Still unknown.
@@ -132,16 +295,104 @@ it; the model does not write the report text.
 
 Each reference may carry the `value` the claim relies on.
 
-**What the checker does in this build:** it checks that every reference **exists**.
-- An unknown run, metric or node, or a broken shape, sends the report back to the model once with
-  the list.
-- If the second try still fails, the report is printed with a visible
-  `UNVERIFIED: some evidence references could not be found ...` warning.
-- Comparing the values (the evidence guard) is 2B-2b. The schema already carries `value`, so its
-  shape won't change.
+**What our code writes (never the model):**
+- the heading: `Target not met - <page>` when the page's latest step-up in this chat missed the
+  response-time target, whatever shape the model chose (a healthy report then is sent back once);
+- `Measured against the target (DevBuddy)` with the verdict line, at the top of both shapes;
+- the fix's status, the proof, and the removal lines below;
+- `Experiment (DevBuddy)`: for each experiment on the page, the setting and value (was ...), the
+  classification, the summary and the two run ids. It is not in the tool's schema.
+
+**Settings in the fix.** A proposed fix that suggests changing a setting whose experiment on the page
+showed QUEUE_MOVED or NO_EFFECT is sent back once; on the last try only its sentences (and `;`
+parts) about that setting are removed, with a visible line such as `(DevBuddy removed the part about
+the database connection pool size: the experiment showed it is not the cause.)`. A sentence that
+mixes the real fix and the setting goes as a whole. After CAPACITY, or without an experiment, the fix
+may name the setting; it stays "proposed (untested)".
+
+**For people:** numbers in claim and reply text are shown rounded (whole milliseconds, one decimal
+under 1 ms; one decimal for percentages; whole call counts from 10 on) after the guard checked them
+as written; evidence references keep the exact stored values. Everything printed is plain ASCII
+(" - " for a dash, "..." for an ellipsis, "x" for times), the model's text included, because a
+Windows PowerShell 5.1 console shows other characters as "?" (`AsciiTest`).
+
+**The evidence guard (`ReportValidator`).** Each claim fails when:
+- a reference does not exist (run, metric on that run or node, map node);
+- a reference's `value` does not match the stored measurement (ms within max(1%, 1 ms); a share
+  within 1%, or written as a percent within 0.5 points; a count within max(1%, 0.5));
+- a number in its text is not backed by this chat's tool results, the cited runs or their findings
+  (`NumberCheck`, same tolerances; numbers the person typed do not count in a report);
+- (healthy) a reason has no measured number.
+
+A report with failing claims or shape problems is sent back once with the list. On the second try
+every claim that still fails is **removed** and shown as `Removed: a claim not backed by
+measurements.`; a required section left empty shows `Not established by the measurements.`. Only
+shape problems that cannot be removed cleanly leave the `UNVERIFIED: ...` banner.
+
+What is fixed for the model rather than refused (no try used, listed under the result's notes,
+printed only with `--debug`): a `rootCause` without a `status` is a hypothesis (the declaration also
+requires it; an unknown status is still a shape problem), and a node given with a whole-run metric
+(p95Ms, avgMs, errors, ...) is dropped. Everything that changes meaning is refused as before.
+
+**Report rounds.** A round opens at chat start and whenever `run_stepup` or `run_experiment` returns
+`ran: true` (any turn, also the same turn). It has the two tries above and ends when a report is
+shown or `submit_report` crashed. After that every `submit_report` gets `The report is already final.
+Do not call submit_report again; answer the person briefly.` without a check, until a fresh test
+opens a new round. A new question does not reset the tries.
+
+**One nudge.** At the end of a turn that ran a fresh test without calling `submit_report`, DevBuddy
+sends the model one message, `You ran tests in this turn but did not call submit_report. Call it
+now.` (not shown, saved as a `nudge` check, no retry: the report keeps its two tries).
+
+**DevBuddy's own results.** If a turn ran fresh tests and still no checked report was shown, our code
+prints `No checked AI report this time. DevBuddy's own results:`, the verdict block, the Experiment
+section (if one ran) and `Root cause and fix: not shown (not checked).`; the model's reply follows
+under `Not checked as a report:` (still through ReplyGuard). A text that only looks like a report is
+never presented as a checked one. The block is saved as a `fallback` entry and reprinted on `--resume`.
+
+**When DevBuddy itself fails.** An unexpected exception in any tool is a bug in DevBuddy: you see one
+plain line, e.g. `DevBuddy hit a bug while checking the report. Details saved to
+logs\<chat id>-errors.log` (relative to the DevBuddy data folder). The stack trace goes only to that
+file (redacted messages, no tool arguments, no environment values), and to stderr with `--debug`.
+The model gets `{"error":"internal","note":"Do not call this tool again in this turn. Do not write a
+report yourself; DevBuddy shows its own results."}`, never a class name. The saved chat records a
+`crash` check without the stack trace.
+
+**On the console** the model's Markdown emphasis and code marks (`**`, `__`, backticks) are removed
+from replies and claim texts; the saved chat keeps the text as written.
+
+`rootCause.status = "measured"` stays only when the root cause cites the evidence (run + metric +
+node) of a finding with role "possible cause"; otherwise our code makes it "hypothesis" and the
+report says `(DevBuddy changed this from measured to hypothesis: no 'possible cause' finding
+supports it.)`. A wait for a connection alone is a symptom, never the measured cause.
+
+Every check is saved as a `check` entry (try, what failed, what our code did); the saved `report`
+entry keeps the rendered text, so `--resume` shows exactly what was shown.
 
 **Names:** the printed report shows readable names (`CheckoutService.checkout`, `Postgres`, `the
 database connection pool`), never raw node keys. The keys stay in the JSON references.
+
+## Follow-up answers: the same evidence guard (`evidence.ReplyGuard`)
+
+The agent's free-text replies are held back until its turn ends, then checked:
+- **Numbers.** Every number must be backed by this chat's tool results (and the runs a shown report
+  cited), with the report's tolerances (`NumberCheck`). Ignored: numbers in names, ids, versions,
+  paths, clock times, list numbering, "slowest 5%", and the target. Numbers the person typed count
+  only as bare counts (users, shoppers, requests, levels), never with %, ms or s: "is it 95%
+  waiting?" does not make "yes, 95%" true.
+- An unbacked number gets **one** correction request to the model (at most 5 model calls). If the
+  corrected reply is still unbacked it is shown with one line:
+  `Warning: these numbers are not backed by your measurements: ...`. The first reply is not shown.
+- **Untested suggestions** (a simple keyword check): a clause with a change verb (increase, raise,
+  lower, reduce, add, change, set, switch, batch, cache, ...) and a thing to change (pool, setting,
+  config, code, query, call, connection, index, timeout, size, limit, ...) gets
+  `Note: this suggestion is untested in your app.`, unless the reply says `proposed (untested)` or
+  `General advice, not measured in your app:`, or the clause negates it (don't, do not, not, never,
+  avoid, instead of, won't, rather than, ...). Limits: other wordings are missed ("a bigger pool
+  would cut the wait"), a negation elsewhere in the clause hides a suggestion, and a statement of fact
+  with such words gets the note.
+- Every check is saved as a `check` entry (`kind: reply`, the reply, the numbers checked, those that
+  failed, what our code did, whether the note was added).
 
 ## Saved chats
 
@@ -162,9 +413,10 @@ database connection pool`), never raw node keys. The keys stay in the JSON refer
   | `approval` | `question`, `answer` y/n |
   | `report` | `verified`, `report` (the JSON) |
   | `notice` | `text` |
+  | `app` | `text`: always `app start command: set` |
 
 - **Never stored:** the API key, absolute paths (also removed from what you type), the base URL,
-  host names, SQL.
+  host names, SQL, the `--app-start` command.
 - **`chat --list`** shows each chat's id, start time, number of tests and first question.
 - **`chat --resume <id>`** (with `--graph` and `--base-url` again):
   - reprints the chat and its reports;
@@ -182,11 +434,15 @@ paths never appear. In a chat, the line ends with "; your chat is saved, resume 
 | Gemini answered | Line | Retried | Exit |
 |---|---|---|---|
 | 400 with `API_KEY_INVALID` / "API key not valid", 401, 403 | `Gemini rejected the key in GOOGLE_API_KEY (HTTP 400 INVALID_ARGUMENT: <Google's message>)` | no | 2 |
-| 404 | `Gemini has no model <name> for this key (HTTP 404 NOT_FOUND); try --model gemini-flash-latest` | no | 2 |
+| 404 | `Gemini has no model <name> for this key (HTTP 404 NOT_FOUND); try --model gemini-flash-latest or --model gemini-flash-lite-latest` | no | 2 |
 | other 400 | `Gemini refused the request (HTTP 400 <status>): <Google's message> (ClientException)` | no | 1 |
 | 429 | `Gemini is rate-limiting your key` | 3 times (2, 4, 8 s) | 5 |
 | 5xx | `Gemini is not answering right now (server errors) (HTTP 503 UNAVAILABLE)` | 3 times (2, 4, 8 s) | 5 |
+| no answer within 90 s (`RetryingLlm.CALL_TIMEOUT`) | `Gemini did not answer in time` | 3 times (2, 4, 8 s) | 5 |
 | anything else | `DevBuddy stopped unexpectedly: <root exception type>: <message>` | no | 1 |
+
+Every retry prints one line first: `Gemini is busy, retrying in 2 s (attempt 1 of 3)...` (429/5xx) or
+`Gemini did not answer in 90 s, retrying in 2 s (attempt 1 of 3)...` (time limit).
 
 The model's 30-call limit per question is not a failure: DevBuddy says so and the chat goes on.
 
@@ -205,6 +461,7 @@ and `chat --check` runs the same check before its call.
 | 3 | code map missing or unreadable |
 | 4 | the chat could not be saved or opened |
 | 5 | model unavailable: 429 or 5xx after the retries (chat saved) |
+| 6 | with `--app-start`: the port was already in use, or the app did not start |
 
 ## Module rules
 
@@ -225,6 +482,31 @@ and `chat --check` runs the same check before its call.
 - **No real AI, no internet.** `ScriptedLlm` is a scripted model behind ADK's own model extension
   point (`BaseLlm`). It drives whole chats through ADK's real runner and tool loop.
 - Surefire blanks `GOOGLE_API_KEY` and `GEMINI_API_KEY`, so no test can reach a model.
+- The model's time limit uses a `TestScheduler` (`ModelCallTest`), so nothing waits for 90 s.
+- `NightReplayTest` replays the first real run (26 Nov): the scripted model names the full pool the
+  measured root cause, writes a wrong number and defends "increase the pool"; the test checks the
+  code's verdict (target not met at 100 users), the downgrade, the removed claim, the untested fix,
+  "Not yet tested", the reply's warning and note, and every saved check.
+- `BookingsFixtureTest` runs findings, verdict and the evidence guard on an unrelated app
+  (`POST /bookings`, 18 calls per request, 45% connection wait, target 600 ms); `NoHardcodingTest`
+  keeps demo words and numbers out of `src/main`.
+- `tools\angio\test-ports.ps1` (run by hand) tests start-demo's port check with a stub listener.
+- The app is a `FakeApp` (an in-process loopback HTTP stand-in behind `AppProcess.Launcher`) that
+  records each start's words and environment; `RealAppLauncherTest` uses tiny Java child processes
+  for the environment filter and the process-tree stop. `ExperimentChatTest` runs the whole chat of
+  2B-2b-2: fresh step-up, findings, a pool experiment (QUEUE_MOVED on the 25 Nov numbers), the report
+  with the code's Experiment section, and the follow-up "should I increase the pool?".
 - Load tests use `ScriptedExecutor` with a `FakeClock`, so nothing waits. The one exception is
   `StepUpRateLimitEndToEndTest` (about 30 s). It runs the real step-up against a stub app on
   127.0.0.1 that answers 429 above 50 requests per second.
+- `LastTryTest` replays the 27 Nov report sequence with synthetic ids (refused once, then the last
+  try, an experiment present) and leaves out every optional field on the last try.
+  `ReportFallbackChatTest` covers the nudge, the fallback block and an injected crash in
+  `submit_report` (`CrashChatTest`: the error log and what the model gets).
+
+## Known issues
+
+- `StepUpRateLimitEndToEndTest` is flaky: it failed twice in full test runs during 2B-2b-2 (a
+  breaking point from timing noise under load) and passes when run alone.
+- The evidence guard does not check the unit next to a number: a reply once wrote "650.5ns" for a
+  value in ms and was accepted. Not fixed yet.

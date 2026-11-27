@@ -27,16 +27,17 @@ import java.util.regex.Pattern;
  * inside a git working tree. Each file is replaced atomically after every entry.
  *
  * <p>Format (schemaVersion 1): {@code id}, {@code startedAt}, {@code model}, {@code graphName}
- * (file name only), {@code budget} {@code {testsUsed, secondsUsed}} and {@code entries}: {@code user},
+ * (file name only), {@code budget} {@code {testsUsed, secondsUsed}}, optional {@code target}
+ * {@code {p95Ms, source}} (absent: the default target) and {@code entries}: {@code user},
  * {@code agent}, {@code tool_call}, {@code tool_result}, {@code approval}, {@code report},
- * {@code notice}, each with {@code at}. Never stored: the API key, absolute paths, the base URL,
+ * {@code notice}, {@code target}, {@code check}, each with {@code at}. Never stored: the API key, absolute paths, the base URL,
  * host names (every string passes {@link Redact}).
  */
 public final class ChatStore {
 
     public static final int SCHEMA_VERSION = 1;
     public static final Pattern ID = Pattern.compile("\\d{8}-\\d{6}-[0-9a-f]{4}");
-    static final long MAX_FILE_BYTES = 8L * 1024 * 1024;
+    static final long MAX_FILE_BYTES = com.proofix.agent.Thresholds.MAX_CHAT_FILE_BYTES;
     private static final DateTimeFormatter ID_TIME = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss");
     private static final SecureRandom RANDOM = new SecureRandom();
     private static final ObjectMapper JSON = new ObjectMapper().enable(SerializationFeature.INDENT_OUTPUT);
@@ -91,6 +92,20 @@ public final class ChatStore {
         @SuppressWarnings("unchecked")
         private Map<String, Object> budget() {
             return (Map<String, Object>) doc.get("budget");
+        }
+
+        /** The saved response-time target, or null (the default applies). */
+        public Integer targetP95Ms() {
+            return doc.get("target") instanceof Map<?, ?> t && t.get("p95Ms") instanceof Number n ? n.intValue() : null;
+        }
+
+        /** Saves the target ({@code source}: option or chat). */
+        public void target(int p95Ms, String source) throws StoreException {
+            Map<String, Object> t = new LinkedHashMap<>();
+            t.put("p95Ms", p95Ms);
+            t.put("source", source);
+            doc.put("target", t);
+            save();
         }
 
         public void budget(int testsUsed, Duration timeUsed) throws StoreException {

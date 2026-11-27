@@ -11,8 +11,8 @@ import java.time.Instant;
  */
 public final class Budget {
 
-    public static final int MAX_TESTS = 5;
-    public static final Duration MAX_TIME = Duration.ofMinutes(10);
+    public static final int MAX_TESTS = com.proofix.agent.Thresholds.MAX_TESTS_PER_CHAT;
+    public static final Duration MAX_TIME = com.proofix.agent.Thresholds.MAX_TEST_TIME_PER_CHAT;
 
     private final Clock clock;
     private int testsUsed;
