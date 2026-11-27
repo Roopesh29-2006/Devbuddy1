@@ -59,6 +59,19 @@ public final class Thresholds {
     public static final int MAX_SECONDS_PER_LEVEL = 120;
     public static final Duration PER_LEVEL_OVERHEAD = Duration.ofSeconds(3);
 
+    // --- the app DevBuddy starts (app.AppController, app.ReadyCheck) -------------------------------
+    public static final int DEFAULT_APP_READY_TIMEOUT_S = 120;
+    public static final int MIN_APP_READY_TIMEOUT_S = 5;
+    public static final int MAX_APP_READY_TIMEOUT_S = 600;
+    /** How often the ready check looks (the only waiting DevBuddy does for the app). */
+    public static final Duration APP_READY_POLL = Duration.ofMillis(500);
+    /** One HTTP look at the app. */
+    public static final Duration APP_PROBE_TIMEOUT = Duration.ofSeconds(2);
+    /** The connect attempt of the port check before a start. */
+    public static final Duration PORT_CHECK_TIMEOUT = Duration.ofMillis(500);
+    /** After its server process is ended, how long a start command gets to clean up and exit by itself. */
+    public static final Duration APP_STOP_GRACE = Duration.ofSeconds(20);
+
     // --- sizes of what goes to the model and to disk -----------------------------------------------
     public static final int MAX_STEPS_SHOWN = 60;
     public static final int MAX_RUNS_SHOWN = 30;
