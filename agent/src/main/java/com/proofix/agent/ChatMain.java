@@ -7,6 +7,7 @@ import com.proofix.agent.chats.ChatStore;
 import com.proofix.agent.chats.Redact;
 import com.proofix.agent.model.ModelErrors;
 import com.proofix.agent.model.RetryingLlm;
+import com.proofix.agent.verdict.Target;
 import com.proofix.agent.tools.StepUpExecutor;
 import com.proofix.runner.angio.AngioException;
 import com.proofix.runner.angio.AngioPaths;
@@ -118,9 +119,22 @@ public final class ChatMain {
 
         PrintStream out = e.out();
         Budget budget = new Budget(e.clock(), chat.testsUsed(), chat.timeUsed());
+        Target target = new Target();
+        if (options.targetP95Ms() != null) {
+            target.set(options.targetP95Ms(), Target.Source.OPTION);
+            try {
+                chat.target(options.targetP95Ms(), "option");
+                chat.add("target", java.util.Map.of("p95Ms", options.targetP95Ms(), "source", "option"));
+            } catch (ChatStore.StoreException x) {
+                e.err().println("chat: " + x.getMessage());
+                return CHAT_STORE_ERROR;
+            }
+        } else if (chat.targetP95Ms() != null && Target.check(chat.targetP95Ms()) == null) {
+            target.set(chat.targetP95Ms(), Target.Source.SAVED);
+        }
         BaseLlm model = new RetryingLlm(e.model().apply(options.model()), e.sleeper(), e.modelTimer(), e.out());
         ChatSession session = new ChatSession(options.graph(), options.baseUrl(), options.body(), model,
-                new ConsoleApprover(e.in(), out), e.executor(), budget, out, chat, context, options.model(), redact, debug);
+                new ConsoleApprover(e.in(), out), e.executor(), budget, out, chat, context, options.model(), redact, debug, target);
 
         out.println("DevBuddy chat " + chat.id() + " (model " + options.model() + ", map " + options.graph().getFileName() + ")");
         out.println(DevBuddyAgent.DATA_NOTICE);
@@ -155,7 +169,7 @@ public final class ChatMain {
         return "Gemini key, model " + model + " and DevBuddy's " + ChatSession.toolNames().size() + " tools: OK";
     }
 
-    /** One minimal real call with all six tool declarations; one line out, the error table's exit code. */
+    /** One minimal real call with all seven tool declarations; one line out, the error table's exit code. */
     private static int check(ChatOptions options, Environment e, ApiKey key, Redact redact, PrintStream debug) {
         BaseLlm model = new RetryingLlm(e.model().apply(options.model()), e.sleeper(), e.modelTimer(), e.out());
         ModelErrors.Failure f = ChatSession.check(model, options.model(), redact, debug);

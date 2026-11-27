@@ -24,6 +24,8 @@ class NeutralWordsTest {
         List<AgentTool> all = new ArrayList<>(ReadTools.all(Path.of("unused.rl")));
         all.add(new StepUpTool(Path.of("unused.rl"), "http://127.0.0.1:8080", null,
                 new com.proofix.agent.budget.Budget(java.time.Clock.systemUTC()), p -> false, (p, l) -> null, System.out));
+        all.add(new com.proofix.agent.verdict.SetTargetTool(new com.proofix.agent.verdict.Target(),
+                new com.proofix.agent.verdict.StepUps(), p -> { }));
         all.add(new com.proofix.agent.report.ReportTool(new com.proofix.agent.report.ReportValidator(Path.of("unused.rl")),
                 System.out, (r, v, t) -> { }));
         return all;
@@ -54,7 +56,7 @@ class NeutralWordsTest {
 
     @Test
     void theToolListIsFixed() {
-        assertEquals(List.of("list_pages", "describe_page", "list_runs", "run_hotspots", "run_stepup", "submit_report"),
+        assertEquals(List.of("list_pages", "describe_page", "list_runs", "run_hotspots", "run_stepup", "set_target", "submit_report"),
                 everyTool().stream().map(AgentTool::name).toList());
     }
 

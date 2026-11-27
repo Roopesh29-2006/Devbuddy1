@@ -22,7 +22,7 @@ class DeclarationRulesTest {
             for (String b : DeclarationRules.check(d)) bad.add(b);
         }
         assertEquals(List.of(), bad);
-        assertEquals(6, NeutralWordsTest.everyTool().size());
+        assertEquals(7, NeutralWordsTest.everyTool().size());
     }
 
     @Test

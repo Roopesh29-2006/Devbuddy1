@@ -3,6 +3,8 @@ package com.proofix.agent.tools;
 import com.google.genai.types.Type;
 import com.proofix.agent.approval.Approver;
 import com.proofix.agent.budget.Budget;
+import com.proofix.agent.verdict.Target;
+import com.proofix.agent.verdict.Verdict;
 import com.proofix.runner.angio.AngioException;
 import com.proofix.runner.angio.LatencyStats;
 import com.proofix.runner.angio.PlainSummary;
@@ -30,8 +32,9 @@ import java.util.Map;
  *   <li>the {@link Approver}: only a yes runs the test, a no costs nothing;</li>
  *   <li>the step-up, with progress lines and the budget checked again before every level.</li>
  * </ol>
- * The result holds per-level numbers, the breaking point, the run ids and what the rate limiter
- * did; no folder or path.
+ * The result holds per-level numbers, whether each level met the chat's {@link Target} (and the
+ * verdict line our code computes), the breaking point, the run ids and what the rate limiter did;
+ * no folder or path.
  */
 public final class StepUpTool extends AgentTool {
 
@@ -49,14 +52,22 @@ public final class StepUpTool extends AgentTool {
     private final Approver approver;
     private final StepUpExecutor executor;
     private final PrintStream progress;
+    private final Target target;
 
+    /** With the default target. */
     public StepUpTool(Path graph, String baseUrl, byte[] body, Budget budget, Approver approver, StepUpExecutor executor,
                       PrintStream progress) {
+        this(graph, baseUrl, body, budget, approver, executor, progress, new Target());
+    }
+
+    public StepUpTool(Path graph, String baseUrl, byte[] body, Budget budget, Approver approver, StepUpExecutor executor,
+                      PrintStream progress, Target target) {
         super("run_stepup", "Runs a step-up load test on one page of the app on this machine: each level sends that many "
                 + "virtual users for secondsPerLevel seconds, and the test finds the breaking point. The person is asked "
                 + "first and may say no. Each test counts toward the chat's budget of " + Budget.MAX_TESTS + " tests and "
                 + Budget.MAX_TIME.toMinutes() + " minutes. Rate-limited answers (HTTP 429, or 503 with Retry-After) are "
-                + "counted as rateLimited, never as errors or a breaking point.");
+                + "counted as rateLimited, never as errors or a breaking point. The result says per level whether the "
+                + "response-time target was met (meetsTarget) and gives DevBuddy's verdict.");
         this.graph = graph;
         this.baseUrl = baseUrl;
         this.body = body;
@@ -64,6 +75,7 @@ public final class StepUpTool extends AgentTool {
         this.approver = approver;
         this.executor = executor;
         this.progress = progress;
+        this.target = target;
     }
 
     @Override
@@ -165,7 +177,13 @@ public final class StepUpTool extends AgentTool {
             if (r.runIds().get(i) == null) m.put("notOnTheMap", r.notMapped().get(i));
             levels.add(m);
         }
-        out.put("levels", levels);
+        int t = target.p95Ms();
+        Map<String, Object> tj = new LinkedHashMap<>();
+        tj.put("p95Ms", t);
+        out.put("target", tj);
+        out.put("levels", Verdict.annotate(levels, t));
+        out.put("meetsTargetUpToUsers", Verdict.upToUsers(levels, t));
+        out.put("verdict", Verdict.line(levels, t));
         if (r.breakingPoint() == null) {
             out.put("breakingPoint", null);
         } else {

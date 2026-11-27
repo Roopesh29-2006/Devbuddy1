@@ -7,17 +7,17 @@ every load test, and ends with a report in one of two shapes.
 ```
 agent\mvnw.cmd -f agent\pom.xml package        (after runner\mvnw.cmd -f runner\pom.xml install)
 java -jar agent\target\devbuddy-agent.jar chat --check [--model <name>]
-java -jar agent\target\devbuddy-agent.jar chat --graph <g.rl> --base-url <url> [--body-file <f>] [--model <name>]
-java -jar agent\target\devbuddy-agent.jar chat --resume <id> --graph <g.rl> --base-url <url> [--body-file <f>] [--model <name>]
+java -jar agent\target\devbuddy-agent.jar chat --graph <g.rl> --base-url <url> [--body-file <f>] [--model <name>] [--target-p95-ms <n>]
+java -jar agent\target\devbuddy-agent.jar chat --resume <id> --graph <g.rl> --base-url <url> [--body-file <f>] [--model <name>] [--target-p95-ms <n>]
 java -jar agent\target\devbuddy-agent.jar chat --list
 ```
 
 **Run `chat --check` first, right after setting `GOOGLE_API_KEY`** (see "The API key" below).
-- It makes one minimal real Gemini call: the agent's instruction, all six tool declarations and
+- It makes one minimal real Gemini call: the agent's instruction, all seven tool declarations and
   "reply ok". No graph or app is needed (`--graph` is accepted and ignored), and nothing is saved.
 - Before the call it checks every declaration against Gemini's rules locally (`DeclarationRules`).
 - On success it prints exactly one line:
-  `Gemini key, model gemini-2.5-flash and DevBuddy's 6 tools: OK`.
+  `Gemini key, model gemini-2.5-flash and DevBuddy's 7 tools: OK`.
 - On failure it prints the same plain line and exits with the same code as a chat (see "When
   Gemini fails"). The key is never printed.
 
@@ -30,6 +30,25 @@ to stderr. Every message is passed through `Redact`, so the key and absolute pat
 - `--body-file` (at most 64 KB): sent as the JSON body to every page that is not a GET (one body
   per chat in this build).
 - `--model`: the Gemini model. Without it, `DEVBUDDY_MODEL`, else **`gemini-2.5-flash`**.
+- `--target-p95-ms <n>` (50-60000): the response-time target, "slowest 5% under n ms". Default
+  **1000**. Saved in the chat file; `--resume` uses the saved one unless this option is given again.
+
+## The response-time target (our code decides "can handle")
+
+Every step-up level is judged against the target **by our code**, never by the model:
+- a level `meetsTarget` when it answered requests, its p95 is under the target, and its error share
+  is below the runner's 1% breaking threshold (errors count, but never decide on their own); a level
+  whose every request was rate-limited is not measurable (`null`);
+- `meetsTargetUpToUsers` counts up from the lowest level and stops at the first miss (null when the
+  first level misses);
+- the verdict line, e.g. `Meets the target (slowest 5% under 1000 ms) up to 50 users; not at 100
+  (1137 ms).`, also `... at every level tested, up to 100 users.`, `Does not meet the target (...)
+  at any level tested; at 10 users: 1290 ms.`, and `No verdict against the target (...): no
+  step-up test of POST /checkout ran in this chat.`
+
+When the person states a target in the chat ("my target is 500 ms"), the model calls `set_target`;
+the new value is used from then on and saved (`target` in the chat file, plus a `target` entry).
+The model is told the target once at the start of each session.
 
 ## Data notice
 
@@ -76,7 +95,8 @@ Each tool returns small JSON and wraps the runner's tested code.
 | `describe_page(page)` | no | `GraphQueries.ask trace` + `pools` | the steps, databases, connection pools, outside services and settings, with certainty |
 | `list_runs(page?)` | no | `RunQueries.runs` | saved runs: page, users, avgMs, p95Ms, rateLimited, traced requests |
 | `run_hotspots(runId)` | no | `RunQueries.hotspots` | per step, database and pool: calls, own and total ms per request, selfShare; the pool wait; the page's own time; the unexplained share |
-| `run_stepup(page, levels, secondsPerLevel)` | **every time** | `angio.StepUpRun` | per level: users, avgMs, p95Ms, errors, rateLimited, runId; breaking point; budget left |
+| `run_stepup(page, levels, secondsPerLevel)` | **every time** | `angio.StepUpRun` | per level: users, avgMs, p95Ms, errors, rateLimited, runId, meetsTarget; target, meetsTargetUpToUsers, verdict; breaking point; budget left |
+| `set_target(p95Ms)` | no | `verdict.Target` | the new target and the verdict of every step-up in this chat against it |
 | `submit_report(...)` | no | our checker and renderer | accepted / sent back with the problems |
 
 ## Before every load test: caps, budget, approval (all in code)

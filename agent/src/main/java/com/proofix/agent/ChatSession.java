@@ -17,6 +17,9 @@ import com.proofix.agent.model.ModelErrors;
 import com.proofix.agent.model.RetryingLlm;
 import com.proofix.agent.report.ReportTool;
 import com.proofix.agent.report.ReportValidator;
+import com.proofix.agent.verdict.SetTargetTool;
+import com.proofix.agent.verdict.StepUps;
+import com.proofix.agent.verdict.Target;
 import com.proofix.agent.tools.AgentTool;
 import com.proofix.agent.tools.ReadTools;
 import com.proofix.agent.tools.StepUpExecutor;
@@ -59,6 +62,9 @@ public final class ChatSession {
     private final Redact redact;
     private final PrintStream debug;
     private ModelErrors.Failure lastFailure;
+    private final Target target;
+    private final StepUps stepUps = new StepUps();
+    private boolean toldTarget;
 
     /**
      * {@code model} is wrapped in {@link RetryingLlm} by the caller; {@code context} (or null) is
@@ -67,8 +73,14 @@ public final class ChatSession {
      */
     public ChatSession(Path graph, String baseUrl, byte[] body, BaseLlm model, Approver approver, StepUpExecutor executor,
                        Budget budget, PrintStream out, ChatStore.Chat chat, String context, String modelName, Redact redact,
-                       PrintStream debug) {
+                       PrintStream debug, Target target) {
         this.out = out;
+        this.target = target;
+        for (Map<String, Object> e : chat.entries()) { // a resumed chat: its earlier step-ups count for the verdict
+            if ("tool_result".equals(e.get("type")) && "run_stepup".equals(e.get("tool")) && e.get("result") instanceof Map<?, ?> r) {
+                stepUps.add(r);
+            }
+        }
         this.modelName = modelName;
         this.redact = redact;
         this.debug = debug;
@@ -81,7 +93,15 @@ public final class ChatSession {
             return yes;
         };
         List<AgentTool> tools = new ArrayList<>(ReadTools.all(graph));
-        tools.add(new StepUpTool(graph, baseUrl, body, budget, logged, executor, out));
+        tools.add(new StepUpTool(graph, baseUrl, body, budget, logged, executor, out, target));
+        tools.add(new SetTargetTool(target, stepUps, p95 -> {
+            try {
+                chat.target(p95, "chat");
+            } catch (ChatStore.StoreException x) {
+                out.println("chat: warning: " + x.getMessage());
+            }
+            save("target", map("p95Ms", p95, "source", "chat"));
+        }));
         this.reportTool = new ReportTool(new ReportValidator(graph), out,
                 (r, verified, text) -> save("report", map("verified", verified, "report", r.toJson())));
         tools.add(reportTool);
@@ -94,7 +114,10 @@ public final class ChatSession {
             @Override
             public void returned(String tool, Map<String, Object> result) {
                 save("tool_result", map("tool", tool, "result", result));
-                if (tool.equals("run_stepup")) saveBudget();
+                if (tool.equals("run_stepup")) {
+                    stepUps.add(result);
+                    saveBudget();
+                }
             }
         };
         for (AgentTool t : tools) t.observer(observer);
@@ -105,7 +128,7 @@ public final class ChatSession {
 
     /** The full list of tool names (fixed). */
     public static List<String> toolNames() {
-        return List.of("list_pages", "describe_page", "list_runs", "run_hotspots", "run_stepup", "submit_report");
+        return List.of("list_pages", "describe_page", "list_runs", "run_hotspots", "run_stepup", "set_target", "submit_report");
     }
 
     /** One question: runs the agent until it answers, prints its replies, saves everything. */
@@ -113,9 +136,16 @@ public final class ChatSession {
         save("user", map("text", question));
         reportTool.reset();
         String message = question;
+        String targetLine = null;
+        if (!toldTarget) { // once per session; set_target results tell the model about later changes
+            targetLine = "(DevBuddy's response-time target for this chat: " + target.describe() + ".)";
+            toldTarget = true;
+        }
         if (context != null) {
-            message = context + "\n\nThe person's new question: " + question;
+            message = context + (targetLine == null ? "" : "\n" + targetLine) + "\n\nThe person's new question: " + question;
             context = null;
+        } else if (targetLine != null) {
+            message = targetLine + "\n" + question;
         }
         RunConfig config = RunConfig.builder().setMaxLlmCalls(MAX_MODEL_CALLS).build();
         try {
@@ -147,7 +177,7 @@ public final class ChatSession {
     static final String CHECK_PROMPT = "This is a connection check. Reply with the single word ok and do not call any tool.";
 
     /**
-     * {@code chat --check}: one minimal real model call through the same agent, instruction and six
+     * {@code chat --check}: one minimal real model call through the same agent, instruction and seven
      * tool declarations as a chat (no graph, no app, nothing saved). Null when it worked.
      */
     public static ModelErrors.Failure check(BaseLlm model, String modelName, Redact redact, PrintStream debug) {
@@ -158,6 +188,7 @@ public final class ChatSession {
         tools.add(new StepUpTool(noGraph, "http://127.0.0.1:1", null, budget, p -> false, (p, l) -> {
             throw new IllegalStateException("no test runs during a check");
         }, nowhere));
+        tools.add(new SetTargetTool(new Target(), new StepUps(), p -> { }));
         tools.add(new ReportTool(new ReportValidator(noGraph), nowhere, (r, v, t) -> { }));
         List<String> bad = new ArrayList<>();
         for (AgentTool t : tools) bad.addAll(com.proofix.agent.tools.DeclarationRules.check(t.declaration().orElseThrow()));

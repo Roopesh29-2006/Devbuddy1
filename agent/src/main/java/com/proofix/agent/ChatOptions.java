@@ -1,5 +1,6 @@
 package com.proofix.agent;
 
+import com.proofix.agent.verdict.Target;
 import com.proofix.runner.angio.AngioException;
 import com.proofix.runner.angio.LoopbackGuard;
 
@@ -16,16 +17,19 @@ import java.util.regex.Pattern;
 /**
  * {@code chat} arguments:
  * <pre>
- * chat --graph &lt;g.rl&gt; --base-url &lt;url&gt; [--body-file &lt;f&gt;] [--model &lt;name&gt;]
- * chat --resume &lt;id&gt; --graph &lt;g.rl&gt; --base-url &lt;url&gt; [--body-file &lt;f&gt;] [--model &lt;name&gt;]
+ * chat --graph &lt;g.rl&gt; --base-url &lt;url&gt; [--body-file &lt;f&gt;] [--model &lt;name&gt;] [--target-p95-ms &lt;n&gt;]
+ * chat --resume &lt;id&gt; --graph &lt;g.rl&gt; --base-url &lt;url&gt; [--body-file &lt;f&gt;] [--model &lt;name&gt;] [--target-p95-ms &lt;n&gt;]
  * chat --list
  * chat --check [--model &lt;name&gt;]
  * </pre>
  * {@code --debug} (any mode but --list) prints the redacted cause chain of a model failure to stderr.
  * The model is {@code --model}, else {@value #MODEL_ENV}, else {@value #DEFAULT_MODEL}. The body
- * file (at most 64 KB) is sent to every page that is not a GET.
+ * file (at most 64 KB) is sent to every page that is not a GET. {@code --target-p95-ms} sets the
+ * response-time target (slowest 5% under n ms, 50-60000; default 1000); on {@code --resume} it
+ * replaces the saved one.
  */
-public record ChatOptions(Mode mode, Path graph, String baseUrl, byte[] body, String model, String resumeId, boolean debug) {
+public record ChatOptions(Mode mode, Path graph, String baseUrl, byte[] body, String model, String resumeId, boolean debug,
+                          Integer targetP95Ms) {
 
     public enum Mode { NEW, RESUME, LIST, CHECK }
 
@@ -35,8 +39,10 @@ public record ChatOptions(Mode mode, Path graph, String baseUrl, byte[] body, St
     private static final Pattern MODEL = Pattern.compile("[a-z0-9][a-z0-9.\\-]{0,63}");
     private static final Pattern CHAT_ID = Pattern.compile("\\d{8}-\\d{6}-[0-9a-f]{4}");
 
-    public static final String USAGE = "usage: devbuddy-agent chat --graph <g.rl> --base-url <url> [--body-file <f>] [--model <name>]\n"
-            + "       devbuddy-agent chat --resume <id> --graph <g.rl> --base-url <url> [--body-file <f>] [--model <name>]\n"
+    public static final String USAGE = "usage: devbuddy-agent chat --graph <g.rl> --base-url <url> [--body-file <f>] [--model <name>]"
+            + " [--target-p95-ms <n>]\n"
+            + "       devbuddy-agent chat --resume <id> --graph <g.rl> --base-url <url> [--body-file <f>] [--model <name>]"
+            + " [--target-p95-ms <n>]\n"
             + "       devbuddy-agent chat --list\n"
             + "       devbuddy-agent chat --check [--model <name>]   (one real call: key, model and tools)\n"
             +"       add --debug to print the cause chain of a model failure (redacted) to stderr";
@@ -63,11 +69,11 @@ public record ChatOptions(Mode mode, Path graph, String baseUrl, byte[] body, St
         }
         if (o.containsKey("list")) {
             if (o.size() != 1) throw new UsageException("--list takes no other options");
-            return new ChatOptions(Mode.LIST, null, null, null, null, null, false);
+            return new ChatOptions(Mode.LIST, null, null, null, null, null, false, null);
         }
         boolean debug = o.remove("debug") != null;
         for (String k : o.keySet()) {
-            if (!List.of("graph", "base-url", "body-file", "model", "resume", "check").contains(k)) {
+            if (!List.of("graph", "base-url", "body-file", "model", "resume", "check", "target-p95-ms").contains(k)) {
                 throw new UsageException("unknown option --" + k);
             }
         }
@@ -76,7 +82,7 @@ public record ChatOptions(Mode mode, Path graph, String baseUrl, byte[] body, St
                 if (!List.of("check", "model", "graph").contains(k)) throw new UsageException("--check takes only --model, --graph and --debug");
             }
             return new ChatOptions(Mode.CHECK, o.containsKey("graph") ? Path.of(o.get("graph")) : null, null, null,
-                    model(o, env), null, debug);
+                    model(o, env), null, debug, null);
         }
         String resume = o.get("resume");
         if (resume != null && !CHAT_ID.matcher(resume).matches()) {
@@ -91,7 +97,15 @@ public record ChatOptions(Mode mode, Path graph, String baseUrl, byte[] body, St
             throw new UsageException("--base-url: " + e.getMessage());
         }
         byte[] body = o.containsKey("body-file") ? bodyFile(Path.of(o.get("body-file"))) : null;
-        return new ChatOptions(resume == null ? Mode.NEW : Mode.RESUME, graph, base, body, model(o, env), resume, debug);
+        Integer target = null;
+        if (o.containsKey("target-p95-ms")) {
+            String v = o.get("target-p95-ms");
+            if (!v.matches("\\d{1,6}")) throw new UsageException("--target-p95-ms needs a whole number of milliseconds, like 1000");
+            String why = Target.check(Long.parseLong(v));
+            if (why != null) throw new UsageException("--target-p95-ms: " + why);
+            target = Integer.parseInt(v);
+        }
+        return new ChatOptions(resume == null ? Mode.NEW : Mode.RESUME, graph, base, body, model(o, env), resume, debug, target);
     }
 
     private static String model(Map<String, String> o, UnaryOperator<String> env) throws UsageException {
