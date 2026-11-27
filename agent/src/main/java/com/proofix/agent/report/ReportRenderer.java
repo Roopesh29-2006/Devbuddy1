@@ -14,14 +14,14 @@ import java.util.Locale;
  * target it reads "Target not met", whatever shape the model chose), the verdict against the target
  * at the top of both shapes, "Removed: a claim not backed by measurements." for each removed claim,
  * "Not established by the measurements." for a required section left empty, the fix's status
- * "proposed, untested", and the proof ("Not yet tested — no before/after run."). An unverified report
+ * "proposed, untested", and the proof ("Not yet tested - no before/after run of a fix."). An unverified report
  * says so at the top.
  */
 public final class ReportRenderer {
     private ReportRenderer() {}
 
     public static final String NOT_ESTABLISHED = "Not established by the measurements.";
-    public static final String NOT_YET_TESTED = "Not yet tested — no before/after run.";
+    public static final String NOT_YET_TESTED = "Not yet tested - no before/after run of a fix.";
     public static final String TARGET_NOT_MET = "Target not met";
 
     /**

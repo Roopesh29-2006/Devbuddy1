@@ -80,7 +80,7 @@ public final class Findings {
                 n.put("selfShare", share);
                 n.put("totalMsPerRequest", num(h.get("totalMsPerRequest")));
                 symptoms.add(new Finding(POOL_WAIT, Finding.SYMPTOM, "Requests wait for a free database connection ("
-                        + pct(share) + " of time). This shows the line is full, not why — check how long each request "
+                        + pct(share) + " of time). This shows the line is full, not why - check how long each request "
                         + "holds a connection.", List.of(new Finding.Evidence(runId, "selfShare", key)), n));
             }
         }
@@ -104,7 +104,7 @@ public final class Findings {
         Map<String, Double> n = new LinkedHashMap<>();
         n.put("callsPerRequest", calls);
         StringBuilder text = new StringBuilder("About ").append(Math.round(calls)).append(" database calls per ").append(per)
-                .append(" — possible N+1 pattern (one database call per record).");
+                .append(" - possible N+1 pattern (one database call per record).");
         Map<?, ?> busiest = hot.stream()
                 .filter(h -> "Method".equals(h.get("label")) && usesObserved(h, kind) && num(h.get("callsPerRequest")) > 1)
                 .max(Comparator.comparingDouble((Map<?, ?> h) -> num(h.get("callsPerRequest")))).orElse(null);
@@ -135,7 +135,7 @@ public final class Findings {
         n.put(msMetric, ms);
         return new Finding(SLOW_DB_STEP, Finding.POSSIBLE_CAUSE, name + " take" + (name.endsWith(" calls") ? "" : "s")
                 + " about " + Math.round(perCall) + " ms per call (" + count(calls) + (calls == 1 ? " call" : " calls")
-                + " per " + per + ") — possible slow database step.",
+                + " per " + per + ") - possible slow database step.",
                 List.of(new Finding.Evidence(runId, msMetric, key), new Finding.Evidence(runId, "callsPerRequest", key)), n);
     }
 

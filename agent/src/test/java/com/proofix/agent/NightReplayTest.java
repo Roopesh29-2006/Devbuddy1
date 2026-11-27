@@ -123,7 +123,7 @@ class NightReplayTest {
         assertTrue(o.contains("Evidence\n  - Removed: a claim not backed by measurements.\n  - The slowest 5% take 1137 ms at 100 users.\n"), o);
         assertFalse(o.contains("95% of the time"), o);
         assertTrue(o.contains("Proposed fix (proposed, untested)\n  Increase the pool size.\n"), o);
-        assertTrue(o.contains("Proof\n  Not yet tested — no before/after run.\n"), o);
+        assertTrue(o.contains("Proof\n  Not yet tested - no before/after run of a fix.\n"), o);
         assertFalse(o.contains("proven"), o);
         assertFalse(o.contains("UNVERIFIED"), o);
 

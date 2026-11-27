@@ -57,7 +57,7 @@ public final class ReplyGuard {
     public static boolean untestedSuggestion(String reply) {
         if (reply == null) return false;
         if (reply.contains(UNTESTED_LABEL) || reply.contains(GENERAL_ADVICE)) return false;
-        String t = reply.replace('’', '\'').toLowerCase(Locale.ROOT);
+        String t = reply.replace('\u2019', '\'').toLowerCase(Locale.ROOT);
         for (String clause : t.split("[.!?;]+\\s|[.!?;]+$|\\n+")) {
             if (CHANGE_VERB.matcher(clause).find() && THING.matcher(clause).find() && !NEGATION.matcher(clause).find()) return true;
         }

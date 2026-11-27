@@ -42,7 +42,7 @@ public final class NumberCheck {
 
     private static final Pattern NUMBER = Pattern.compile("\\d{1,3}(?:,\\d{3})+(?:\\.\\d+)?|\\d+(?:\\.\\d+)?");
     private static final Pattern UNIT = Pattern.compile(
-            "^(\\s?%|\\s?(?:percent|per cent)\\b|\\s?(?:ms|milliseconds?)\\b|\\s?(?:s|sec|secs|seconds?)\\b|\\s?(?:x|times)\\b|\\s?×)",
+            "^(\\s?%|\\s?(?:percent|per cent)\\b|\\s?(?:ms|milliseconds?)\\b|\\s?(?:s|sec|secs|seconds?)\\b|\\s?(?:x|times)\\b|\\s?\u00d7)",
             Pattern.CASE_INSENSITIVE);
     private static final Pattern SLOWEST = Pattern.compile("(?i)slowest\\s+5\\s?%");
 
@@ -71,7 +71,7 @@ public final class NumberCheck {
                 String w = u.group(1).strip().toLowerCase(Locale.ROOT);
                 unit = w.startsWith("%") || w.startsWith("per") ? Unit.PERCENT
                         : w.startsWith("m") ? Unit.MS
-                        : w.startsWith("x") || w.startsWith("t") || w.startsWith("×") ? Unit.RATIO : Unit.SECONDS;
+                        : w.startsWith("x") || w.startsWith("t") || w.startsWith("\u00d7") ? Unit.RATIO : Unit.SECONDS;
                 unitLen = u.group(1).length();
             } else if (!rest.isEmpty() && Character.isLetter(rest.charAt(0))) {
                 continue; // "2xx", "95th", "3rd"

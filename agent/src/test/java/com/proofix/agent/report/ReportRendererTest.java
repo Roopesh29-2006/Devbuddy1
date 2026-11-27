@@ -55,7 +55,7 @@ class ReportRendererTest {
                   [evidence: CheckoutService.checkout (map)]
 
                 Proof
-                  Not yet tested — no before/after run.
+                  Not yet tested - no before/after run of a fix.
 
                 Limits of this test
                   - one page only

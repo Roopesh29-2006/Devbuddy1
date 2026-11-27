@@ -82,7 +82,7 @@ class FindingsTest {
     void manyDatabaseCallsNamesTheBusiestStepAndIsAPossibleCause() {
         Finding f = Findings.from(answer(0, db(52.6, 77), step("shop.CartItemRepository", "findById", 50, 70, true))).get(0);
         assertEquals(Finding.POSSIBLE_CAUSE, f.role());
-        assertEquals("About 53 database calls per checkout — possible N+1 pattern (one database call per record). Most come from "
+        assertEquals("About 53 database calls per checkout - possible N+1 pattern (one database call per record). Most come from "
                 + "CartItemRepository.findById (50 per checkout).", f.text());
         assertEquals(List.of(new Finding.Evidence(RUN, "callsPerRequest", TestMap.POSTGRES),
                 new Finding.Evidence(RUN, "callsPerRequest", "Method:shop.CartItemRepository.findById()")), f.evidence());
@@ -92,7 +92,7 @@ class FindingsTest {
     @Test
     void withoutASingleBusyStepOnlyTheCountIsGiven() {
         Finding f = Findings.from(answer(0, db(20, 10), step("shop.Cart", "load", 1, 5, true))).get(0);
-        assertEquals("About 20 database calls per checkout — possible N+1 pattern (one database call per record).", f.text());
+        assertEquals("About 20 database calls per checkout - possible N+1 pattern (one database call per record).", f.text());
         Finding g = Findings.from(answer(0, db(40, 10), step("shop.Cart", "load", 12, 5, true))).get(0);
         assertTrue(g.text().endsWith(" The step making the most is Cart.load (12 per checkout)."), g.text());
     }
@@ -106,7 +106,7 @@ class FindingsTest {
         assertEquals(List.of(Findings.POOL_WAIT), kinds(answer(0, pool(0.31))));
         Finding f = Findings.from(answer(0, pool(0.897))).get(0);
         assertEquals(Finding.SYMPTOM, f.role());
-        assertEquals("Requests wait for a free database connection (89.7% of time). This shows the line is full, not why — "
+        assertEquals("Requests wait for a free database connection (89.7% of time). This shows the line is full, not why - "
                 + "check how long each request holds a connection.", f.text());
         assertEquals(List.of(new Finding.Evidence(RUN, "selfShare", TestMap.POOL)), f.evidence());
     }
@@ -129,10 +129,10 @@ class FindingsTest {
     void aSlowDatabaseStepTextAndRole() {
         Finding f = Findings.from(answer(0, step("shop.Report", "build", 1, 240, true))).get(0);
         assertEquals(Finding.POSSIBLE_CAUSE, f.role());
-        assertEquals("Report.build takes about 240 ms per call (1 call per checkout) — possible slow database step.", f.text());
+        assertEquals("Report.build takes about 240 ms per call (1 call per checkout) - possible slow database step.", f.text());
         assertEquals(240.0, f.numbers().get("msPerCall"));
         Finding d = Findings.from(answer(0, db(2, 300))).get(0);
-        assertEquals("Postgres calls take about 150 ms per call (2 calls per checkout) — possible slow database step.", d.text());
+        assertEquals("Postgres calls take about 150 ms per call (2 calls per checkout) - possible slow database step.", d.text());
     }
 
     // --- UNEXPLAINED_TIME -------------------------------------------------------------------

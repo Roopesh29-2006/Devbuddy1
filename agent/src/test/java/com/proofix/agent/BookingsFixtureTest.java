@@ -56,10 +56,10 @@ class BookingsFixtureTest {
     void findingsComeFromThisAppsNamesAndNumbers() throws Exception {
         List<Finding> f = Findings.forRun(graph, BookingsMap.PAGE, RUN).orElseThrow();
         assertEquals(List.of("MANY_DB_CALLS", "POOL_WAIT"), f.stream().map(Finding::kind).toList());
-        assertEquals("About 18 database calls per booking — possible N+1 pattern (one database call per record). Most come from "
+        assertEquals("About 18 database calls per booking - possible N+1 pattern (one database call per record). Most come from "
                 + "SeatRepository.findById (17 per booking).", f.get(0).text());
         assertEquals(Finding.POSSIBLE_CAUSE, f.get(0).role());
-        assertEquals("Requests wait for a free database connection (45% of time). This shows the line is full, not why — "
+        assertEquals("Requests wait for a free database connection (45% of time). This shows the line is full, not why - "
                 + "check how long each request holds a connection.", f.get(1).text());
         assertEquals(Finding.SYMPTOM, f.get(1).role());
     }
@@ -175,7 +175,7 @@ class BookingsFixtureTest {
         assertTrue(o.contains("  Meets the target (slowest 5% under 600 ms) up to 25 users; not at 50 (640 ms).\n"), o);
         assertTrue(o.contains("Root cause (measured)\n  About 18 database calls per booking.\n"), o);
         assertTrue(o.contains("Proposed fix (proposed, untested)"), o);
-        assertTrue(o.contains("Proof\n  Not yet tested — no before/after run.\n"), o);
+        assertTrue(o.contains("Proof\n  Not yet tested - no before/after run of a fix.\n"), o);
         assertTrue(o.contains("DevBuddy> Against your 600 ms target it holds up to 25 users.\n"), o);
         assertFalse(o.contains("Warning:") || o.contains("Removed:"), o);
     }

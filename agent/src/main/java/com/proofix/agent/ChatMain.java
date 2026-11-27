@@ -7,6 +7,7 @@ import com.proofix.agent.chats.ChatStore;
 import com.proofix.agent.chats.Redact;
 import com.proofix.agent.model.ModelErrors;
 import com.proofix.agent.model.RetryingLlm;
+import com.proofix.agent.text.AsciiPrintStream;
 import com.proofix.agent.verdict.Target;
 import com.proofix.agent.tools.StepUpExecutor;
 import com.proofix.runner.angio.AngioException;
@@ -60,8 +61,9 @@ public final class ChatMain {
         // ADK only uses the OpenTelemetry API; make sure nothing is ever exported (no network but the model API).
         System.setProperty("otel.sdk.disabled", "true");
         System.setProperty("otel.java.global-autoconfigure.enabled", "false");
-        PrintStream out = System.out;
-        PrintStream err = System.err;
+        // Plain ASCII on the console (a PowerShell 5.1 console shows other characters as "?").
+        PrintStream out = new AsciiPrintStream(new java.io.FileOutputStream(java.io.FileDescriptor.out));
+        PrintStream err = new AsciiPrintStream(new java.io.FileOutputStream(java.io.FileDescriptor.err));
         AngioPaths paths;
         try {
             paths = AngioPaths.fromSystem();

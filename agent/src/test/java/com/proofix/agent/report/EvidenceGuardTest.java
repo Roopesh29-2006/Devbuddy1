@@ -165,7 +165,7 @@ class EvidenceGuardTest {
         String o = output();
         assertEquals("proposed (untested)", validator.check(poolReport("89.7%", 0.897)).report().proposedFix().status());
         assertTrue(o.contains("Proposed fix (proposed, untested)\n  Increase the pool size to 50.\n"), o);
-        assertTrue(o.contains("Proof\n  Not yet tested — no before/after run.\n"), o);
+        assertTrue(o.contains("Proof\n  Not yet tested - no before/after run of a fix.\n"), o);
         assertFalse(o.contains("The wait is 89.7% of the time."), "the model's proof is ignored: " + o);
     }
 
