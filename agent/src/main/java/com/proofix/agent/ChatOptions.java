@@ -38,13 +38,21 @@ import java.util.regex.Pattern;
  * without the model, then exit.
  */
 public record ChatOptions(Mode mode, Path graph, String baseUrl, byte[] body, String model, String resumeId, boolean debug,
-                          Integer targetP95Ms, App app, Tests tests, String proveRef, String provePage) {
+                          Integer targetP95Ms, App app, Tests tests, String proveRef, String provePage, Ui ui) {
 
     /** The chat options without tests or a proof. */
     public ChatOptions(Mode mode, Path graph, String baseUrl, byte[] body, String model, String resumeId, boolean debug,
                        Integer targetP95Ms, App app) {
-        this(mode, graph, baseUrl, body, model, resumeId, debug, targetP95Ms, app, null, null, null);
+        this(mode, graph, baseUrl, body, model, resumeId, debug, targetP95Ms, app, null, null, null, null);
     }
+
+    public ChatOptions(Mode mode, Path graph, String baseUrl, byte[] body, String model, String resumeId, boolean debug,
+                       Integer targetP95Ms, App app, Tests tests, String proveRef, String provePage) {
+        this(mode, graph, baseUrl, body, model, resumeId, debug, targetP95Ms, app, tests, proveRef, provePage, null);
+    }
+
+    /** The DevBuddy page ({@code --ui}): its port (0: a free one). Null without --ui. */
+    public record Ui(int port) {}
 
     /** The person's test command ({@code --test-cmd}) and its time limit; null without --test-cmd. */
     public record Tests(String command, int timeoutS) {
@@ -73,7 +81,7 @@ public record ChatOptions(Mode mode, Path graph, String baseUrl, byte[] body, St
     public static final String USAGE = "usage: devbuddy-agent chat --graph <g.rl> --base-url <url> [--body-file <f>] [--model <name>]"
             + " [--target-p95-ms <n>]\n"
             + "           [--app-start \"<command>\" [--app-ready-path </path>] [--app-ready-log \"<text>\"] [--app-ready-timeout-s <n>]]\n"
-            + "           [--test-cmd \"<command>\" [--test-timeout-s <n>]]\n"
+            + "           [--test-cmd \"<command>\" [--test-timeout-s <n>]] [--ui [--ui-port <n>]]\n"
             + "       devbuddy-agent chat --prove <branch-or-commit> --page \"<page>\" --graph <g.rl> --base-url <url>"
             + " --app-start \"<command>\" [...]\n"
             + "       devbuddy-agent chat --resume <id> --graph <g.rl> --base-url <url> [--body-file <f>] [--model <name>]"
@@ -94,13 +102,31 @@ public record ChatOptions(Mode mode, Path graph, String baseUrl, byte[] body, St
         Map<String, String> o = new LinkedHashMap<>();
         for (int i = 1; i < args.length; i++) {
             String a = args[i];
-            if (a.equals("--list") || a.equals("--check") || a.equals("--debug")) {
+            if (a.equals("--list") || a.equals("--check") || a.equals("--debug") || a.equals("--ui")) {
                 if (o.put(a.substring(2), "") != null) throw new UsageException(a + " given twice");
                 continue;
             }
             if (!a.startsWith("--") || a.length() < 3) throw new UsageException("unexpected argument " + a);
             if (i + 1 >= args.length) throw new UsageException(a + " needs a value");
             if (o.put(a.substring(2), args[++i]) != null) throw new UsageException(a + " given twice");
+        }
+        if (o.containsKey("ui-port") && !o.containsKey("ui")) throw new UsageException("--ui-port needs --ui");
+        if (o.containsKey("ui") && (o.containsKey("list") || o.containsKey("check") || o.containsKey("prove"))) {
+            throw new UsageException("--ui is for a chat; it does not go with --list, --check or --prove");
+        }
+        Ui ui = null;
+        if (o.containsKey("ui")) {
+            int port = 0;
+            if (o.containsKey("ui-port")) {
+                String v = o.get("ui-port");
+                if (!v.matches("\\d{4,5}") || Integer.parseInt(v) < 1024 || Integer.parseInt(v) > 65535) {
+                    throw new UsageException("--ui-port must be 1024 to 65535");
+                }
+                port = Integer.parseInt(v);
+            }
+            ui = new Ui(port);
+            o.remove("ui");
+            o.remove("ui-port");
         }
         if (o.containsKey("list")) {
             if (o.size() != 1) throw new UsageException("--list takes no other options");
@@ -148,7 +174,7 @@ public record ChatOptions(Mode mode, Path graph, String baseUrl, byte[] body, St
         if (ref == null) {
             if (page != null) throw new UsageException("--page needs --prove");
             return new ChatOptions(resume == null ? Mode.NEW : Mode.RESUME, graph, base, body, model(o, env), resume, debug, target,
-                    app, tests, null, null);
+                    app, tests, null, null, ui);
         }
         if (resume != null) throw new UsageException("--prove runs without a chat; leave out --resume");
         if (ref.isBlank() || ref.startsWith("-")) throw new UsageException("--prove needs a branch or commit, like fix/my-change");

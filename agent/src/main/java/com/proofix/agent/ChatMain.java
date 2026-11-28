@@ -64,7 +64,16 @@ public final class ChatMain {
     public record Environment(UnaryOperator<String> env, BufferedReader in, PrintStream out, PrintStream err, Clock clock,
                               AngioPaths paths, Function<String, BaseLlm> model, RetryingLlm.Sleeper sleeper,
                               StepUpExecutor executor, Scheduler modelTimer, AppHost app, java.util.function.Consumer<String> toolFault,
-                              java.nio.file.Path folder) {
+                              java.nio.file.Path folder, java.util.function.Consumer<java.net.URI> browser) {
+        /** The real browser opener. */
+        public Environment(UnaryOperator<String> env, BufferedReader in, PrintStream out, PrintStream err, Clock clock,
+                           AngioPaths paths, Function<String, BaseLlm> model, RetryingLlm.Sleeper sleeper,
+                           StepUpExecutor executor, Scheduler modelTimer, AppHost app, java.util.function.Consumer<String> toolFault,
+                           java.nio.file.Path folder) {
+            this(env, in, out, err, clock, paths, model, sleeper, executor, modelTimer, app, toolFault, folder,
+                    com.proofix.agent.ui.Browser::open);
+        }
+
         /** The current folder. */
         public Environment(UnaryOperator<String> env, BufferedReader in, PrintStream out, PrintStream err, Clock clock,
                            AngioPaths paths, Function<String, BaseLlm> model, RetryingLlm.Sleeper sleeper,
@@ -231,6 +240,28 @@ public final class ChatMain {
         } else if (chat.entries().stream().anyMatch(x -> "app".equals(x.get("type")))) {
             out.println("This chat started your app last time; without --app-start DevBuddy does not start it now.");
         }
+        com.proofix.agent.ui.UiServer ui = null;
+        if (options.ui() != null) {
+            try {
+                ui = com.proofix.agent.ui.UiServer.start(options.ui().port());
+            } catch (IOException x) {
+                e.err().println("chat: the DevBuddy page could not start on 127.0.0.1"
+                        + (options.ui().port() == 0 ? "" : ":" + options.ui().port()) + " (" + x.getClass().getSimpleName() + ")");
+                if (app != null) {
+                    app.shutdown();
+                    e.app().removeHook().accept(hook);
+                }
+                return USAGE_ERROR;
+            }
+            // the one line that carries the token: printed here only, never saved or logged
+            out.println("DevBuddy page: " + ui.link() + " (opened in your browser)");
+            out.flush();
+            try {
+                e.browser().accept(ui.link());
+            } catch (RuntimeException x) {
+                out.println("Open that link in your browser.");
+            }
+        }
         BaseLlm model = new RetryingLlm(e.model().apply(options.model()), e.sleeper(), e.modelTimer(), e.out());
         com.proofix.agent.proof.ProveTool.Setup proof = app == null ? null : proofSetup(options, e, chat.id(), true, false);
         ChatSession session = new ChatSession(options.graph(), options.baseUrl(), options.body(), model,
@@ -260,6 +291,7 @@ public final class ChatMain {
                 app.shutdown();
                 e.app().removeHook().accept(hook);
             }
+            if (ui != null) ui.close();
         }
     }
 

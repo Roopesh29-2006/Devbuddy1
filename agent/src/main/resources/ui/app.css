@@ -1,0 +1,9 @@
+:root {
+  --bg: #F7F7F5; --panel: #FFFFFF; --border: #E4E4E0; --text: #1A1A18; --text-2: #6B6B66; --muted: #9A9A94;
+  --accent: #1F5FBF;
+  --good: #1E7F4F; --warn: #B7791F; --bad: #B42318; --good-bg: #E8F3EC; --warn-bg: #FBF3E3; --bad-bg: #FBEAE8;
+  --font: -apple-system, "Segoe UI", system-ui, sans-serif;
+  --mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
+}
+html, body { margin: 0; background: var(--bg); color: var(--text); font: 13px/1.45 var(--font); }
+.muted { color: var(--muted); padding: 16px; }
