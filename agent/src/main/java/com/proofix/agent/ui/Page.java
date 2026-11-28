@@ -1,0 +1,92 @@
+package com.proofix.agent.ui;
+
+import java.io.IOException;
+import java.io.PrintStream;
+import java.time.Clock;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * The DevBuddy page of one chat: its server, its events, what the person types there and the approver that
+ * asks there. {@link #close} ends the stream with an {@code ended} event and stops the server.
+ */
+public final class Page implements AutoCloseable {
+
+    /** How long the server waits for open streams to send the {@code ended} event when it stops. */
+    static final int STOP_SECONDS = 2;
+
+    private final UiServer server;
+    private final Events events = new Events();
+    private final UiInput input = new UiInput();
+    private final UiApprover approver;
+    private boolean closed;
+
+    private Page(UiServer server, PrintStream terminal, Clock clock) {
+        this.server = server;
+        this.approver = new UiApprover(events, terminal, clock);
+        Endpoints.register(server, events, input, approver);
+    }
+
+    public static Page start(int port, PrintStream terminal, Clock clock) throws IOException {
+        return new Page(UiServer.start(port), terminal, clock);
+    }
+
+    public UiServer server() {
+        return server;
+    }
+
+    public Events events() {
+        return events;
+    }
+
+    public UiInput input() {
+        return input;
+    }
+
+    public UiApprover approver() {
+        return approver;
+    }
+
+    /**
+     * Replays a resumed chat's earlier entries as events (what was asked and answered, the notices and the
+     * reports exactly as shown then), so the page starts where the chat is.
+     */
+    public void replay(List<Map<String, Object>> entries) {
+        for (Map<String, Object> e : entries) {
+            String type = String.valueOf(e.get("type"));
+            switch (type) {
+                case "user", "notice" -> events.emit(type, Map.of("text", String.valueOf(e.get("text")), "earlier", true));
+                case "agent" -> events.emit("agent", Map.of("text", String.valueOf(e.get("text")), "earlier", true));
+                case "approval" -> events.emit("notice", Map.of("text", e.get("question") + " " + e.get("answer"), "earlier", true));
+                case "report", "fallback" -> {
+                    if (e.get("rendered") instanceof String text) {
+                        Map<String, Object> r = new LinkedHashMap<>();
+                        r.put("rendered", text);
+                        r.put("earlier", true);
+                        if ("fallback".equals(type)) r.put("fallback", true);
+                        events.emit("report", r);
+                    }
+                }
+                default -> { }
+            }
+        }
+    }
+
+    /** Ends the chat in the page: a waiting question is answered no, the {@code ended} event goes out, the server stops. */
+    @Override
+    public synchronized void close() {
+        close(null);
+    }
+
+    public synchronized void close(String line) {
+        if (closed) return;
+        closed = true;
+        approver.close();
+        input.end();
+        Map<String, Object> f = new LinkedHashMap<>();
+        if (line != null) f.put("text", line);
+        events.end(f);
+        server.stop(STOP_SECONDS);
+    }
+}

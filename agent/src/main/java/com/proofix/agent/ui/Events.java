@@ -1,0 +1,61 @@
+package com.proofix.agent.ui;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * The chat's events for the page, in order, kept in memory for the whole chat so a page that connects late
+ * or reconnects gets everything again ({@link #after}). Each event has a sequence number ({@code seq},
+ * from 1), a {@code type} and its fields. Never written to disk. After {@link #end} nothing more comes.
+ */
+public final class Events implements UiEvents {
+
+    /** At most this many events are kept; a chat never comes near it. */
+    static final int MAX_EVENTS = 50_000;
+
+    private final List<Map<String, Object>> log = new ArrayList<>();
+    private boolean ended;
+
+    @Override
+    public synchronized void emit(String type, Map<String, Object> fields) {
+        if (ended || log.size() >= MAX_EVENTS) return;
+        Map<String, Object> e = new LinkedHashMap<>();
+        e.put("seq", (long) log.size() + 1);
+        e.put("type", type);
+        if (fields != null) for (Map.Entry<String, Object> f : fields.entrySet()) if (!f.getKey().equals("seq")) e.put(f.getKey(), f.getValue());
+        log.add(java.util.Collections.unmodifiableMap(e));
+        notifyAll();
+    }
+
+    /** The last event: {@code ended}, with {@code fields}. */
+    public synchronized void end(Map<String, Object> fields) {
+        emit("ended", fields);
+        ended = true;
+        notifyAll();
+    }
+
+    public synchronized boolean ended() {
+        return ended;
+    }
+
+    /** The events after sequence number {@code seq} (0: all). */
+    public synchronized List<Map<String, Object>> after(long seq) {
+        int from = (int) Math.max(0, Math.min(seq, log.size()));
+        return List.copyOf(log.subList(from, log.size()));
+    }
+
+    /** {@link #after}, waiting up to {@code millis} for one when there is none yet (and the chat has not ended). */
+    public synchronized List<Map<String, Object>> await(long seq, long millis) throws InterruptedException {
+        if (seq >= log.size() && !ended) wait(millis);
+        return after(seq);
+    }
+
+    /** Every event so far of {@code type} (tests). */
+    public synchronized List<Map<String, Object>> of(String type) {
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (Map<String, Object> e : log) if (type.equals(e.get("type"))) out.add(e);
+        return out;
+    }
+}

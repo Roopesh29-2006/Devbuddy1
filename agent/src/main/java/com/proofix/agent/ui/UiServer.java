@@ -214,7 +214,12 @@ public final class UiServer implements AutoCloseable {
 
     @Override
     public void close() {
-        server.stop(0);
+        stop(0);
+    }
+
+    /** Stops, giving open exchanges (an event stream sending its last event) up to {@code seconds} to finish. */
+    public void stop(int seconds) {
+        server.stop(seconds);
         threads.shutdownNow();
     }
 }

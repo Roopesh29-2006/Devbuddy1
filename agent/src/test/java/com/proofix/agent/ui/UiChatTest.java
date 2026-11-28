@@ -79,17 +79,31 @@ class UiChatTest {
         ScriptedLlm model = new ScriptedLlm().reply("Hello.");
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         PrintStream ps = new PrintStream(bytes, true, StandardCharsets.UTF_8);
-        List<URI> opened = new ArrayList<>();
-        ChatMain.Environment env = new ChatMain.Environment(Map.of("GOOGLE_API_KEY", KEY)::get,
-                new BufferedReader(new StringReader("hi\n\n")), ps, ps, clock, paths, name -> model, clock::advance,
-                ScriptedExecutor.healthy(clock), Schedulers.computation(), fake.host(new HashMap<>(Map.of("PATH", "/bin")), new ArrayList<>()),
-                null, tmp, opened::add);
-        int code = ChatMain.run(new String[] {"chat", "--graph", graph.toString(), "--base-url", fake.baseUrl(), "--app-start", "run-app",
-                "--ui"}, env);
+        PageDriver page = new PageDriver();
+        BufferedReader console = new BufferedReader(new java.io.Reader() {
+            @Override
+            public int read(char[] b, int off, int len) {
+                throw new AssertionError("in page mode the console is never read");
+            }
+
+            @Override
+            public void close() { }
+        });
+        ChatMain.Environment env = new ChatMain.Environment(Map.of("GOOGLE_API_KEY", KEY)::get, console, ps, ps, clock, paths,
+                name -> model, clock::advance, ScriptedExecutor.healthy(clock), Schedulers.computation(),
+                fake.host(new HashMap<>(Map.of("PATH", "/bin")), new ArrayList<>()), null, tmp, page.browser());
+        page.start(() -> ChatMain.run(new String[] {"chat", "--graph", graph.toString(), "--base-url", fake.baseUrl(), "--app-start",
+                "run-app", "--ui"}, env));
+        assertEquals(202, page.ask("hi").statusCode());
+        assertEquals("Hello.", page.next("agent").get("text"));
+        assertEquals(202, page.exitChat().statusCode());
+        page.drain();
+        int code = page.exitCode();
         String o = bytes.toString(StandardCharsets.UTF_8).replace("\r\n", "\n");
         assertEquals(ChatMain.OK, code, o);
-        assertEquals(1, opened.size());
-        String link = opened.get(0).toString();
+        String link = page.link().toString();
+        assertTrue(o.contains("Working on your question...\nAnswered in the page.\n"), o);
+        assertFalse(o.contains("Hello."), "the reply is in the page, not the terminal: " + o);
         assertTrue(link.matches("http://127\\.0\\.0\\.1:\\d+/#[A-Za-z0-9_-]{43}"), link);
         String token = link.substring(link.indexOf('#') + 1);
         assertTrue(o.contains("DevBuddy page: " + link + " (opened in your browser)\n"), o);

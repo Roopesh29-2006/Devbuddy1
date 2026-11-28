@@ -71,6 +71,8 @@ public final class ChatSession {
     }
 
     private final PrintStream out;
+    /** The DevBuddy page, or null (the console). */
+    private final com.proofix.agent.ui.UiEvents ui;
     private final ChatStore.Chat chat;
     private final Budget budget;
     private final ReportTool reportTool;
@@ -143,6 +145,20 @@ public final class ChatSession {
                        PrintStream debug, Target target, java.time.ZoneId zone, AppController app, Settings.Pool pool,
                        ErrorLog errorLog, java.util.function.Consumer<String> beforeCall,
                        com.proofix.agent.proof.ProveTool.Setup proofSetup) {
+        this(graph, baseUrl, body, model, approver, executor, budget, out, chat, context, modelName, redact, debug, target, zone,
+                app, pool, errorLog, beforeCall, proofSetup, null);
+    }
+
+    /**
+     * {@code ui} (or null: the console): the DevBuddy page. With it, replies, reports and DevBuddy's own results
+     * go to the page as events instead of {@code out}.
+     */
+    public ChatSession(Path graph, String baseUrl, byte[] body, BaseLlm model, Approver approver, StepUpExecutor executor,
+                       Budget budget, PrintStream out, ChatStore.Chat chat, String context, String modelName, Redact redact,
+                       PrintStream debug, Target target, java.time.ZoneId zone, AppController app, Settings.Pool pool,
+                       ErrorLog errorLog, java.util.function.Consumer<String> beforeCall,
+                       com.proofix.agent.proof.ProveTool.Setup proofSetup, com.proofix.agent.ui.UiEvents ui) {
+        this.ui = ui;
         this.out = out;
         this.target = target;
         this.chatRuns = new ChatRuns(zone);
@@ -189,11 +205,13 @@ public final class ChatSession {
         this.validator = new ReportValidator(graph, ledger, stepUps, target, chatRuns);
         validator.setExperiments(experiments); // their findings, the one allowed cross-session comparison, the setting rule
         validator.setProofs(proofs); // the Proof section, and before/after as an allowed comparison
-        this.reportTool = new ReportTool(validator, out, new ReportTool.Sink() {
+        this.reportTool = new ReportTool(validator, ui == null ? out : new PrintStream(java.io.OutputStream.nullOutputStream()),
+                new ReportTool.Sink() {
             @Override
             public void printed(com.proofix.agent.report.Report r, boolean verified, String text) {
                 reportShown = true;
                 save("report", map("verified", verified, "report", r.toJson(), "rendered", text));
+                emit("report", map("page", r.page(), "verified", verified, "rendered", text));
             }
 
             @Override
@@ -266,6 +284,7 @@ public final class ChatSession {
     /** One question: runs the agent until it answers, prints its replies, saves everything. */
     public Outcome ask(String question) {
         save("user", map("text", question));
+        emit("user", map("text", question));
         ledger.addTyped(question);
         reportShown = false;
         noFreshTest = false;
@@ -303,13 +322,15 @@ public final class ChatSession {
             if (find(e, LlmCallsLimitExceededException.class) != null) {
                 String line = "DevBuddy stopped: this question used its " + MAX_MODEL_CALLS + " model calls. Ask again, or ask something narrower.";
                 save("notice", map("text", line));
-                out.println(line);
+                if (ui == null) out.println(line);
+                emit("notice", map("text", line));
                 return Outcome.CALL_LIMIT;
             }
             lastFailure = ModelErrors.classify(e, modelName, redact);
             String line = lastFailure.line() + savedSuffix(chat.id());
             save("notice", map("text", line));
-            out.println(line);
+            if (ui == null) out.println(line);
+            emit("error", map("text", line));
             if (debug != null) debug.print(ModelErrors.trace(e, redact));
             return Outcome.FAILED;
         }
@@ -406,10 +427,13 @@ public final class ChatSession {
             proofLines.addAll(validator.proofLines(page));
         }
         String text = com.proofix.agent.report.ReportRenderer.fallback(verdicts, experimentLines, proofLines);
-        out.println();
-        out.print(text);
-        out.flush();
+        if (ui == null) {
+            out.println();
+            out.print(text);
+            out.flush();
+        }
         save("fallback", map("pages", new ArrayList<>(testedPages), "rendered", text));
+        emit("report", map("page", testedPages.iterator().next(), "fallback", true, "rendered", text));
         return true;
     }
 
@@ -440,9 +464,12 @@ public final class ChatSession {
         if (note) shown.append('\n').append(ReplyGuard.UNTESTED_NOTE);
         save("check", map("kind", "reply", "attempt", attempt, "text", reply, "checked", NumberCheck.written(reply), "failed", bad,
                 "action", bad.isEmpty() ? "shown" : "shown with a warning", "untestedNote", note));
-        out.println();
-        if (unchecked) out.println(NOT_CHECKED);
-        out.println("DevBuddy> " + ForPeople.plain(shown.toString())); // no Markdown marks on the console
+        if (ui == null) {
+            out.println();
+            if (unchecked) out.println(NOT_CHECKED);
+            out.println("DevBuddy> " + ForPeople.plain(shown.toString())); // no Markdown marks on the console
+        }
+        emit("agent", map("text", ForPeople.plain(shown.toString()), "notChecked", unchecked, "warned", !bad.isEmpty()));
         save("agent", map("text", shown.toString())); // the text as the model wrote it (rounded)
     }
 
@@ -454,7 +481,13 @@ public final class ChatSession {
         return null;
     }
 
+    /** Sends an event to the page (nothing without one). */
+    private void emit(String type, Map<String, Object> fields) {
+        if (ui != null) ui.emit(type, fields);
+    }
+
     private void saveBudget() {
+        emit("budget", map("testsLeft", budget.testsLeft(), "tests", Budget.MAX_TESTS, "secondsLeft", budget.timeLeft().toSeconds()));
         try {
             chat.budget(budget.testsUsed(), budget.timeUsed());
         } catch (ChatStore.StoreException e) {

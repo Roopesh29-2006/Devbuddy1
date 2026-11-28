@@ -210,6 +210,42 @@ public final class ChatMain {
             out.println("--- (" + budget.testsLeft() + " of " + Budget.MAX_TESTS + " tests and " + budget.timeLeft().toSeconds()
                     + " s of testing left) ---");
         }
+        com.proofix.agent.ui.Page page = null;
+        Thread pageHook = null;
+        if (options.ui() != null) { // before the app starts, so the page shows its start too
+            try {
+                page = com.proofix.agent.ui.Page.start(options.ui().port(), out, e.clock());
+            } catch (IOException x) {
+                e.err().println("chat: the DevBuddy page could not start on 127.0.0.1"
+                        + (options.ui().port() == 0 ? "" : ":" + options.ui().port()) + " (" + x.getClass().getSimpleName() + ")");
+                return USAGE_ERROR;
+            }
+            // the one line that carries the token: printed here only, never saved or logged
+            out.println("DevBuddy page: " + page.server().link() + " (opened in your browser)");
+            out.flush();
+            try {
+                e.browser().accept(page.server().link());
+            } catch (RuntimeException x) {
+                out.println("Open that link in your browser.");
+            }
+            java.util.Map<String, Object> config = new java.util.LinkedHashMap<>();
+            config.put("chatId", chat.id());
+            config.put("baseUrl", options.baseUrl());
+            config.put("map", options.graph().getFileName().toString());
+            config.put("model", options.model());
+            config.put("target", target.describe());
+            config.put("targetP95Ms", target.p95Ms());
+            config.put("testsLeft", budget.testsLeft());
+            config.put("tests", Budget.MAX_TESTS);
+            config.put("appStarted", appWords != null);
+            config.put("testCommand", options.tests() != null);
+            config.put("dataNotice", DevBuddyAgent.DATA_NOTICE);
+            page.events().emit("config", config);
+            if (options.mode() == ChatOptions.Mode.RESUME) page.replay(chat.entries());
+            pageHook = new Thread(page::close, "devbuddy-close-page"); // Ctrl+C: a waiting question is answered no
+            e.app().addHook().accept(pageHook);
+        }
+        com.proofix.agent.ui.UiEvents events = page == null ? null : page.events();
         AppController app = null;
         Settings.Pool pool = null;
         Thread hook = null;
@@ -221,7 +257,7 @@ public final class ChatMain {
             AppController owned = app;
             hook = new Thread(owned::shutdown, "devbuddy-stop-app");
             e.app().addHook().accept(hook); // Ctrl+C stops the app too
-            notice(chat, out, APP_NOTICE);
+            notice(chat, out, events, APP_NOTICE);
             try {
                 chat.add("app", java.util.Map.of("text", APP_COMMAND_SAVED));
             } catch (ChatStore.StoreException x) {
@@ -231,43 +267,50 @@ public final class ChatMain {
             pool = Settings.pool(options.graph(), app.placeholders());
             AppController.Started s = app.start(pool.normal()); // {pool_size}: the current value
             if (!s.ready()) {
-                notice(chat, out, "Your app did not start: " + s.why() + ". Its output is in the log " + app.log());
+                notice(chat, out, events, "Your app did not start: " + s.why() + ". Its output is in the log " + app.log());
                 app.shutdown();
                 e.app().removeHook().accept(hook);
+                if (page != null) {
+                    page.close("Your app did not start: " + s.why() + ".");
+                    e.app().removeHook().accept(pageHook);
+                }
                 return APP_ERROR;
             }
-            notice(chat, out, "Your app is ready (" + s.took().toSeconds() + " s).");
+            notice(chat, out, events, "Your app is ready (" + s.took().toSeconds() + " s).");
         } else if (chat.entries().stream().anyMatch(x -> "app".equals(x.get("type")))) {
             out.println("This chat started your app last time; without --app-start DevBuddy does not start it now.");
         }
-        com.proofix.agent.ui.UiServer ui = null;
-        if (options.ui() != null) {
-            try {
-                ui = com.proofix.agent.ui.UiServer.start(options.ui().port());
-            } catch (IOException x) {
-                e.err().println("chat: the DevBuddy page could not start on 127.0.0.1"
-                        + (options.ui().port() == 0 ? "" : ":" + options.ui().port()) + " (" + x.getClass().getSimpleName() + ")");
-                if (app != null) {
-                    app.shutdown();
-                    e.app().removeHook().accept(hook);
-                }
-                return USAGE_ERROR;
-            }
-            // the one line that carries the token: printed here only, never saved or logged
-            out.println("DevBuddy page: " + ui.link() + " (opened in your browser)");
-            out.flush();
-            try {
-                e.browser().accept(ui.link());
-            } catch (RuntimeException x) {
-                out.println("Open that link in your browser.");
-            }
-        }
         BaseLlm model = new RetryingLlm(e.model().apply(options.model()), e.sleeper(), e.modelTimer(), e.out());
         com.proofix.agent.proof.ProveTool.Setup proof = app == null ? null : proofSetup(options, e, chat.id(), true, false);
+        // in page mode the tools' lines go to the page, approvals come only from its buttons
+        PrintStream sessionOut = page == null ? out : new com.proofix.agent.ui.UiLines(events, out);
+        com.proofix.agent.approval.Approver approver = page == null ? new ConsoleApprover(e.in(), out) : page.approver();
         ChatSession session = new ChatSession(options.graph(), options.baseUrl(), options.body(), model,
-                new ConsoleApprover(e.in(), out), e.executor(), budget, out, chat, context, options.model(), redact, debug, target,
-                e.clock().getZone(), app, pool, new ErrorLog(e.paths().root(), chat.id(), redact, e.clock()), e.toolFault(), proof);
+                approver, e.executor(), budget, sessionOut, chat, context, options.model(), redact, debug, target,
+                e.clock().getZone(), app, pool, new ErrorLog(e.paths().root(), chat.id(), redact, e.clock()), e.toolFault(), proof,
+                events);
+        String saved = "Chat saved: " + chat.id() + " (reopen with chat --resume " + chat.id() + ")";
         try {
+            if (page != null) {
+                out.println("Ask your questions in the page. End the chat there, or press Ctrl+C here.");
+                while (true) {
+                    String q = page.input().take();
+                    if (q == null) break;
+                    out.println("Working on your question...");
+                    out.flush();
+                    ChatSession.Outcome outcome = session.ask(q);
+                    if (outcome == ChatSession.Outcome.FAILED) {
+                        out.println(session.lastFailure().line() + ChatSession.savedSuffix(chat.id()));
+                        page.close(session.lastFailure().line() + ChatSession.savedSuffix(chat.id()));
+                        return session.lastFailure().exitCode();
+                    }
+                    out.println("Answered in the page.");
+                    out.flush();
+                }
+                out.println(saved);
+                page.close(saved);
+                return OK;
+            }
             out.println("Ask a question about your app (an empty line or \"exit\" ends the chat).");
             while (true) {
                 out.print("you> ");
@@ -284,14 +327,17 @@ public final class ChatMain {
                     return session.lastFailure().exitCode(); // its line already said the chat is saved; no new prompt
                 }
             }
-            out.println("Chat saved: " + chat.id() + " (reopen with chat --resume " + chat.id() + ")");
+            out.println(saved);
             return OK;
         } finally {
             if (app != null) {
                 app.shutdown();
                 e.app().removeHook().accept(hook);
             }
-            if (ui != null) ui.close();
+            if (page != null) {
+                page.close(saved);
+                e.app().removeHook().accept(pageHook);
+            }
         }
     }
 
@@ -419,6 +465,12 @@ public final class ChatMain {
 
     /** Prints a line and saves it as a notice (redacted like every entry). */
     private static void notice(ChatStore.Chat chat, PrintStream out, String line) {
+        notice(chat, out, null, line);
+    }
+
+    /** The same, also to the page when there is one. */
+    private static void notice(ChatStore.Chat chat, PrintStream out, com.proofix.agent.ui.UiEvents events, String line) {
+        if (events != null) events.emit("notice", java.util.Map.of("text", line));
         out.println(line);
         try {
             chat.add("notice", java.util.Map.of("text", line));
