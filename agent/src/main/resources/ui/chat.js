@@ -1,0 +1,157 @@
+// DevBuddy page: the header bar and the chat pane (messages, progress lines, approval cards, the input).
+// Everything shown is text from DevBuddy's events; nothing is computed here.
+"use strict";
+
+(() => {
+  const $ = id => document.getElementById(id);
+  const el = (tag, cls, text) => DB.el(tag, cls, text);
+  let log;
+  let open = new Map(); // approval id -> card, while it waits
+
+  function scrollDown() {
+    log.scrollTop = log.scrollHeight;
+  }
+
+  function add(node) {
+    const empty = $("chat-empty");
+    if (empty) empty.remove();
+    log.appendChild(node);
+    scrollDown();
+    return node;
+  }
+
+  function message(who, cls, text, earlier) {
+    const m = el("div", "msg " + cls + (earlier ? " earlier" : ""));
+    m.appendChild(el("span", "msg-who", who));
+    m.appendChild(el("span", "msg-text", text));
+    return add(m);
+  }
+
+  function setBudget(left, total) {
+    if (typeof left === "number" && typeof total === "number") {
+      $("bar-budget").textContent = left + " of " + total + " tests left";
+    }
+  }
+
+  DB.on("config", e => {
+    $("bar-url").textContent = e.baseUrl || "";
+    $("bar-map").textContent = e.map ? "map " + e.map : "";
+    $("bar-target").textContent = e.target || "";
+    $("bar-model").textContent = e.model ? "model " + e.model : "";
+    setBudget(e.testsLeft, e.tests);
+    const example = e.pages && e.pages.length ? e.pages[0] : "a page";
+    const empty = $("chat-empty");
+    if (empty) empty.textContent = "Ask about a page, for example: Can " + example + " handle 100 users?";
+    $("ask-text").placeholder = "Ask about a page, for example: Can " + example + " handle 100 users?";
+  });
+
+  DB.on("budget", e => setBudget(e.testsLeft, e.tests));
+
+  DB.on("connection", e => {
+    const dot = $("conn-dot");
+    dot.className = "dot " + (e.state === "live" ? "live" : e.state === "reconnecting" ? "reconnecting" : "ended");
+    $("conn-text").textContent = e.state === "live" ? "live" : e.state === "reconnecting" ? "reconnecting"
+      : e.state === "forbidden" ? "no access: open the link from the terminal" : e.state === "ended" ? "chat ended" : e.state;
+  });
+
+  DB.on("user", e => message("You", "you", e.text, e.earlier));
+
+  DB.on("agent", e => {
+    const m = message("DevBuddy", "agent" + (e.notChecked ? " not-checked" : "") + (e.warned ? " warned" : ""), "", e.earlier);
+    const text = m.querySelector(".msg-text");
+    if (e.notChecked) m.insertBefore(el("span", "label", "Not checked as a report"), text);
+    text.textContent = e.text;
+  });
+
+  DB.on("line", e => add(el("div", "line", e.text)));
+  DB.on("notice", e => add(el("div", "notice" + (e.earlier ? " earlier" : ""), e.text)));
+  DB.on("error", e => add(el("div", "error", e.text)));
+
+  DB.on("approval", e => {
+    const card = el("div", "approval");
+    card.dataset.id = e.id;
+    const kind = e.kind === "proof" ? "Prove a fix" : e.kind === "experiment" ? "Experiment" : "Load test";
+    card.appendChild(el("span", "approval-kind", kind));
+    card.appendChild(el("span", "approval-q", e.question));
+    const actions = el("div", "approval-actions");
+    const yes = el("button", "btn btn-primary", "Yes");
+    const no = el("button", "btn", "No");
+    yes.type = "button";
+    no.type = "button";
+    yes.addEventListener("click", () => answer(e.id, true));
+    no.addEventListener("click", () => answer(e.id, false));
+    actions.appendChild(yes);
+    actions.appendChild(no);
+    actions.appendChild(el("span", "approval-keys", "or press Y / N"));
+    card.appendChild(actions);
+    open.set(e.id, card);
+    add(card);
+  });
+
+  DB.on("answered", e => {
+    const card = open.get(e.id) || log.querySelector('.approval[data-id="' + CSS.escape(e.id) + '"]');
+    open.delete(e.id);
+    if (!card) return;
+    const actions = card.querySelector(".approval-actions");
+    if (actions) actions.remove();
+    card.appendChild(el("span", "approval-answer", (e.yes ? "You said yes" : "You said no") + (e.at ? ", " + e.at : "")));
+  });
+
+  DB.on("report", e => { // the report as DevBuddy rendered it (sections come from cards.js when present)
+    if (window.DBCards && window.DBCards.handlesReports) return;
+    const body = $("report-body");
+    body.textContent = "";
+    body.appendChild(el("pre", "report-rendered", e.rendered || ""));
+    $("report-note").textContent = e.fallback ? "DevBuddy's own results (no checked report)" : e.verified === false ? "unverified" : "";
+  });
+
+  DB.on("ended", e => {
+    for (const card of open.values()) {
+      const a = card.querySelector(".approval-actions");
+      if (a) a.remove();
+    }
+    open.clear();
+    add(el("div", "notice", e.text || "The chat has ended."));
+    $("ask-text").disabled = true;
+    $("ask-send").disabled = true;
+    $("end-chat").disabled = true;
+  });
+
+  async function answer(id, yes) {
+    const card = open.get(id);
+    if (card) for (const b of card.querySelectorAll("button")) b.disabled = true; // one answer only
+    const r = await DB.post("/approve", { id: id, yes: yes });
+    if (card && (r.status !== 200 || !r.json || !r.json.accepted) && open.has(id)) {
+      for (const b of card.querySelectorAll("button")) b.disabled = false;
+    }
+  }
+
+  async function send() {
+    const box = $("ask-text");
+    const text = box.value.trim();
+    if (!text || DB.isEnded()) return;
+    $("ask-send").disabled = true;
+    const r = await DB.post("/ask", { text: text });
+    $("ask-send").disabled = DB.isEnded();
+    if (r.status === 202) box.value = "";
+    else add(el("div", "error", (r.json && r.json.why) || "The question was not sent."));
+  }
+
+  document.addEventListener("DOMContentLoaded", () => {
+    log = $("chat-log");
+    $("ask-form").addEventListener("submit", ev => { ev.preventDefault(); send(); });
+    $("ask-text").addEventListener("keydown", ev => {
+      if (ev.key === "Enter" && !ev.shiftKey) { ev.preventDefault(); send(); }
+    });
+    $("end-chat").addEventListener("click", () => DB.post("/exit", {}));
+    document.addEventListener("keydown", ev => { // Y / N answer the visible approval card (not while typing)
+      const t = ev.target;
+      if (t && (t.tagName === "TEXTAREA" || t.tagName === "INPUT" || t.tagName === "SELECT")) return;
+      if (ev.key !== "y" && ev.key !== "Y" && ev.key !== "n" && ev.key !== "N") return;
+      const ids = Array.from(open.keys());
+      if (!ids.length) return;
+      ev.preventDefault();
+      answer(ids[ids.length - 1], ev.key === "y" || ev.key === "Y");
+    });
+  });
+})();

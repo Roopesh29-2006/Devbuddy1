@@ -128,6 +128,10 @@ public final class UiServer implements AutoCloseable {
                 return;
             }
             String path = x.getRequestURI().getRawPath();
+            if (path.equals("/favicon.ico")) { // the browser asks on its own; the page has no icon
+                x.sendResponseHeaders(204, -1);
+                return;
+            }
             String[] file = FILES.get(path);
             if (file != null) {
                 if (!x.getRequestMethod().equals("GET") && !x.getRequestMethod().equals("HEAD")) {

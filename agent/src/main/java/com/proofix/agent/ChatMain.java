@@ -240,6 +240,19 @@ public final class ChatMain {
             config.put("appStarted", appWords != null);
             config.put("testCommand", options.tests() != null);
             config.put("dataNotice", DevBuddyAgent.DATA_NOTICE);
+            java.util.List<String> pages = new java.util.ArrayList<>(); // the map's pages, for the page's example question
+            try {
+                if (GraphQueries.pages(options.graph()).get("pages") instanceof java.util.List<?> l) {
+                    for (Object p : l) {
+                        if (p instanceof java.util.Map<?, ?> m && m.get("method") != null && m.get("path") != null) {
+                            pages.add(m.get("method") + " " + m.get("path"));
+                        }
+                    }
+                }
+            } catch (GraphStore.GraphStoreException x) {
+                // checked readable above; none then
+            }
+            config.put("pages", pages);
             page.events().emit("config", config);
             if (options.mode() == ChatOptions.Mode.RESUME) page.replay(chat.entries());
             pageHook = new Thread(page::close, "devbuddy-close-page"); // Ctrl+C: a waiting question is answered no

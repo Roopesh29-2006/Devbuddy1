@@ -5,8 +5,46 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>DevBuddy</title>
 <link rel="stylesheet" href="app.css">
+<script src="events.js" defer></script>
+<script src="chat.js" defer></script>
 </head>
 <body>
-<main id="app"><p class="muted">DevBuddy page: loading...</p></main>
+<header class="bar" id="bar">
+  <span class="brand">DevBuddy</span>
+  <span class="bar-field mono" id="bar-url"></span>
+  <span class="bar-field" id="bar-map"></span>
+  <span class="bar-field" id="bar-target"></span>
+  <span class="bar-field" id="bar-model"></span>
+  <span class="bar-field" id="bar-budget"></span>
+  <span class="bar-conn" id="bar-conn"><span class="dot" id="conn-dot"></span><span id="conn-text">connecting</span></span>
+  <button type="button" class="btn btn-quiet" id="end-chat">End chat</button>
+</header>
+<div class="panes">
+  <section class="pane chat" aria-label="Chat">
+    <div class="chat-log" id="chat-log" aria-live="polite">
+      <p class="empty" id="chat-empty">Connecting to DevBuddy...</p>
+    </div>
+    <form class="ask" id="ask-form" autocomplete="off">
+      <textarea id="ask-text" rows="2" maxlength="2000" placeholder="Ask about a page" aria-label="Your question"></textarea>
+      <button type="submit" class="btn btn-primary" id="ask-send">Send</button>
+    </form>
+  </section>
+  <section class="pane results" aria-label="Results">
+    <div class="verdict" id="verdict"><span class="verdict-page mono" id="verdict-page"></span><span class="verdict-text" id="verdict-text">No test yet.</span></div>
+    <div class="panel" id="flow-panel">
+      <div class="panel-head"><span class="panel-title">Request flow</span><span class="panel-note" id="flow-label"></span></div>
+      <div class="panel-body" id="flow-body"><p class="empty">The request flow appears when a test starts.</p></div>
+    </div>
+    <div class="panel" id="chart-panel">
+      <div class="panel-head"><span class="panel-title">Response time per level</span><span class="panel-note" id="chart-note"></span></div>
+      <div class="panel-body" id="chart-body"><p class="empty">No levels measured yet.</p></div>
+    </div>
+    <div class="cards" id="cards"></div>
+    <div class="panel" id="report-panel">
+      <div class="panel-head"><span class="panel-title">Report</span><span class="panel-note" id="report-note"></span></div>
+      <div class="panel-body" id="report-body"><p class="empty">No report yet.</p></div>
+    </div>
+  </section>
+</div>
 </body>
 </html>
