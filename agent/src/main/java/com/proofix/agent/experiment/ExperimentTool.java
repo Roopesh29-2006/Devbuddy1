@@ -151,7 +151,7 @@ public final class ExperimentTool extends AgentTool {
             } else {
                 out.println(PREFIX + "your app is ready with " + now + " (" + s.took().toSeconds() + " s); checking its answers...");
                 answersWith = com.proofix.agent.proof.AnswerCheck.check(stepUp.baseUrl(), page.method(), page.path(), body);
-                test = stepUp.runFor(page.toString(), levels, seconds, PREFIX);
+                test = stepUp.runFor(page.toString(), levels, seconds, PREFIX, "experiment");
             }
         } finally {
             AppController.Started r = app.start(pool.normal()); // always back to the value it had

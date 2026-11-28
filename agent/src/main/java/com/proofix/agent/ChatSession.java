@@ -191,6 +191,7 @@ public final class ChatSession {
         };
         List<AgentTool> tools = new ArrayList<>(ReadTools.all(graph, chatRuns));
         StepUpTool stepUp = new StepUpTool(graph, baseUrl, body, budget, logged, executor, out, target);
+        stepUp.events(ui); // levels and progress to the page (nothing without one)
         tools.add(stepUp);
         tools.add(new ExperimentTool(graph, stepUps, budget, logged, stepUp, app, pool, experiments, target, out));
         tools.add(new com.proofix.agent.proof.ProveTool(stepUps, budget, logged, stepUp, app, pool, target, out, proofSetup));
@@ -201,6 +202,8 @@ public final class ChatSession {
                 out.println("chat: warning: " + x.getMessage());
             }
             save("target", map("p95Ms", p95, "source", "chat"));
+            emit("target", map("target", target.describe(), "targetP95Ms", p95));
+            for (String page : stepUps.all().keySet()) emitVerdict(page); // the verdicts against the new target
         }));
         this.validator = new ReportValidator(graph, ledger, stepUps, target, chatRuns);
         validator.setExperiments(experiments); // their findings, the one allowed cross-session comparison, the setting rule
@@ -209,9 +212,17 @@ public final class ChatSession {
                 new ReportTool.Sink() {
             @Override
             public void printed(com.proofix.agent.report.Report r, boolean verified, String text) {
+                printed(r, verified, text, null);
+            }
+
+            @Override
+            public void printed(com.proofix.agent.report.Report r, boolean verified, String text,
+                                com.proofix.agent.report.ReportRenderer.Structured structured) {
                 reportShown = true;
                 save("report", map("verified", verified, "report", r.toJson(), "rendered", text));
-                emit("report", map("page", r.page(), "verified", verified, "rendered", text));
+                Map<String, Object> e = map("page", r.page(), "verified", verified, "rendered", text);
+                if (structured != null) e.putAll(structured.toJson());
+                emit("report", e);
             }
 
             @Override
@@ -245,6 +256,7 @@ public final class ChatSession {
                 if (tool.equals("run_stepup")) {
                     stepUps.add(result);
                     saveBudget();
+                    if (Boolean.TRUE.equals(result.get("ran")) && result.get("page") instanceof String p) emitVerdict(p);
                 }
                 if (tool.equals("run_experiment")) {
                     experiments.add(result);
@@ -433,7 +445,10 @@ public final class ChatSession {
             out.flush();
         }
         save("fallback", map("pages", new ArrayList<>(testedPages), "rendered", text));
-        emit("report", map("page", testedPages.iterator().next(), "fallback", true, "rendered", text));
+        Map<String, Object> e = map("page", testedPages.iterator().next(), "fallback", true, "rendered", text);
+        e.putAll(com.proofix.agent.report.ReportRenderer.fallbackStructure(testedPages.iterator().next(), verdicts, experimentLines,
+                proofLines).toJson());
+        emit("report", e);
         return true;
     }
 
@@ -479,6 +494,12 @@ public final class ChatSession {
             if (c.getCause() == c) break;
         }
         return null;
+    }
+
+    /** The code's verdict line for {@code page} (this chat's latest step-up of it), to the page's verdict strip. */
+    private void emitVerdict(String page) {
+        if (ui == null) return;
+        emit("verdict", map("page", page, "line", validator.verdictLine(page), "missed", validator.targetMissed(page)));
     }
 
     /** Sends an event to the page (nothing without one). */

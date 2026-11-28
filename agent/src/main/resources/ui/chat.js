@@ -97,14 +97,6 @@
     card.appendChild(el("span", "approval-answer", (e.yes ? "You said yes" : "You said no") + (e.at ? ", " + e.at : "")));
   });
 
-  DB.on("report", e => { // the report as DevBuddy rendered it (sections come from cards.js when present)
-    if (window.DBCards && window.DBCards.handlesReports) return;
-    const body = $("report-body");
-    body.textContent = "";
-    body.appendChild(el("pre", "report-rendered", e.rendered || ""));
-    $("report-note").textContent = e.fallback ? "DevBuddy's own results (no checked report)" : e.verified === false ? "unverified" : "";
-  });
-
   DB.on("ended", e => {
     for (const card of open.values()) {
       const a = card.querySelector(".approval-actions");

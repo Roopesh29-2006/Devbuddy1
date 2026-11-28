@@ -221,7 +221,7 @@ public final class ProveTool extends AgentTool {
                 } else {
                     out.println(PREFIX + "before is ready (" + s.took().toSeconds() + " s); checking its answers...");
                     ab = AnswerCheck.check(setup.baseUrl(), page.method(), page.path(), page.method().equals("GET") ? null : setup.body());
-                    runBefore = stepUp.runFor(page.toString(), levels, seconds, PREFIX + "before: ");
+                    runBefore = stepUp.runFor(page.toString(), levels, seconds, PREFIX + "before: ", "before");
                     app.stop();
 
                     app.proofCopy("a copy of " + what);
@@ -235,7 +235,7 @@ public final class ProveTool extends AgentTool {
                         out.println(PREFIX + "after is ready (" + s2.took().toSeconds() + " s); checking its answers...");
                         aa = AnswerCheck.check(setup.baseUrl(), page.method(), page.path(),
                                 page.method().equals("GET") ? null : setup.body());
-                        runAfter = stepUp.runFor(page.toString(), levels, seconds, PREFIX + "after: ");
+                        runAfter = stepUp.runFor(page.toString(), levels, seconds, PREFIX + "after: ", "after");
                     }
                     app.stop();
                 }

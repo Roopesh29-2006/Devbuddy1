@@ -28,6 +28,11 @@ public final class ReportTool extends AgentTool {
     public interface Sink {
         void printed(Report report, boolean verified, String rendered);
 
+        /** The same, with the structured report the text was printed from (the page shows it). */
+        default void printed(Report report, boolean verified, String rendered, ReportRenderer.Structured structured) {
+            printed(report, verified, rendered);
+        }
+
         /** One check: the try (1 or 2), what failed, and what our code did (sent back, removed, shown). */
         default void checked(int attempt, List<String> failed, String action) { }
     }
@@ -176,14 +181,15 @@ public final class ReportTool extends AgentTool {
         }
         if (!failing.isEmpty()) shown = shown.withRemoved(failing);
         boolean verified = r.problems().isEmpty();
-        String text = ReportRenderer.render(shown, new ReportRenderer.Context(validator.verdictLine(shown.page()),
+        ReportRenderer.Structured structured = ReportRenderer.structure(shown, new ReportRenderer.Context(validator.verdictLine(shown.page()),
                 validator.targetMissed(shown.page()), r.problems(), r.downgraded(), validator.experimentLines(shown.page()), fixNote,
                 validator.proofLines(shown.page())));
+        String text = ReportRenderer.render(structured);
         out.println();
         out.print(text);
         out.flush();
         sink.checked(failedTries + 1, r.messages(), r.issues().isEmpty() ? "shown" : "shown, failing claims removed");
-        sink.printed(shown, verified, text);
+        sink.printed(shown, verified, text, structured);
         failedTries = 0;
         finalRound = true; // this round's report is shown: no more tries until a fresh test
         answer.put("accepted", true);

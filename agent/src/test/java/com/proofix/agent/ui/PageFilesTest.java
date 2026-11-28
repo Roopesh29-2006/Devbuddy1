@@ -65,7 +65,8 @@ class PageFilesTest {
                 assertTrue(!inlineStyle.matcher(s).find(), f + ": no inline style");
                 assertTrue(!handler.matcher(s).find(), f + ": no inline handler");
             }
-            assertTrue(!outside.matcher(s).find(), f + ": no outside address");
+            String withoutNamespace = s.replace("\"http://www.w3.org/2000/svg\"", ""); // SVG's namespace name, never fetched
+            assertTrue(!outside.matcher(withoutNamespace).find(), f + ": no outside address");
             if (f.endsWith(".js")) assertTrue(!markup.matcher(s).find(), f + ": text never becomes markup");
         }
     }

@@ -88,9 +88,40 @@ class UiEventsChatTest {
             assertEquals(true, answered.get("yes"));
             assertTrue(answered.get("at").toString().matches("\\d\\d:\\d\\d"));
             assertTrue(page.next("line").get("text").toString().startsWith("Warming up POST /checkout"));
+            Map<String, Object> warm = page.next("progress");
+            assertEquals(List.of("stepup", "warmup", 25), List.of(warm.get("tag"), warm.get("state"), warm.get("users")));
+            Map<String, Object> run25 = page.next("progress");
+            assertEquals(List.of("running", 25, 20), List.of(run25.get("state"), run25.get("users"), run25.get("seconds")));
+            Map<String, Object> level25 = page.next("level");
+            assertEquals(List.of("stepup", "POST /checkout", 25, 1137.0, 420.0, false), List.of(level25.get("tag"), level25.get("page"),
+                    level25.get("users"), level25.get("p95Ms"), level25.get("avgMs"), level25.get("meetsTarget")));
+            assertEquals("20261126-201501-abcdef-users-025", level25.get("runId"));
+            assertEquals("20261126-201501-abcdef", level25.get("session"));
+            assertEquals(50, page.next("level").get("users"));
             assertEquals(4, ((Number) page.next("budget").get("testsLeft")).intValue(), "one test used");
+            Map<String, Object> verdict = page.next("verdict");
+            assertEquals("POST /checkout", verdict.get("page"));
+            assertEquals(true, verdict.get("missed"));
             Map<String, Object> report = page.next("report");
-            assertTrue(report.get("rendered").toString().contains("Target not met - POST /checkout"), report.toString());
+            String rendered = report.get("rendered").toString();
+            assertTrue(rendered.contains("Target not met - POST /checkout"), report.toString());
+            // the page's report is the console's report: the same code-written verdict line and every row of every section
+            assertEquals("Target not met", report.get("heading"));
+            assertEquals(verdict.get("line"), report.get("verdictLine"));
+            assertTrue(rendered.contains("Measured against the target (DevBuddy)\n  " + verdict.get("line") + "\n"), rendered);
+            List<String> kinds = new ArrayList<>();
+            for (Object o : (List<?>) report.get("sections")) {
+                Map<?, ?> s = (Map<?, ?>) o;
+                kinds.add(String.valueOf(s.get("kind")));
+                if (s.get("title") != null) assertTrue(rendered.contains("\n" + s.get("title") + "\n"), String.valueOf(s.get("title")));
+                for (Object r : (List<?>) s.get("rows")) {
+                    Map<?, ?> row = (Map<?, ?>) r;
+                    assertTrue(rendered.contains(String.valueOf(row.get("text"))), String.valueOf(row.get("text")));
+                    if (row.get("evidence") != null) assertTrue(rendered.contains("[evidence: " + row.get("evidence") + "]"));
+                }
+            }
+            assertEquals(List.of("problem", "rootCause", "evidence", "fix", "proof", "limits"), kinds);
+            assertTrue(report.toString().contains("Not yet tested - no before/after run of a fix."), "the code-written Proof line");
             assertEquals("The report is above.", page.next("agent").get("text"));
             page.exitChat();
             page.drain();
