@@ -68,6 +68,78 @@ public final class LoadGenerator {
         }
     }
 
+    /**
+     * A level's numbers so far, while it runs: {@code requests} answered so far (including rate-limited),
+     * {@code errors}, {@code rateLimited}, the average and the slowest 5% of the timed answers so far. The p95
+     * here comes from a histogram with 5%-wide buckets (within about 5%); the level's final numbers are exact
+     * and computed as before, from every request's own recording.
+     */
+    public record Snapshot(int users, long elapsedMillis, long requests, long errors, long rateLimited, double avgMs, double p95Ms) {}
+
+    /** Gets a {@link Snapshot} about once a second while a run lasts (on its own thread; it must return quickly). */
+    public interface Progress {
+        void second(Snapshot s);
+    }
+
+    /** How often the progress callback gets a snapshot. */
+    static final Duration PROGRESS_EVERY = Duration.ofSeconds(1);
+
+    /** Counters shared by every virtual user while a progress callback listens: a few atomic adds per request. */
+    static final class Live {
+        /** Bucket {@code b} holds latencies up to {@code BASE^(b+1)} microseconds. */
+        static final double BASE = 1.05;
+        static final int BUCKETS = 420;
+        final java.util.concurrent.atomic.LongAdder requests = new java.util.concurrent.atomic.LongAdder();
+        final java.util.concurrent.atomic.LongAdder errors = new java.util.concurrent.atomic.LongAdder();
+        final java.util.concurrent.atomic.LongAdder limited = new java.util.concurrent.atomic.LongAdder();
+        final java.util.concurrent.atomic.LongAdder timed = new java.util.concurrent.atomic.LongAdder();
+        final java.util.concurrent.atomic.LongAdder sumNanos = new java.util.concurrent.atomic.LongAdder();
+        final java.util.concurrent.atomic.AtomicLongArray histogram = new java.util.concurrent.atomic.AtomicLongArray(BUCKETS);
+
+        static int bucket(long nanos) {
+            double us = Math.max(1, nanos / 1000.0);
+            int b = (int) Math.floor(Math.log(us) / Math.log(BASE));
+            return Math.max(0, Math.min(BUCKETS - 1, b));
+        }
+
+        /** The same classification as the final result: rate-limited answers are counted but not timed. */
+        void record(long nanos, int status) {
+            requests.increment();
+            if (status == 429 || status == RATE_LIMITED_503) {
+                limited.increment();
+                return;
+            }
+            if (status < 200 || status >= 300) errors.increment();
+            timed.increment();
+            sumNanos.add(nanos);
+            histogram.incrementAndGet(bucket(nanos));
+        }
+
+        /** The upper bound of the bucket where the 95th percentile of the timed answers falls, in ms (0 when none). */
+        double p95Ms() {
+            long n = 0;
+            long[] counts = new long[BUCKETS];
+            for (int i = 0; i < BUCKETS; i++) {
+                counts[i] = histogram.get(i);
+                n += counts[i];
+            }
+            if (n == 0) return 0;
+            long rank = (long) Math.ceil(0.95 * n);
+            long seen = 0;
+            for (int i = 0; i < BUCKETS; i++) {
+                seen += counts[i];
+                if (seen >= rank) return Math.pow(BASE, i + 1) / 1000.0;
+            }
+            return Math.pow(BASE, BUCKETS) / 1000.0;
+        }
+
+        Snapshot snapshot(int users, long elapsedNanos) {
+            long t = timed.sum();
+            return new Snapshot(users, elapsedNanos / 1_000_000, requests.sum(), errors.sum(), limited.sum(),
+                    t == 0 ? 0 : sumNanos.sum() / 1e6 / t, p95Ms());
+        }
+    }
+
     private final long maxRequests;
 
     public LoadGenerator() {
@@ -118,7 +190,16 @@ public final class LoadGenerator {
     }
 
     public Result run(Spec s) throws AngioException {
+        return run(s, null);
+    }
+
+    /**
+     * {@link #run(Spec)}, telling {@code progress} (or nobody, when null) the numbers so far about once a second.
+     * The result is the same either way.
+     */
+    public Result run(Spec s, Progress progress) throws AngioException {
         URI target = validate(s);
+        Live live = progress == null ? null : new Live();
         String method = s.method().toUpperCase(Locale.ROOT);
         Duration ramp = s.rampUp() == null ? Duration.ZERO : s.rampUp();
         HttpRequest.BodyPublisher publisher = s.body() == null
@@ -132,6 +213,22 @@ public final class LoadGenerator {
         long startedAt = System.currentTimeMillis();
         long t0 = System.nanoTime();
         long deadline = t0 + s.duration().toNanos();
+        java.util.concurrent.ScheduledExecutorService ticker = null;
+        if (live != null) {
+            ticker = Executors.newSingleThreadScheduledExecutor(r -> {
+                Thread t = new Thread(r, "load-progress");
+                t.setDaemon(true);
+                return t;
+            });
+            int n = s.users();
+            ticker.scheduleAtFixedRate(() -> {
+                try {
+                    progress.second(live.snapshot(n, System.nanoTime() - t0));
+                } catch (RuntimeException e) {
+                    // a listener's failure never stops or changes the run
+                }
+            }, PROGRESS_EVERY.toMillis(), PROGRESS_EVERY.toMillis(), java.util.concurrent.TimeUnit.MILLISECONDS);
+        }
         try (ExecutorService pool = Executors.newVirtualThreadPerTaskExecutor();
              HttpClient client = HttpClient.newBuilder()
                      .followRedirects(HttpClient.Redirect.NEVER)
@@ -141,12 +238,14 @@ public final class LoadGenerator {
                      .build()) {
             ExecutorService userThreads = Executors.newVirtualThreadPerTaskExecutor();
             for (int i = 0; i < users.length; i++) {
-                User u = new User();
+                User u = new User(live);
                 users[i] = u;
                 long startAt = t0 + (users.length == 1 ? 0 : ramp.toNanos() * i / users.length);
                 userThreads.submit(() -> u.loop(client, request, startAt, deadline, recorded, maxRequests));
             }
             userThreads.close(); // waits for every user to finish its last request
+        } finally {
+            if (ticker != null) ticker.shutdownNow();
         }
         long elapsed = System.nanoTime() - t0;
 
@@ -196,6 +295,12 @@ public final class LoadGenerator {
         long[] latency = new long[256];
         int[] status = new int[256];
         int n;
+        /** The shared counters for the progress callback, or null (then nothing else is touched). */
+        private final Live live;
+
+        User(Live live) {
+            this.live = live;
+        }
 
         void loop(HttpClient client, HttpRequest request, long startAt, long deadline, AtomicLong recorded, long max) {
             try {
@@ -235,6 +340,7 @@ public final class LoadGenerator {
             latency[n] = nanos;
             status[n] = st;
             n++;
+            if (live != null) live.record(nanos, st);
         }
     }
 }

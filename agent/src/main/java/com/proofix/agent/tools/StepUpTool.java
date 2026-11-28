@@ -127,7 +127,7 @@ public final class StepUpTool extends AgentTool {
             return out;
         }
 
-        return execute(page, prepared, seconds, "");
+        return execute(page, prepared, seconds, "", TAG_STEPUP);
     }
 
     /** The runner's checks for this page, levels and seconds per level (no budget, no approval). */
@@ -145,13 +145,13 @@ public final class StepUpTool extends AgentTool {
     }
 
     /** Runs the step-up: it counts as one test of the budget, its measured time too. */
-    private Map<String, Object> execute(Names.Page page, StepUpRun.Prepared prepared, int seconds, String prefix)
+    private Map<String, Object> execute(Names.Page page, StepUpRun.Prepared prepared, int seconds, String prefix, String tag)
             throws ToolException {
         budget.start();
         List<Integer> skippedForBudget = new ArrayList<>();
         StepUpRun.Result result;
         try {
-            result = executor.run(prepared, new Progress(page, skippedForBudget, prefix));
+            result = executor.run(prepared, new Progress(page, skippedForBudget, prefix, tag, seconds));
         } catch (AngioException e) {
             throw new ToolException("the test stopped: " + e.getMessage());
         } catch (IOException e) {
@@ -185,8 +185,65 @@ public final class StepUpTool extends AgentTool {
      * asking (the experiment asked), its progress lines starting with {@code prefix}.
      */
     public Map<String, Object> runFor(String page, List<Integer> levels, int seconds, String prefix) throws ToolException {
+        return runFor(page, levels, seconds, prefix, TAG_STEPUP);
+    }
+
+    /** The same; {@code tag} says to the page what ran the test ({@value #TAG_STEPUP}, "experiment", "before", "after"). */
+    public Map<String, Object> runFor(String page, List<Integer> levels, int seconds, String prefix, String tag) throws ToolException {
         Names.Page p = Names.page(page);
-        return execute(p, prepare(p, levels, seconds), seconds, prefix);
+        return execute(p, prepare(p, levels, seconds), seconds, prefix, tag);
+    }
+
+    /** What ran a test, for the page: the chat's own step-up. */
+    public static final String TAG_STEPUP = "stepup";
+
+    private volatile com.proofix.agent.ui.UiEvents events;
+
+    /** The DevBuddy page (or null): gets a {@code progress} event as each level starts and a {@code level} event as it ends. */
+    public void events(com.proofix.agent.ui.UiEvents e) {
+        this.events = e;
+    }
+
+    private void emit(String type, Map<String, Object> fields) {
+        com.proofix.agent.ui.UiEvents e = events;
+        if (e != null) e.emit(type, fields);
+    }
+
+    /** The map's paths of each page (read once), and the flow panels that already show a measured level. */
+    private final Map<String, Map<String, Object>> traces = new java.util.concurrent.ConcurrentHashMap<>();
+    private final java.util.Set<String> measuredFlows = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+    /** A proof's copies have their own flow panels; the chat's step-ups and experiments share one. */
+    static String flowPanel(Names.Page page, String tag) {
+        return page + "|" + (tag.equals("before") || tag.equals("after") ? tag : "main");
+    }
+
+    private Map<String, Object> trace(Names.Page page) {
+        return traces.computeIfAbsent(page.toString(), k -> {
+            try {
+                return com.proofix.runner.graph.store.GraphQueries.ask(graph, "trace", List.of(page.method(), page.path()));
+            } catch (Exception x) {
+                return Map.of();
+            }
+        });
+    }
+
+    /** Before a panel's first measured level: the page's path from the map (grey, no numbers). */
+    private void flowFromMap(Names.Page page, String tag) {
+        if (events == null || measuredFlows.contains(flowPanel(page, tag))) return;
+        emit("flow", com.proofix.agent.ui.FlowBuilder.fromMap(page.toString(), tag, trace(page)));
+    }
+
+    /** After a level: its flow from the run's hotspots and the map (nothing when the level was not mapped). */
+    private void flowOfLevel(Names.Page page, String tag, int users, String runId) {
+        if (events == null || runId == null) return;
+        try {
+            Map<String, Object> hot = com.proofix.runner.graph.store.RunQueries.hotspots(graph, page.method(), page.path(), runId);
+            emit("flow", com.proofix.agent.ui.FlowBuilder.measured(page.toString(), tag, users, hot, trace(page)));
+            measuredFlows.add(flowPanel(page, tag));
+        } catch (Exception x) {
+            // no flow for this level; the chart and the chat still have its numbers
+        }
     }
 
     private Map<String, Object> budgetJson() {
@@ -275,16 +332,34 @@ public final class StepUpTool extends AgentTool {
         private final Names.Page page;
         private final List<Integer> skippedForBudget;
         private final String prefix;
+        private final String tag;
+        private final int seconds;
 
-        Progress(Names.Page page, List<Integer> skippedForBudget, String prefix) {
+        Progress(Names.Page page, List<Integer> skippedForBudget, String prefix, String tag, int seconds) {
             this.page = page;
             this.skippedForBudget = skippedForBudget;
             this.prefix = prefix;
+            this.tag = tag;
+            this.seconds = seconds;
+        }
+
+        private Map<String, Object> base(String state, int users) {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("page", page.toString());
+            m.put("tag", tag);
+            m.put("state", state);
+            m.put("users", users);
+            m.put("seconds", seconds);
+            return m;
         }
 
         @Override
         public void warmup(int users, Duration d) {
             progress.println(prefix + "Warming up " + page + " with " + users(users) + " for " + PlainSummary.duration(d) + " (not counted)...");
+            Map<String, Object> m = base("warmup", users);
+            m.put("seconds", d.toSeconds());
+            emit("progress", m);
+            flowFromMap(page, tag);
         }
 
         @Override
@@ -298,12 +373,42 @@ public final class StepUpTool extends AgentTool {
             }
             progress.print(prefix + "Testing " + users(users) + "... ");
             progress.flush();
+            emit("progress", base("running", users));
             return true;
+        }
+
+        /** The level's numbers so far (about once a second), to the page: the running point of the chart. */
+        @Override
+        public void second(com.proofix.runner.angio.LoadGenerator.Snapshot s) {
+            if (events == null) return;
+            Map<String, Object> m = base("live", s.users());
+            m.put("elapsedSeconds", s.elapsedMillis() / 1000);
+            m.put("requests", s.requests());
+            m.put("errors", s.errors());
+            m.put("rateLimited", s.rateLimited());
+            m.put("avgMs", Math.round(s.avgMs() * 10) / 10.0);
+            m.put("p95Ms", Math.round(s.p95Ms()));
+            m.put("p95Approximate", true); // from 5%-wide buckets; the level's final p95 is exact
+            emit("progress", m);
         }
 
         @Override
         public void levelDone(StepUp.Level l, String folder, String runId, String mapReason) {
             progress.println(line(l));
+            Map<String, Object> m = base("done", l.users());
+            m.remove("state");
+            m.put("requests", l.load().requests());
+            m.put("avgMs", ms(l.load().latency().avgNanos()));
+            m.put("p95Ms", ms(l.load().latency().p95Nanos()));
+            m.put("errors", l.load().errors());
+            if (l.load().errors() > 0) m.put("errorsByClass", errorClasses(l.load().errorsByKind()));
+            m.put("errorShare", Math.round(l.errorShare() * 10_000) / 10_000.0);
+            m.put("rateLimited", l.load().rateLimited());
+            m.put("runId", runId);
+            m.put("session", ChatRuns.session(runId));
+            m.put("meetsTarget", Verdict.meets(m, target.p95Ms()));
+            emit("level", m);
+            flowOfLevel(page, tag, l.users(), runId);
         }
     }
 

@@ -107,6 +107,20 @@ public final class Thresholds {
     /** The summary says "improved" / "got worse" / "rose" / "fell" from this relative change on, else "barely changed" / "stayed near". */
     public static final double EXPERIMENT_NOTICEABLE_CHANGE = 0.05;
 
+    // --- the DevBuddy page's flow graph (ui.FlowBuilder) ------------------------------------------
+    /** A step's colour: neutral below this share of the request time ... */
+    public static final double FLOW_WARN_SHARE = 0.10;
+    /** ... amber up to this share, red above it (the share is always written in the step too). */
+    public static final double FLOW_BAD_SHARE = 0.40;
+    /** At most this many steps are drawn; the rest are grouped as "other steps". */
+    public static final int FLOW_MAX_NODES = 12;
+    /** At most this many dots on screen; one dot then stands for several calls. */
+    public static final int FLOW_MAX_DOTS = 400;
+    /** A dot crosses an edge in this many seconds at least ... */
+    public static final double FLOW_MIN_TRAVEL_S = 0.6;
+    /** ... and at most (longer calls move slower). */
+    public static final double FLOW_MAX_TRAVEL_S = 3.0;
+
     // --- sizes of what goes to the model and to disk -----------------------------------------------
     public static final int MAX_STEPS_SHOWN = 60;
     public static final int MAX_RUNS_SHOWN = 30;

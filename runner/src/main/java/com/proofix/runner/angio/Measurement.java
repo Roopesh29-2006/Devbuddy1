@@ -54,8 +54,15 @@ public final class Measurement {
     public static Measured measureLevel(LoadGenerator.Spec spec, DyeAim.Aim aim, Path live, LiveSettings.Runtime rt,
                                         LevelDir dirFor)
             throws AngioException, IOException {
+        return measureLevel(spec, aim, live, rt, dirFor, null);
+    }
+
+    /** The same, with the load generator's numbers so far about once a second ({@code progress}, or null). */
+    public static Measured measureLevel(LoadGenerator.Spec spec, DyeAim.Aim aim, Path live, LiveSettings.Runtime rt,
+                                        LevelDir dirFor, LoadGenerator.Progress progress)
+            throws AngioException, IOException {
         long offset = size(live);
-        LoadGenerator.Result load = new LoadGenerator().run(spec);
+        LoadGenerator.Result load = new LoadGenerator().run(spec, progress);
         boolean traced = settle(live, offset);
 
         Path run = dirFor.create(load.startedAtEpochMillis());
