@@ -25,8 +25,8 @@ import java.util.function.IntPredicate;
  */
 public final class FakeApp implements AppProcess.Launcher {
 
-    /** One start: its words (placeholders filled) and environment. */
-    public record Start(List<String> words, Map<String, String> env) {
+    /** One start: its words (placeholders filled), environment and folder (null: the current one). */
+    public record Start(List<String> words, Map<String, String> env, Path dir) {
         public Set<String> envNames() {
             return new TreeSet<>(env.keySet());
         }
@@ -43,6 +43,18 @@ public final class FakeApp implements AppProcess.Launcher {
     public IntPredicate neverPrintsReady = n -> false;
     /** Start number -> cannot be stopped. */
     public IntPredicate stopFails = n -> false;
+    /** Start number -> what every request answers (200), for example JSON for the answer check. */
+    public java.util.function.IntFunction<String> answer = n -> "ok";
+    /**
+     * Start number -> the app answers HTTP before it is ready, like an app that seeds its data after its
+     * server is up: its first {@link #SEEDING_ANSWERS} requests get 404 with an empty body, and its ready line
+     * is printed only after them.
+     */
+    public IntPredicate seedsLate = n -> false;
+    public static final int SEEDING_ANSWERS = 2;
+    /** Start number -> the app answers this status instead of 200 (with an empty body for 4xx and 5xx). */
+    public java.util.function.IntUnaryOperator status = n -> 200;
+
     /** Start number -> the launch itself throws. */
     public IntPredicate launchFails = n -> false;
     private Running current;
@@ -71,24 +83,36 @@ public final class FakeApp implements AppProcess.Launcher {
     }
 
     @Override
-    public AppProcess start(List<String> words, Map<String, String> env, Path log) throws IOException {
+    public AppProcess start(List<String> words, Map<String, String> env, Path log, Path dir) throws IOException {
         int n = starts.size() + 1;
         if (launchFails.test(n)) throw new IOException("cannot run");
-        starts.add(new Start(List.copyOf(words), Map.copyOf(env)));
+        starts.add(new Start(List.copyOf(words), Map.copyOf(env), dir));
         Files.createDirectories(log.toAbsolutePath().getParent());
         Files.writeString(log, "starting with " + words.size() + " words\n", StandardCharsets.UTF_8,
                 StandardOpenOption.CREATE, StandardOpenOption.APPEND);
         Running r = new Running(n);
         if (!exitsAtStart.test(n)) {
             r.server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), port), 0);
+            java.util.concurrent.atomic.AtomicInteger seen = new java.util.concurrent.atomic.AtomicInteger();
             r.server.createContext("/", x -> {
-                byte[] b = "ok".getBytes(StandardCharsets.UTF_8);
-                x.sendResponseHeaders(200, b.length);
-                x.getResponseBody().write(b);
+                x.getRequestBody().readAllBytes();
+                int k = seen.incrementAndGet();
+                if (seedsLate.test(n) && k <= SEEDING_ANSWERS) { // still seeding: nothing there yet
+                    if (k == SEEDING_ANSWERS && !neverPrintsReady.test(n)) {
+                        Files.writeString(log, readyLine + "\n", StandardCharsets.UTF_8, StandardOpenOption.APPEND);
+                    }
+                    x.sendResponseHeaders(404, -1);
+                    x.close();
+                    return;
+                }
+                int st = status.applyAsInt(n);
+                byte[] b = st >= 400 ? new byte[0] : answer.apply(n).getBytes(StandardCharsets.UTF_8);
+                x.sendResponseHeaders(st, b.length == 0 ? -1 : b.length);
+                if (b.length > 0) x.getResponseBody().write(b);
                 x.close();
             });
             r.server.start();
-            if (!neverPrintsReady.test(n)) {
+            if (!neverPrintsReady.test(n) && !seedsLate.test(n)) {
                 Files.writeString(log, readyLine + "\n", StandardCharsets.UTF_8, StandardOpenOption.APPEND);
             }
         }

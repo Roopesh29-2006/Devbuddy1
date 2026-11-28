@@ -151,7 +151,35 @@ public final class ReportValidator {
      */
     public void setExperiments(Experiments e) {
         this.experiments = e;
-        setSessionPairs(e == null ? null : e::isPair);
+        setSessionPairs(this::pairAllowed);
+    }
+
+    private volatile com.proofix.agent.proof.Proofs proofs;
+
+    /**
+     * This chat's fix proofs: their Proof sections, and each proof's before and after runs as one allowed
+     * comparison across two test sessions (like an experiment's baseline and experiment).
+     */
+    public void setProofs(com.proofix.agent.proof.Proofs p) {
+        this.proofs = p;
+        setSessionPairs(this::pairAllowed);
+    }
+
+    /** An experiment's baseline and experiment, or a proof's before and after. */
+    private boolean pairAllowed(Set<String> sessions) {
+        Experiments e = experiments;
+        com.proofix.agent.proof.Proofs p = proofs;
+        return (e != null && e.isPair(sessions)) || (p != null && p.isPair(sessions));
+    }
+
+    /** The code-written lines of the report's Proof section for {@code page} (empty: no proof ran). */
+    public List<String> proofLines(String page) {
+        String p = normal(page);
+        com.proofix.agent.proof.Proofs pr = proofs;
+        if (p == null || pr == null) return List.of();
+        List<String> out = new ArrayList<>();
+        for (com.proofix.agent.proof.Proofs.Done d : pr.forPage(p)) out.addAll(d.lines());
+        return out;
     }
 
     /** The code-written lines of the report's Experiment section for {@code page} (empty: none ran). */

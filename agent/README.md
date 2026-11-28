@@ -1,4 +1,4 @@
-# DevBuddy agent — `chat` (Builds 2B-2a, 2B-2b-1, 2B-2b-2, 2B-2b-3)
+# DevBuddy agent — `chat` (Builds 2B-2a, 2B-2b-1, 2B-2b-2, 2B-2b-3, 2B-3)
 
 Ask a question about your app in plain words ("Can checkout handle 100 shoppers?") and DevBuddy
 answers with measured numbers. It reads the code map and saved test runs freely, asks you before
@@ -9,16 +9,19 @@ agent\mvnw.cmd -f agent\pom.xml package        (after runner\mvnw.cmd -f runner\
 java -jar agent\target\devbuddy-agent.jar chat --check [--model <name>]
 java -jar agent\target\devbuddy-agent.jar chat --graph <g.rl> --base-url <url> [--body-file <f>] [--model <name>] [--target-p95-ms <n>]
         [--app-start "<command>" [--app-ready-path </path>] [--app-ready-log "<text>"] [--app-ready-timeout-s <n>]]
+        [--test-cmd "<command>" [--test-timeout-s <n>]]
+java -jar agent\target\devbuddy-agent.jar chat --prove <branch-or-commit> --page "<page>" --graph <g.rl> --base-url <url>
+        --app-start "<command>" [...the app options] [--test-cmd "<command>" [--test-timeout-s <n>]] [--body-file <f>] [--target-p95-ms <n>]
 java -jar agent\target\devbuddy-agent.jar chat --resume <id> --graph <g.rl> --base-url <url> [--body-file <f>] [--model <name>] [--target-p95-ms <n>]
 java -jar agent\target\devbuddy-agent.jar chat --list
 ```
 
 **Run `chat --check` first, right after setting `GOOGLE_API_KEY`** (see "The API key" below).
-- It makes one minimal real Gemini call: the agent's instruction, all eight tool declarations and
+- It makes one minimal real Gemini call: the agent's instruction, all nine tool declarations and
   "reply ok". No graph or app is needed (`--graph` is accepted and ignored), and nothing is saved.
 - Before the call it checks every declaration against Gemini's rules locally (`DeclarationRules`).
 - On success it prints exactly one line:
-  `Gemini key, model gemini-2.5-flash and DevBuddy's 8 tools: OK`.
+  `Gemini key, model gemini-2.5-flash and DevBuddy's 9 tools: OK`.
 - On failure it prints the same plain line and exits with the same code as a chat (see "When
   Gemini fails"). The key is never printed.
 
@@ -63,8 +66,10 @@ earlier chats are **history**:
   --app-start and start your app yourself). Nothing was started.` (exit 6).
 - At chat start: `DevBuddy will start your app with your --app-start command and stop it when this
   chat ends.`, then `Starting your app...` and `Your app is ready (23 s).` Ready means any HTTP
-  answer from base URL + `--app-ready-path`, and (with `--app-ready-log`) a line of the app's output
-  containing that text. It is polled every 0.5 s until the timeout. If the app exits or is not ready
+  answer from base URL + `--app-ready-path`, and (with `--app-ready-log`) a line containing that text
+  in what **this start** wrote to the log (the log holds every start of the chat; until 28 Nov a later
+  start, such as a proof's after copy or an experiment's restart, counted as ready on an earlier start's
+  line while it was still getting ready). It is polled every 0.5 s until the timeout. If the app exits or is not ready
   in time, the chat says why and stops (exit 6).
 - **The command** is split into words like a simple shell command (double quotes group words,
   backslashes stay), and no shell runs it, so pipes and redirections don't work. It runs as your user,
@@ -88,13 +93,21 @@ earlier chats are **history**:
 $g = "$env:LOCALAPPDATA\DevBuddy\graphs\quickcart-demo.rl"
 java -jar agent\target\devbuddy-agent.jar chat --graph $g --base-url http://127.0.0.1:8080 `
     --body-file $env:LOCALAPPDATA\DevBuddy\body.json --model gemini-flash-lite-latest `
-    --app-start "powershell -ExecutionPolicy Bypass -File tools\angio\start-demo.ps1 -Graph $g -Db postgres -Sample 0.1 -PoolSize {pool_size}" `
-    --app-ready-log "demo data:" --app-ready-timeout-s 300
+    --app-start "powershell -ExecutionPolicy Bypass -File tools\angio\start-demo.ps1 -Graph $g -Db postgres -Sample 0.1 -PoolSize {pool_size} -RunnerJar $PWD\runner\target\devbuddy-runner.jar" `
+    --app-ready-log "demo data:" --app-ready-timeout-s 300 `
+    --test-cmd "demo\quickcart-demo\mvnw.cmd -q -f demo\quickcart-demo\pom.xml test"
 ```
 
 `-PoolSize {pool_size}` hands the pool size to start-demo as an app argument for that start only.
 DevBuddy does not use the environment variable here, because start-demo sees a pool variable as
-`poolEnvOverride` and the runs would then record the pool size as unknown.
+`poolEnvOverride` and the runs would then record the pool size as unknown. Without `-PoolSize`
+start-demo passes the size the demo's own config sets (else HikariCP's default 10), so every run
+records the pool size its start really got.
+
+Keep `tools\angio\start-demo.ps1` **relative**: a fix proof starts each copy from the copy's folder, so
+the copy's own script builds and runs the copy's own code. An absolute path to your checkout would
+run your current code twice. `-RunnerJar` (absolute) lets each copy reuse your runner jar instead of
+building the runner (about 3 min) before building the demo (about 40 s).
 
 ## Setting experiments (`run_experiment`)
 
@@ -116,9 +129,12 @@ The agent can test its own guess: "too few connections" or "too much work per re
 2. Approval, every time: `Restart your app with database connection pool size = 50 (now 10), re-run
    the same test (25, 50 users, 20 s each, about 56 s), then restart it back to 10? [y/n]`. A no costs
    nothing.
-3. Restart with the value and wait until ready. An app that does not start with it is restored and
-   reported as a result (`the app did not start with database connection pool size = 50`).
-4. The same step-up, progress lines starting with `Experiment:`.
+3. The answer check on the running app (3 requests, the same body; see "Proving a fix"), then restart
+   with the value and wait until ready. An app that does not start with it is restored and reported as
+   a result (`the app did not start with database connection pool size = 50`).
+4. The answer check again, then the same step-up, progress lines starting with `Experiment:`. If the
+   answers differ, the result is INCONCLUSIVE: `Inconclusive: POST /orders answers changed (status 2xx
+   -> 4xx) with database connection pool size = 50, so the two tests are not comparable.` (no finding).
 5. **Always** (finally): restart with the value from before, `Restored database connection pool size
    = 10, app is ready.` If that fails, one loud line: `!!! DevBuddy could not restart your app with
    ... Start it yourself the way you normally do, then continue the chat.`, and no more experiments.
@@ -128,7 +144,7 @@ The agent can test its own guess: "too few connections" or "too much work per re
 
 | Classification | When |
 |---|---|
-| INCONCLUSIVE | either run has no traced data at that level, or an error share >= 1% |
+| INCONCLUSIVE | the page's answers changed with the value (status class or fields), either run has no traced data at that level, or an error share >= 1% |
 | NO_EFFECT (the pool is not the bottleneck) | the wait was already < 10% of the time, or fell by < 50% |
 | QUEUE_MOVED (the work per request is the cause) | the wait fell by >= 50% and database time per request rose by >= 25% |
 | CAPACITY (a bigger pool helps) | the wait fell by >= 50%, the average by >= 20%, and database time rose by < 25% |
@@ -149,6 +165,106 @@ summary, `restored` and the budget.
 **Findings:** an experiment adds an `EXPERIMENT` finding about the pool (its evidence: the pool's wait
 in both runs): CAPACITY "possible cause"; QUEUE_MOVED "not the cause (tested)" (the run's own
 MANY_DB_CALLS stays the possible cause); NO_EFFECT "not the bottleneck (tested)".
+
+## Proving a fix (`prove_fix`, `chat --prove`) (2B-3)
+
+You (or your own AI coding tool) write the fix and commit it on a branch. DevBuddy never writes code
+and never sends source code to Gemini; it only proves. In a chat: "test my fix on branch
+fix/faster-orders". Without chatting: `chat --prove fix/faster-orders --page "POST /orders" ...`.
+
+**Options.** `--test-cmd "<command>"` is your test command, run in each copy's folder (split like
+`--app-start`, no shell; its text is never printed or saved; the AI never chooses or types it).
+`--test-timeout-s` 30-3600, default 600. `--prove <branch-or-commit>` needs `--app-start` and
+`--page`, reads no API key and never calls the model.
+
+**Checks first** (each refusal costs nothing and creates nothing):
+- DevBuddy started the app (`--app-start`); otherwise: `DevBuddy did not start your app (no
+  --app-start), so it cannot start your copies. Start the chat with --app-start to prove a fix.`
+- Your folder is clean (`git status --porcelain` empty, untracked files included): `Your folder has
+  uncommitted changes; commit or stash them first, so 'before' is exactly what is running.`
+- The ref is a plain branch or commit name (no option, no range), git knows it, and it is not your
+  current commit.
+- Your `--app-start` command can leave the setting placeholder out (see "Each copy's own settings").
+- The budget has two tests and twice the step-up's time left (5 tests per chat, unchanged).
+
+**The safe copies.** Only these git commands, preset in `proof.Git`: `rev-parse`, `status
+--porcelain`, `diff --stat`, `diff --name-status`, `worktree add --detach`, `worktree remove --force`,
+`worktree prune`. Never anything that switches, resets, commits, merges or pushes. Every command runs
+with your git hooks off (`core.hooksPath` = an empty DevBuddy folder) and the filtered environment.
+"Before" is your HEAD, "after" the ref, both detached under `<DevBuddy data folder>\worktrees\<chat
+id>-before` and `-after`; they are removed afterwards (also after an error and on Ctrl+C), then
+`worktree prune`. Printed paths are relative to the data folder.
+
+**The question** (one, every time), with the checks on the change:
+`Prove branch fix/faster-orders against your current code (abc1234)? 2 files changed (+14 -9).
+DevBuddy will: run your tests on both, restart your app on each, check POST /orders answers, and run
+the same test (10, 25, 50, 100 users, 20 s each) twice, about 3 min 24 s of testing plus builds and
+starts. Your folder is not changed. [y/n]` Flags are shown, never blocking: build files, CI files and
+config files (`application*.yml/properties`) changed, test files deleted (file names only). With
+`--prove` the command is the consent: the same text is printed as a statement.
+
+**The steps** (code, in this order; progress lines start with `Proof:`):
+1. Your tests on before, then on after, each in its copy with the filtered environment (no KEY,
+   SECRET, TOKEN or PASSWORD variables) and the time limit (the whole process tree is ended). Per-test
+   results come from JUnit XML: `**/target/surefire-reports/TEST-*.xml`,
+   `**/target/failsafe-reports/TEST-*.xml`, `**/build/test-results/**/TEST-*.xml` (DTDs and outside
+   entities refused). Without reports only the exit code counts, and the line says so. If the tests
+   on before cannot run or do not finish, the proof stops (nothing counted).
+2. Your app is stopped; before starts from its copy (same command, ready checks and environment);
+   the answer check; the step-up at this chat's latest levels and seconds of the page (else 10, 25,
+   50, 100 users, 20 s each); stopped.
+3. The same for after.
+4. Always: your own app is restarted from your folder (in a chat), then the copies are removed.
+   App starts, builds and your tests are not counted toward the testing minutes; their times are
+   printed at the end.
+
+**The answer check.** Before each copy's load test the page's request is sent 3 times (the same body
+file). Each answer's status class (2xx, 4xx, ...) and the set of its JSON field names (nested names as
+paths, arrays as `[]`) are kept; values never are. "Same" means the same status classes and field
+names as before. Your `--app-start` command must give every start the same starting data (the demo
+seeds fixed data into a fresh database on every start); DevBuddy cannot reset an app's data, and the
+answer check is what shows when the two copies do not answer alike.
+
+**Each copy's own settings.** A proof leaves the setting placeholder out of `--app-start` together
+with its option word (`-PoolSize {pool_size}` goes; so does `--pool={pool_size}`), so each copy runs
+with the settings committed in it. A bare positional placeholder cannot be left out and the proof is
+refused with the reason. Experiments and normal starts are unchanged.
+
+**The verdict** (code, never the model), at the highest level both runs reached, slowest 5% (p95):
+
+| Result | When |
+|---|---|
+| BROKE SOMETHING | a test that passed before fails or is missing after (without reports: the command passed before and fails after), the answers changed, after had errors at a level where before had none (the count is printed), or after did not start |
+| PROVEN | none of that, p95 improved by at least 20% (`Thresholds.FIX_MIN_IMPROVEMENT`; same-code runs varied 10-15%), the target is met, and the tests ran |
+| IMPROVED | improved by at least 20% but above the target, or the target met without tests ("Tests not run, so not proven.") |
+| NO REAL CHANGE | changed by less than 20% either way |
+| WORSE | p95 worse by at least 20% |
+
+When after's answers changed, it had errors where before had none, or it did not start, the speed line
+is `Speed not compared: after's answers changed (status 2xx -> 4xx).` (or the other reason) and the
+result has no before/after p95: an after that fails can be fast for the wrong reason. A failing test
+alone still shows the speed.
+
+The Proof section is written by our code (the model cannot write it) and names the branch, never "the
+proposed fix":
+
+```
+Proof (DevBuddy) - branch fix/faster-orders: PROVEN
+  Slowest 5% at 100 users: 957 -> 212 ms (-78%), within your 500 ms target.
+  Your tests: 42 passed before, 42 passed after.
+  POST /orders answers: same status and fields
+  Runs: before <runId>, after <runId>
+```
+
+In a chat, a proof's runs join this chat's runs, its numbers back replies and reports, its before and
+after are an allowed comparison of two test sessions, and it opens a new report round: the report's
+Proof section shows it instead of "Not yet tested". The instruction: call `prove_fix` to test or prove
+a fix, branch or commit; never say a fix works unless a result says PROVEN; relay DevBuddy's result
+line; no branch yet: commit the fix on a branch first.
+
+`chat --prove` saves the proof as a chat (`chat --list`) and starts only the two copies. Exit codes: 0
+PROVEN, 7 any other result (also a refusal or a stop), 6 when the current code's copy does not start,
+and the usual codes for usage, map and store errors.
 
 ## The response-time target (our code decides "can handle")
 
@@ -214,6 +330,7 @@ Each tool returns small JSON and wraps the runner's tested code.
 | `run_hotspots(runId)` | no | `RunQueries.hotspots` | per step, database and pool: calls, own and total ms per request, selfShare; the pool wait; the page's own time; the unexplained share; findings |
 | `run_stepup(page, levels, secondsPerLevel)` | **every time** | `angio.StepUpRun` | per level: users, avgMs, p95Ms, errors, rateLimited, runId, meetsTarget; target, meetsTargetUpToUsers, verdict; findings; breaking point; budget left |
 | `run_experiment(page, setting, value)` | **every time** | `experiment.ExperimentTool` (the app restarts, the same step-up, the restore) | baseline and experiment run ids, per-level comparison, classification, summary, finding, restored, budget left |
+| `prove_fix(page, ref)` | **every time** (`--prove`: the command) | `proof.ProveTool` (two worktrees, your tests, both copies started, the answer check, the same step-up twice, the restore) | result, Proof lines, before and after run ids and levels, tests and answers per copy, the change's counts and flags, budget left |
 | `set_target(p95Ms)` | no | `verdict.Target` | the new target and the verdict of every step-up in this chat against it |
 | `submit_report(...)` | no | our checker and renderer | accepted / sent back with the problems |
 
@@ -260,7 +377,10 @@ A wait for a connection is a symptom: it shows the line is full, never why.
    - Only `y`/`yes` runs the test. `n`, end of input, or three unclear answers mean no.
    - A no costs nothing; the model is told to continue without that test.
 4. **The test.** It prints progress lines in the chat, e.g.
-   `Testing 25 users... done: avg 305 ms, 0 errors` (or `..., 812 rate-limited`). Each level is
+   `Testing 25 users... done: avg 305 ms, 0 errors` (or `..., 812 rate-limited`). Every answer that is
+   not 2xx is an error (the runner's rule; 429, and 503 with Retry-After, are rate-limited), and errors
+   are split by class: `done: avg 12 ms, 250 errors (4xx 250)`; each level's result has
+   `errorsByClass`. Each level is
    mapped onto the graph, as `angio stepup` does.
 
 **Rate limits.** 429 answers, and 503 answers with `Retry-After`, are `rateLimited`: not errors,
@@ -279,9 +399,10 @@ The model hands in the report as structured data (`submit_report`). Our code che
 it; the model does not write the report text.
 
 - **Problem found:** Problem, Root cause (measured or hypothesis), Evidence, Experiment (when one
-  ran), Proposed fix (always "proposed, untested"), Proof (always "Not yet tested - no before/after
-  run of a fix.": an experiment tests a guess, not a fix, and the model's proof is ignored until
-  proof runs exist), plus Limits and Still unknown.
+  ran), Proposed fix (always "proposed, untested"), Proof (DevBuddy's Proof section when a
+  `prove_fix` ran for the page in this chat, else "Not yet tested - no before/after run of a fix.";
+  an experiment tests a guess, not a fix, and the model's own proof text is always ignored), plus
+  Limits and Still unknown. The healthy shape shows a Proof section too when a proof ran.
 - **No problem found:** Verdict (e.g. "No problem found up to 100 users"; never "perfect"), Why it
   holds up (each reason with a measured number), Evidence, Limits of this test, Watch-outs (the
   part closest to its limit), plus Still unknown.
@@ -461,7 +582,8 @@ and `chat --check` runs the same check before its call.
 | 3 | code map missing or unreadable |
 | 4 | the chat could not be saved or opened |
 | 5 | model unavailable: 429 or 5xx after the retries (chat saved) |
-| 6 | with `--app-start`: the port was already in use, or the app did not start |
+| 6 | with `--app-start`: the port was already in use, or the app did not start (`--prove`: the current code's copy did not start) |
+| 7 | `--prove`: the result is not PROVEN, or the proof was refused or stopped |
 
 ## Module rules
 
@@ -499,6 +621,13 @@ and `chat --check` runs the same check before its call.
 - Load tests use `ScriptedExecutor` with a `FakeClock`, so nothing waits. The one exception is
   `StepUpRateLimitEndToEndTest` (about 30 s). It runs the real step-up against a stub app on
   127.0.0.1 that answers 429 above 50 requests per second.
+- Fix proofs use a real git in a temp repository (`proof.TempRepo`): `CopiesTest` (detached copies,
+  removed afterwards and after a throw, the folder unchanged, hooks not run, refusals),
+  `ChangeChecksTest`, `TestCommandTest` (filtered environment, the time limit with a forked child,
+  surefire/failsafe/Gradle reports, a DTD refused), `AnswerCheckTest`, `ProofVerdictTest` (one test per
+  result), `ProveToolTest` (the whole proof below the chat, Ctrl+C, refusals), `ProofChatTest` (step-up,
+  report, "test my fix on branch fix/faster", yes, PROVEN, the code-written Proof section) and
+  `ProveCommandTest` (`--prove`: output and exit codes, no key, no model).
 - `LastTryTest` replays the 27 Nov report sequence with synthetic ids (refused once, then the last
   try, an experiment present) and leaves out every optional field on the last try.
   `ReportFallbackChatTest` covers the nudge, the fallback block and an injected crash in
@@ -507,6 +636,7 @@ and `chat --check` runs the same check before its call.
 ## Known issues
 
 - `StepUpRateLimitEndToEndTest` is flaky: it failed twice in full test runs during 2B-2b-2 (a
-  breaking point from timing noise under load) and passes when run alone.
+  breaking point from timing noise under load) and passes when run alone. On 28 Nov (2B-3) it also
+  failed three times in a row when run alone, on the code before and after this build, then passed.
 - The evidence guard does not check the unit next to a number: a reply once wrote "650.5ns" for a
   value in ms and was accepted. Not fixed yet.

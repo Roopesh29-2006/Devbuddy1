@@ -57,6 +57,46 @@ public interface Approver {
         }
     }
 
+    /**
+     * A fix proof: {@code what} ("branch fix/x" or "commit 1a2b3c4") against the current code ({@code before},
+     * a short commit id), the change's summary and flags, and the plan: tests on both (when {@code tests}),
+     * an app start for each copy, the answer check of {@code page}, and the same step-up twice.
+     */
+    record ProofProposal(String what, String before, String change, List<String> flags, boolean tests, String page,
+                         List<Integer> levels, int secondsPerLevel, Duration estimate) implements Ask {
+        public ProofProposal {
+            flags = List.copyOf(flags);
+            levels = List.copyOf(levels);
+        }
+
+        /** "Prove branch fix/x against your current code (abc1234)? 2 files changed (+14 -9). DevBuddy will: ... [y/n] " */
+        @Override
+        public String question() {
+            return "Prove " + what + " against your current code (" + before + ")? " + body() + " [y/n] ";
+        }
+
+        /** The same, as a statement ({@code --prove}: the command itself is the consent). */
+        public String statement() {
+            return "Proving " + what + " against your current code (" + before + "). " + body();
+        }
+
+        private String body() {
+            StringBuilder s = new StringBuilder(change).append('.');
+            if (!flags.isEmpty()) s.append(" Note: ").append(String.join("; ", flags)).append('.');
+            s.append(" DevBuddy will: ");
+            s.append(tests ? "run your tests on both, " : "not run your tests (no --test-cmd), ");
+            s.append("restart your app on each, check ").append(page).append(" answers, and run the same test (");
+            for (int i = 0; i < levels.size(); i++) {
+                if (i > 0) s.append(", ");
+                s.append(levels.get(i));
+            }
+            s.append(levels.size() == 1 && levels.get(0) == 1 ? " user, " : " users, ").append(secondsPerLevel)
+                    .append(" s each) twice, about ").append(roughly(estimate))
+                    .append(" of testing plus builds and starts. Your folder is not changed.");
+            return s.toString();
+        }
+    }
+
     /** True to go ahead. */
     boolean approve(Ask ask);
 

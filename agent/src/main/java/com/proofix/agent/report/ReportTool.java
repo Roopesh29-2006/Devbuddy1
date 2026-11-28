@@ -177,7 +177,8 @@ public final class ReportTool extends AgentTool {
         if (!failing.isEmpty()) shown = shown.withRemoved(failing);
         boolean verified = r.problems().isEmpty();
         String text = ReportRenderer.render(shown, new ReportRenderer.Context(validator.verdictLine(shown.page()),
-                validator.targetMissed(shown.page()), r.problems(), r.downgraded(), validator.experimentLines(shown.page()), fixNote));
+                validator.targetMissed(shown.page()), r.problems(), r.downgraded(), validator.experimentLines(shown.page()), fixNote,
+                validator.proofLines(shown.page())));
         out.println();
         out.print(text);
         out.flush();

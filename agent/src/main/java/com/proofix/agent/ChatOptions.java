@@ -32,9 +32,27 @@ import java.util.regex.Pattern;
  * file (at most 64 KB) is sent to every page that is not a GET. {@code --target-p95-ms} sets the
  * response-time target (slowest 5% under n ms, 50-60000; default 1000); on {@code --resume} it
  * replaces the saved one.
+ * {@code --test-cmd "<command>"} (with {@code --test-timeout-s}, 30-3600, default 600): the person's test
+ * command, run by a proof in each copy's folder (never by the model; its text is never printed or saved).
+ * {@code --prove <branch-or-commit> --page "<page>"} (needs --app-start): one proof without chatting and
+ * without the model, then exit.
  */
 public record ChatOptions(Mode mode, Path graph, String baseUrl, byte[] body, String model, String resumeId, boolean debug,
-                          Integer targetP95Ms, App app) {
+                          Integer targetP95Ms, App app, Tests tests, String proveRef, String provePage) {
+
+    /** The chat options without tests or a proof. */
+    public ChatOptions(Mode mode, Path graph, String baseUrl, byte[] body, String model, String resumeId, boolean debug,
+                       Integer targetP95Ms, App app) {
+        this(mode, graph, baseUrl, body, model, resumeId, debug, targetP95Ms, app, null, null, null);
+    }
+
+    /** The person's test command ({@code --test-cmd}) and its time limit; null without --test-cmd. */
+    public record Tests(String command, int timeoutS) {
+        @Override
+        public String toString() {
+            return "Tests[command set, timeoutS=" + timeoutS + "]"; // never the command's text
+        }
+    }
 
     /** How DevBuddy starts the person's app ({@code --app-start ...}); null without --app-start. */
     public record App(String command, String readyPath, String readyLog, int readyTimeoutS) {
@@ -44,7 +62,7 @@ public record ChatOptions(Mode mode, Path graph, String baseUrl, byte[] body, St
         }
     }
 
-    public enum Mode { NEW, RESUME, LIST, CHECK }
+    public enum Mode { NEW, RESUME, LIST, CHECK, PROVE }
 
     public static final String DEFAULT_MODEL = Thresholds.DEFAULT_MODEL;
     public static final String MODEL_ENV = "DEVBUDDY_MODEL";
@@ -55,6 +73,9 @@ public record ChatOptions(Mode mode, Path graph, String baseUrl, byte[] body, St
     public static final String USAGE = "usage: devbuddy-agent chat --graph <g.rl> --base-url <url> [--body-file <f>] [--model <name>]"
             + " [--target-p95-ms <n>]\n"
             + "           [--app-start \"<command>\" [--app-ready-path </path>] [--app-ready-log \"<text>\"] [--app-ready-timeout-s <n>]]\n"
+            + "           [--test-cmd \"<command>\" [--test-timeout-s <n>]]\n"
+            + "       devbuddy-agent chat --prove <branch-or-commit> --page \"<page>\" --graph <g.rl> --base-url <url>"
+            + " --app-start \"<command>\" [...]\n"
             + "       devbuddy-agent chat --resume <id> --graph <g.rl> --base-url <url> [--body-file <f>] [--model <name>]"
             + " [--target-p95-ms <n>]\n"
             + "       devbuddy-agent chat --list\n"
@@ -88,7 +109,7 @@ public record ChatOptions(Mode mode, Path graph, String baseUrl, byte[] body, St
         boolean debug = o.remove("debug") != null;
         for (String k : o.keySet()) {
             if (!List.of("graph", "base-url", "body-file", "model", "resume", "check", "target-p95-ms", "app-start",
-                    "app-ready-path", "app-ready-log", "app-ready-timeout-s").contains(k)) {
+                    "app-ready-path", "app-ready-log", "app-ready-timeout-s", "test-cmd", "test-timeout-s", "prove", "page").contains(k)) {
                 throw new UsageException("unknown option --" + k);
             }
         }
@@ -120,8 +141,52 @@ public record ChatOptions(Mode mode, Path graph, String baseUrl, byte[] body, St
             if (why != null) throw new UsageException("--target-p95-ms: " + why);
             target = Integer.parseInt(v);
         }
-        return new ChatOptions(resume == null ? Mode.NEW : Mode.RESUME, graph, base, body, model(o, env), resume, debug, target,
-                app(o));
+        App app = app(o);
+        Tests tests = tests(o);
+        String ref = o.get("prove");
+        String page = o.get("page");
+        if (ref == null) {
+            if (page != null) throw new UsageException("--page needs --prove");
+            return new ChatOptions(resume == null ? Mode.NEW : Mode.RESUME, graph, base, body, model(o, env), resume, debug, target,
+                    app, tests, null, null);
+        }
+        if (resume != null) throw new UsageException("--prove runs without a chat; leave out --resume");
+        if (ref.isBlank() || ref.startsWith("-")) throw new UsageException("--prove needs a branch or commit, like fix/my-change");
+        if (app == null) {
+            throw new UsageException("--prove needs --app-start: DevBuddy starts each copy of your app itself");
+        }
+        if (page == null) throw new UsageException("--prove needs --page, like --page \"POST /orders\"");
+        try {
+            page = com.proofix.agent.tools.Names.page(page).toString();
+        } catch (com.proofix.agent.tools.ToolException e) {
+            throw new UsageException("--page: " + e.getMessage());
+        }
+        return new ChatOptions(Mode.PROVE, graph, base, body, model(o, env), null, debug, target, app, tests, ref.strip(), page);
+    }
+
+    private static Tests tests(Map<String, String> o) throws UsageException {
+        String cmd = o.get("test-cmd");
+        if (cmd == null) {
+            if (o.containsKey("test-timeout-s")) throw new UsageException("--test-timeout-s needs --test-cmd");
+            return null;
+        }
+        if (cmd.isBlank()) throw new UsageException("--test-cmd needs the command that runs your tests");
+        try {
+            com.proofix.agent.app.CommandWords.split(cmd);
+        } catch (com.proofix.agent.app.CommandWords.CommandException e) {
+            throw new UsageException(e.getMessage().replace("--app-start", "--test-cmd"));
+        }
+        int timeout = Thresholds.DEFAULT_TEST_TIMEOUT_S;
+        if (o.containsKey("test-timeout-s")) {
+            String v = o.get("test-timeout-s");
+            if (!v.matches("\\d{1,5}") || Integer.parseInt(v) < Thresholds.MIN_TEST_TIMEOUT_S
+                    || Integer.parseInt(v) > Thresholds.MAX_TEST_TIMEOUT_S) {
+                throw new UsageException("--test-timeout-s must be " + Thresholds.MIN_TEST_TIMEOUT_S + " to "
+                        + Thresholds.MAX_TEST_TIMEOUT_S + " seconds");
+            }
+            timeout = Integer.parseInt(v);
+        }
+        return new Tests(cmd, timeout);
     }
 
     private static App app(Map<String, String> o) throws UsageException {

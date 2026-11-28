@@ -135,7 +135,7 @@ class ExperimentToolTest {
         assertEquals(executor.runs.get(0).request().perLevel(), executor.runs.get(1).request().perLevel(), "the same seconds");
         String o = output();
         assertTrue(o.contains("Experiment: restarting your app with database connection pool size = 50...\n"
-                + "Experiment: your app is ready with database connection pool size = 50 (0 s).\n"), o);
+                + "Experiment: your app is ready with database connection pool size = 50 (0 s); checking its answers...\n"), o);
         assertTrue(o.contains("Experiment: Warming up POST /checkout"), o);
         assertTrue(o.contains("Experiment: Testing 50 users... done"), o);
         assertTrue(o.contains("Restored database connection pool size = 10, app is ready.\n"
@@ -251,5 +251,33 @@ class ExperimentToolTest {
                 + "while starting). Start it yourself the way you normally do, then continue the chat.\n"), output());
         assertEquals("the app could not be restarted after the last experiment; no more experiments in this chat",
                 run(t, POOL, 50).get("refused"));
+    }
+
+    @Test
+    void changedAnswersWithTheValueMakeItInconclusiveWithTheReason() {
+        fake.answer = n -> "{\"orderId\":" + n + ",\"total\":5}";
+        fake.status = n -> n == 2 ? 404 : 200; // with the experiment's value the page answers 404
+        startAppAndBaseline();
+        Map<String, Object> r = run(tool(PLACEHOLDER), POOL, 50);
+        assertEquals(true, r.get("ran"), r.toString());
+        assertEquals("INCONCLUSIVE", r.get("classification"));
+        assertEquals(false, r.get("answersSame"));
+        assertEquals("Inconclusive: POST /checkout answers changed (status 2xx -> 4xx; missing fields: orderId, total) with "
+                + "database connection pool size = 50, so the two tests are not comparable.", r.get("summary"));
+        assertEquals(null, r.get("findings"), "no finding from times of different answers");
+        experiments.add(r); // as the chat's observer does
+        assertEquals(Comparison.Kind.INCONCLUSIVE, experiments.all().get(0).kind());
+        assertEquals(null, experiments.all().get(0).finding());
+        assertTrue(fake.running(), "restored as always");
+    }
+
+    @Test
+    void sameAnswersLeaveTheClassificationAlone() {
+        fake.answer = n -> "{\"orderId\":" + n + ",\"total\":5}";
+        startAppAndBaseline();
+        Map<String, Object> r = run(tool(PLACEHOLDER), POOL, 50);
+        assertEquals(true, r.get("answersSame"));
+        assertEquals("QUEUE_MOVED", r.get("classification"));
+        assertEquals("2xx", ((Map<?, ?>) r.get("answersWith")).get("status"));
     }
 }

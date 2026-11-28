@@ -28,13 +28,22 @@ public final class AppController {
         }
     }
 
-    /** What one start sets: placeholder values ({@code {pool_size}}) and environment variables. */
-    public record Start(Map<String, String> placeholders, Map<String, String> env) {
+    /**
+     * What one start sets: placeholder values ({@code {pool_size}}) and environment variables; for a proof's
+     * copy also the folder it starts in ({@code dir}, null: the current folder) and the placeholders left out
+     * of the command ({@code leaveOut}: the copy runs with its own config, see {@link CommandWords#leaveOut}).
+     */
+    public record Start(Map<String, String> placeholders, Map<String, String> env, Path dir, java.util.Set<String> leaveOut) {
         public static final Start PLAIN = new Start(Map.of(), Map.of());
 
         public Start {
             placeholders = Map.copyOf(placeholders);
             env = Map.copyOf(env);
+            leaveOut = java.util.Set.copyOf(leaveOut);
+        }
+
+        public Start(Map<String, String> placeholders, Map<String, String> env) {
+            this(placeholders, env, null, java.util.Set.of());
         }
     }
 
@@ -52,6 +61,8 @@ public final class AppController {
     private boolean stopped;
     /** Set while an experiment runs: "database connection pool size = 50", for the Ctrl+C line. */
     private volatile String experiment;
+    /** Set while a proof runs a copy: "branch fix/x", for the Ctrl+C line. */
+    private volatile String proofCopy;
 
     public AppController(Config config, Map<String, String> inheritedEnv, AppProcess.Launcher launcher, Clock clock,
                          RetryingLlm.Sleeper sleeper, PrintStream out) {
@@ -79,25 +90,28 @@ public final class AppController {
     public Started start(Start s) {
         Instant t0 = clock.instant();
         AppProcess started;
+        long from; // the log holds every start of the chat: only what this start writes can make it ready
         synchronized (lock) {
             if (stopped) return new Started(false, "the chat is ending", Duration.ZERO);
             if (app != null && app.isAlive()) app.stop(Thresholds.APP_STOP_GRACE);
             app = null;
             List<String> words;
             try {
-                words = CommandWords.fill(config.words(), s.placeholders());
+                words = CommandWords.fill(CommandWords.leaveOut(config.words(), s.leaveOut()), s.placeholders());
+                if (s.dir() != null) words = CommandWords.resolveIn(words, s.dir());
             } catch (CommandWords.CommandException e) {
                 return new Started(false, e.getMessage(), Duration.ZERO);
             }
+            from = ReadyCheck.size(config.log());
             try {
-                app = launcher.start(words, AppEnv.forApp(inheritedEnv, s.env()), config.log());
+                app = launcher.start(words, AppEnv.forApp(inheritedEnv, s.env()), config.log(), s.dir());
             } catch (IOException | RuntimeException e) {
                 return new Started(false, "the --app-start command could not be run (" + e.getClass().getSimpleName() + ")",
                         Duration.between(t0, clock.instant()));
             }
             started = app;
         }
-        ReadyCheck.Outcome o = ReadyCheck.await(started, config.readyUrl(), config.readyLog(), config.log(),
+        ReadyCheck.Outcome o = ReadyCheck.await(started, config.readyUrl(), config.readyLog(), config.log(), from,
                 config.readyTimeout(), clock, sleeper);
         Duration took = Duration.between(t0, clock.instant());
         return switch (o) {
@@ -126,6 +140,24 @@ public final class AppController {
         }
     }
 
+    /**
+     * Why {@code s} could not start the app (its command cannot be built: a placeholder that cannot be filled
+     * or left out), or null. Nothing is stopped or started.
+     */
+    public String problem(Start s) {
+        try {
+            CommandWords.fill(CommandWords.leaveOut(config.words(), s.leaveOut()), s.placeholders());
+            return null;
+        } catch (CommandWords.CommandException e) {
+            return e.getMessage();
+        }
+    }
+
+    /** Marks a proof's copy as running ({@code what}, e.g. "a copy of branch fix/x"), or null when done. */
+    public void proofCopy(String what) {
+        this.proofCopy = what;
+    }
+
     /** Marks an experiment as running ({@code what}, e.g. "database connection pool size = 50"), or null when done. */
     public void experiment(String what) {
         this.experiment = what;
@@ -146,7 +178,10 @@ public final class AppController {
         }
         if (!was) return;
         String e = experiment;
-        if (e != null) {
+        String copy = proofCopy;
+        if (copy != null) {
+            out.println("Stopped your app; it was running " + copy + " for the proof. Your folder was not changed.");
+        } else if (e != null) {
             out.println("Stopped your app; it was running with " + e + " for the experiment. Nothing was changed on disk.");
         } else {
             out.println(ok ? "Stopped your app." : "DevBuddy could not stop every process of your app; check your task manager.");

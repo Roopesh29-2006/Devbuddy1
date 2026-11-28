@@ -193,4 +193,26 @@ class StepUpToolTest {
     void theEstimateCountsWarmupLevelsAndOverhead() {
         assertEquals(Duration.ofSeconds(10 + 4 * 33), StepUpTool.estimate(4, 30));
     }
+
+    @Test
+    void errorsAreSplitByClassInTheProgressLineAndTheResult() {
+        long ms = 1_000_000L;
+        executor = new ScriptedExecutor(clock, users -> new com.proofix.runner.angio.LoadGenerator.Result(0,
+                java.time.Duration.ofSeconds(30).toNanos(), 1000, 747, 253, Map.of("404", 240L, "400", 10L, "500", 2L, "timeout", 1L),
+                new com.proofix.runner.angio.LatencyStats(1000, 12 * ms, 12 * ms, 20 * ms, 40 * ms), 33.3, false, 0, Map.of()));
+        Map<String, Object> r = tool(true).invoke(args("POST /checkout", List.of(10), 30));
+        assertTrue(progress().contains("Testing 10 users... done: avg 12 ms, 253 errors (4xx 250, 5xx 2, timeout 1)\n"), progress());
+        Map<?, ?> level = (Map<?, ?>) ((List<?>) r.get("levels")).get(0);
+        assertEquals(253L, level.get("errors"));
+        assertEquals(Map.of("4xx", 250L, "5xx", 2L, "timeout", 1L), level.get("errorsByClass"));
+    }
+
+    @Test
+    void theClassesOfTheRunnersErrorKinds() {
+        assertEquals(Map.of("4xx", 3L, "5xx", 1L, "io-error", 4L, "timeout", 2L),
+                StepUpTool.errorClasses(Map.of("404", 2L, "401", 1L, "503", 1L, "io-error", 4L, "timeout", 2L)));
+        assertEquals(Map.of(), StepUpTool.errorClasses(null));
+        assertEquals("4xx 250", StepUpTool.errorSplit(Map.of("4xx", 250L)));
+        assertEquals("", StepUpTool.errorSplit(Map.of()));
+    }
 }

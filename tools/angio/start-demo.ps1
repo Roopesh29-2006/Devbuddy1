@@ -2,6 +2,7 @@
 #
 #   powershell -ExecutionPolicy Bypass -File tools\angio\start-demo.ps1 -Graph C:\work\demo.rl
 #       [-Endpoint "POST /checkout"] [-ItemsPerCart 50] [-Db h2|postgres] [-PoolSize N] [-Sample 0.1]
+#       [-RunnerJar C:\dev\Proofix\runner\target\devbuddy-runner.jar]
 #
 # Steps: check that the app port (8080) and, with -Db postgres, 55432 are free (else: which port and how to
 # find its process, nothing started) -> build the runner and demo jars if missing -> verify the agent jar against the pinned
@@ -21,8 +22,17 @@
 # -PoolSize N (1-200; at most 90 with -Db postgres, whose container allows 100 connections): sets
 # HikariCP's maximum pool size for this start only, as the app argument
 # --spring.datasource.hikari.maximum-pool-size=N. No file is edited, and "scan" never sees it: the
-# graph keeps describing the code's own config. -Sample <ratio> (0.001-1.0): the share of requests
+# graph keeps describing the code's own config. Without -PoolSize the script reads the size the demo's
+# own config sets (src\main\resources next to it: with -Db postgres application-postgres.properties
+# first, then application.properties; HikariCP's default 10 when neither sets it) and passes that, so
+# demo-start.json and every run record the pool size this start really got. (A DevBuddy fix proof
+# starts each copy without -PoolSize: each copy then runs, and is recorded, with its own setting.)
+# -Sample <ratio> (0.001-1.0): the share of requests
 # traced, passed to "angio aim --sample".
+# -RunnerJar <path>: use this runner jar (the tool that checks the agent jar and writes its config)
+# instead of runner\target\devbuddy-runner.jar next to this script, and never build the runner. For a
+# copy of the repo (a DevBuddy fix proof's worktree), so each copy builds only the demo app from its own
+# code. The jar must exist; give an absolute path.
 # Just before the app starts, live\demo-start.json records {db, sampleRatio, poolSizeOverride,
 # poolEnvOverride} so "measure"/"stepup" state what the running app really got. It is deleted when
 # the app exits (and a leftover one when this script starts).
@@ -34,7 +44,8 @@ param(
     [ValidateRange(1, 10000)][int]$ItemsPerCart = 0,
     [ValidateSet('h2', 'postgres')][string]$Db = 'h2',
     [ValidateRange(0, 200)][int]$PoolSize = 0,
-    [string]$Sample = ''
+    [string]$Sample = '',
+    [string]$RunnerJar = ''
 )
 $ErrorActionPreference = 'Stop'
 $Inv = [System.Globalization.CultureInfo]::InvariantCulture
@@ -104,7 +115,15 @@ $demoStart = Join-Path $live 'demo-start.json'
 Remove-Item -LiteralPath $demoStart -ErrorAction SilentlyContinue
 
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
+# PowerShell names ignore case: $runnerJar below IS the -RunnerJar parameter, so keep what was given first.
+$givenRunnerJar = $RunnerJar
 $runnerJar = Join-Path $root 'runner\target\devbuddy-runner.jar'
+if ($givenRunnerJar) {
+    if (-not [System.IO.Path]::IsPathRooted($givenRunnerJar) -or -not (Test-Path -LiteralPath $givenRunnerJar -PathType Leaf)) {
+        Exit-Start '-RunnerJar must be the absolute path of an existing devbuddy-runner.jar'
+    }
+    $runnerJar = $givenRunnerJar
+}
 $demoDir = Join-Path $root 'demo\quickcart-demo'
 $demoJar = Join-Path $demoDir 'target\quickcart-demo.jar'
 
@@ -124,7 +143,7 @@ if ($Db -eq 'postgres') {
     }
 }
 
-if (-not (Test-Path -LiteralPath $runnerJar)) {
+if (-not $givenRunnerJar -and -not (Test-Path -LiteralPath $runnerJar)) {
     Write-Output 'building the runner ...'
     & (Join-Path $root 'runner\mvnw.cmd') -q -f (Join-Path $root 'runner\pom.xml') -DskipTests package
     if ($LASTEXITCODE -ne 0) { Exit-Start 'runner build failed' }
@@ -153,9 +172,36 @@ if ($LASTEXITCODE -ne 0) { Exit-Start 'angio aim failed' }
 $config = Join-Path $env:LOCALAPPDATA 'DevBuddy\angio\live\otel.yaml'
 if (-not (Test-Path -LiteralPath $config)) { Exit-Start "agent config not found at $config" }
 
+# The pool size this start gets: -PoolSize, else the demo's own config, else HikariCP's default.
+$pool = $PoolSize
+$poolFrom = 'set for this start'
+if ($pool -eq 0) {
+    $pool = 10
+    $poolFrom = "HikariCP's default"
+    $configFiles = @()
+    if ($Db -eq 'postgres') { $configFiles += 'application-postgres.properties' }
+    $configFiles += 'application.properties'
+    foreach ($name in $configFiles) {
+        $file = Join-Path $demoDir (Join-Path 'src\main\resources' $name)
+        if (-not (Test-Path -LiteralPath $file)) { continue }
+        # the last line wins, as in Spring; only a literal whole number counts
+        $hit = Select-String -LiteralPath $file -Pattern '^\s*spring\.datasource\.hikari\.maximum-?pool-?size\s*[=:]\s*(\d{1,4})\s*$' |
+                Select-Object -Last 1
+        if ($hit) {
+            $pool = [int]$hit.Matches[0].Groups[1].Value
+            $poolFrom = "from $name"
+            break
+        }
+    }
+    if ($pool -lt 1 -or $pool -gt 200) { Exit-Start "the pool size in the demo's $poolFrom must be 1 to 200" }
+    if ($pool -gt 90 -and $Db -eq 'postgres') {
+        Exit-Start "the pool size $poolFrom must be at most 90 with -Db postgres (the demo container allows 100 connections)"
+    }
+}
+
 $appArgs = @("-javaagent:$agentJar", "-Dotel.config.file=$config", '-jar', $demoJar)
 if ($ItemsPerCart -gt 0) { $appArgs += "--demo.items-per-cart=$ItemsPerCart" }
-if ($PoolSize -gt 0) { $appArgs += "--spring.datasource.hikari.maximum-pool-size=$PoolSize" }
+$appArgs += "--spring.datasource.hikari.maximum-pool-size=$pool"
 
 # The ratio aim just wrote into the agent config (what this app start uses).
 $settings = Get-Content -Raw -LiteralPath (Join-Path $live 'agent-settings.json') | ConvertFrom-Json
@@ -165,13 +211,13 @@ $poolEnv = [bool]($env:SPRING_DATASOURCE_HIKARI_MAXIMUMPOOLSIZE -or $env:SPRING_
         ($env:SPRING_APPLICATION_JSON -and $env:SPRING_APPLICATION_JSON -match 'hikari'))
 
 function Write-DemoStart {
-    $override = if ($PoolSize -gt 0) { [string]$PoolSize } else { 'null' }
+    $override = [string]$pool # always passed explicitly above, so this is what the app got
     $json = '{"schemaVersion":1,"db":"' + $Db + '","sampleRatio":' + $startRatio.ToString('R', $Inv) +
             ',"poolSizeOverride":' + $override + ',"poolEnvOverride":' + $poolEnv.ToString().ToLowerInvariant() + '}'
     [System.IO.File]::WriteAllText($demoStart, $json + "`n", (New-Object System.Text.UTF8Encoding($false)))
 }
 
-$poolText = if ($PoolSize -gt 0) { "pool $PoolSize (set for this start)" } else { 'pool as configured in the code' }
+$poolText = "pool $pool ($poolFrom)"
 
 if ($Db -eq 'h2') {
     $code = 1

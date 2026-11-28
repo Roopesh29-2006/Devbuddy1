@@ -21,8 +21,11 @@ public interface AppProcess {
      */
     boolean stop(Duration grace);
 
-    /** Starts the app: {@code words} (no shell), {@code env} (exactly this environment), output to {@code log}. */
+    /**
+     * Starts the app: {@code words} (no shell), {@code env} (exactly this environment), output to {@code log},
+     * in the folder {@code dir} (null: DevBuddy's current folder).
+     */
     interface Launcher {
-        AppProcess start(List<String> words, Map<String, String> env, Path log) throws IOException;
+        AppProcess start(List<String> words, Map<String, String> env, Path log, Path dir) throws IOException;
     }
 }

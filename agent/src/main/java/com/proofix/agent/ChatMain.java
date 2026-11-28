@@ -41,8 +41,9 @@ import java.util.function.UnaryOperator;
  * the model API refused the request (HTTP 400); 2 usage error, no API key, the key rejected
  * (400 API_KEY_INVALID, 401, 403) or the model not found (404); 3 graph missing or unreadable;
  * 4 the chat could not be saved or opened; 5 model unavailable (429 or 5xx after the retries);
- * 6 with --app-start: the app's port was already in use, or the app did not start.
- * After a failed question the chat is saved and can be resumed.
+ * 6 with --app-start: the app's port was already in use, or the app did not start; 7 with --prove: the
+ * proof's result is not PROVEN (or the proof was refused or stopped). {@code --prove} needs no API key and
+ * never calls the model. After a failed question the chat is saved and can be resumed.
  */
 public final class ChatMain {
     private ChatMain() {}
@@ -54,11 +55,24 @@ public final class ChatMain {
     public static final int CHAT_STORE_ERROR = 4;
     public static final int MODEL_UNAVAILABLE = 5;
     public static final int APP_ERROR = 6;
+    public static final int NOT_PROVEN = 7;
 
-    /** What a chat needs from outside; tests replace the model, the console, the executor, the clock and the app host. */
+    /**
+     * What a chat needs from outside; tests replace the model, the console, the executor, the clock, the app host
+     * and the person's folder ({@code folder}: where DevBuddy runs; a proof copies its git repository).
+     */
     public record Environment(UnaryOperator<String> env, BufferedReader in, PrintStream out, PrintStream err, Clock clock,
                               AngioPaths paths, Function<String, BaseLlm> model, RetryingLlm.Sleeper sleeper,
-                              StepUpExecutor executor, Scheduler modelTimer, AppHost app, java.util.function.Consumer<String> toolFault) {
+                              StepUpExecutor executor, Scheduler modelTimer, AppHost app, java.util.function.Consumer<String> toolFault,
+                              java.nio.file.Path folder) {
+        /** The current folder. */
+        public Environment(UnaryOperator<String> env, BufferedReader in, PrintStream out, PrintStream err, Clock clock,
+                           AngioPaths paths, Function<String, BaseLlm> model, RetryingLlm.Sleeper sleeper,
+                           StepUpExecutor executor, Scheduler modelTimer, AppHost app, java.util.function.Consumer<String> toolFault) {
+            this(env, in, out, err, clock, paths, model, sleeper, executor, modelTimer, app, toolFault,
+                    java.nio.file.Path.of("").toAbsolutePath());
+        }
+
         /** No injected tool faults. */
         public Environment(UnaryOperator<String> env, BufferedReader in, PrintStream out, PrintStream err, Clock clock,
                            AngioPaths paths, Function<String, BaseLlm> model, RetryingLlm.Sleeper sleeper,
@@ -118,6 +132,7 @@ public final class ChatMain {
             return USAGE_ERROR;
         }
         if (options.mode() == ChatOptions.Mode.LIST) return list(e);
+        if (options.mode() == ChatOptions.Mode.PROVE) return prove(options, e); // no key, no model
         Optional<ApiKey> key = ApiKey.read(e.env());
         if (key.isEmpty()) {
             e.err().println(ApiKey.MISSING);
@@ -217,9 +232,10 @@ public final class ChatMain {
             out.println("This chat started your app last time; without --app-start DevBuddy does not start it now.");
         }
         BaseLlm model = new RetryingLlm(e.model().apply(options.model()), e.sleeper(), e.modelTimer(), e.out());
+        com.proofix.agent.proof.ProveTool.Setup proof = app == null ? null : proofSetup(options, e, chat.id(), true, false);
         ChatSession session = new ChatSession(options.graph(), options.baseUrl(), options.body(), model,
                 new ConsoleApprover(e.in(), out), e.executor(), budget, out, chat, context, options.model(), redact, debug, target,
-                e.clock().getZone(), app, pool, new ErrorLog(e.paths().root(), chat.id(), redact, e.clock()), e.toolFault());
+                e.clock().getZone(), app, pool, new ErrorLog(e.paths().root(), chat.id(), redact, e.clock()), e.toolFault(), proof);
         try {
             out.println("Ask a question about your app (an empty line or \"exit\" ends the chat).");
             while (true) {
@@ -244,6 +260,128 @@ public final class ChatMain {
                 app.shutdown();
                 e.app().removeHook().accept(hook);
             }
+        }
+    }
+
+    /**
+     * What {@code prove_fix} needs: the person's folder, the data folder, the chat id, the app's environment
+     * (filtered again for each command), the test command (--test-cmd, or none), the hooks, and whether the
+     * person's own app is restarted afterwards and whether the command itself is the consent ({@code --prove}).
+     */
+    static com.proofix.agent.proof.ProveTool.Setup proofSetup(ChatOptions o, Environment e, String chatId, boolean restore,
+                                                            boolean commandIsConsent) {
+        java.util.Map<String, String> env = e.app().environment().get();
+        com.proofix.agent.proof.TestCommand tests = null;
+        if (o.tests() != null) {
+            try {
+                tests = new com.proofix.agent.proof.TestCommand(CommandWords.split(o.tests().command()),
+                        Duration.ofSeconds(o.tests().timeoutS()), env, e.clock());
+            } catch (CommandWords.CommandException x) {
+                tests = null; // checked when the options were parsed
+            }
+        }
+        return new com.proofix.agent.proof.ProveTool.Setup(e.folder(), e.paths().root(), chatId, env, tests, e.clock(),
+                o.baseUrl().replaceAll("/+$", ""), o.body(), e.app().addHook(), e.app().removeHook(), restore, commandIsConsent);
+    }
+
+    /**
+     * {@code chat --prove <ref> --page <page> ...}: one proof without chatting and without the model. The
+     * command itself is the consent: the change checks and the plan are printed as a statement. Saved as a
+     * chat (so its runs belong to one) and printed as the code-written Proof section. DevBuddy starts only the
+     * two copies; nothing is left running.
+     */
+    static int prove(ChatOptions options, Environment e) {
+        PrintStream out = e.out();
+        try {
+            GraphQueries.pages(options.graph());
+        } catch (GraphStore.GraphStoreException x) {
+            e.err().println("chat: the code map could not be read (" + x.getMessage() + ")");
+            return GRAPH_UNREADABLE;
+        }
+        List<String> appWords;
+        try {
+            appWords = CommandWords.split(options.app().command());
+        } catch (CommandWords.CommandException x) {
+            e.err().println("chat: " + x.getMessage());
+            return USAGE_ERROR;
+        }
+        if (ReadyCheck.portBusy(options.baseUrl())) {
+            e.err().println("chat: the port of " + portOf(options.baseUrl()) + " is already in use; stop that process first. "
+                    + "Nothing was started.");
+            return APP_ERROR;
+        }
+        ChatStore.Chat chat;
+        try {
+            chat = new ChatStore(e.paths().root(), e.clock()).create("none (--prove)", options.graph().getFileName().toString(), null);
+            chat.add("user", java.util.Map.of("text", "prove " + options.proveRef() + " on " + options.provePage()));
+            chat.add("app", java.util.Map.of("text", APP_COMMAND_SAVED));
+        } catch (ChatStore.StoreException x) {
+            e.err().println("chat: " + x.getMessage());
+            return CHAT_STORE_ERROR;
+        }
+        Target target = new Target();
+        if (options.targetP95Ms() != null) target.set(options.targetP95Ms(), Target.Source.OPTION);
+        out.println("DevBuddy proof " + chat.id() + " (map " + options.graph().getFileName() + ", no AI model)");
+        AppController app = new AppController(new AppController.Config(appWords, options.baseUrl().replaceAll("/+$", "")
+                + options.app().readyPath(), options.app().readyLog(), Duration.ofSeconds(options.app().readyTimeoutS()),
+                e.paths().root().resolve("apps").resolve(chat.id() + "-app.log")), e.app().environment().get(),
+                e.app().launcher(), e.clock(), e.sleeper(), out);
+        Thread hook = new Thread(app::shutdown, "devbuddy-stop-app");
+        e.app().addHook().accept(hook);
+        Budget budget = new Budget(e.clock());
+        try {
+            Settings.Pool pool = Settings.pool(options.graph(), app.placeholders());
+            com.proofix.agent.tools.StepUpTool stepUp = new com.proofix.agent.tools.StepUpTool(options.graph(), options.baseUrl(),
+                    options.body(), budget, p -> false, e.executor(), out, target);
+            com.proofix.agent.proof.ProveTool tool = new com.proofix.agent.proof.ProveTool(new com.proofix.agent.verdict.StepUps(),
+                    budget, p -> false, stepUp, app, pool, target, out, proofSetup(options, e, chat.id(), false, true));
+            ErrorLog errorLog = new ErrorLog(e.paths().root(), chat.id(), new Redact(null), e.clock());
+            tool.crashes((name, x) -> out.println("DevBuddy hit a bug while proving the fix."
+                    + (errorLog.write(name, x) ? " Details saved to " + errorLog.relative() : " The details could not be saved.")));
+            java.util.Map<String, Object> args = java.util.Map.of("page", options.provePage(), "ref", options.proveRef());
+            save(chat, out, "tool_call", java.util.Map.of("tool", tool.name(), "args", args));
+            java.util.Map<String, Object> r = tool.invoke(args);
+            save(chat, out, "tool_result", java.util.Map.of("tool", tool.name(), "result", r));
+            try {
+                chat.budget(budget.testsUsed(), budget.timeUsed());
+            } catch (ChatStore.StoreException x) {
+                out.println("chat: warning: " + x.getMessage());
+            }
+            out.println();
+            String section = proofSection(r, options.proveRef());
+            out.print(section);
+            save(chat, out, "fallback", java.util.Map.of("pages", List.of(options.provePage()), "rendered", section));
+            out.println("Saved: " + chat.id() + " (see chat --list)");
+            if ("internal".equals(r.get("error"))) return INTERNAL_ERROR; // a bug: its line and log are above
+            if ("PROVEN".equals(r.get("result"))) return OK;
+            String why = String.valueOf(r.get("why"));
+            return why.contains("did not start from its copy") ? APP_ERROR : NOT_PROVEN;
+        } finally {
+            app.shutdown();
+            e.app().removeHook().accept(hook);
+        }
+    }
+
+    /** The Proof section of a {@code prove_fix} result (also for a refusal or a stop): code-written lines only. */
+    static String proofSection(java.util.Map<String, Object> r, String ref) {
+        StringBuilder s = new StringBuilder();
+        String what = r.get("what") instanceof String w ? w : ref;
+        if (r.get("summary") instanceof String headline && r.get("lines") instanceof List<?> lines) {
+            s.append(headline).append('\n');
+            for (Object l : lines) s.append("  ").append(l).append('\n');
+            return s.toString();
+        }
+        String why = r.get("refused") != null ? String.valueOf(r.get("refused")) : r.get("why") != null ? String.valueOf(r.get("why"))
+                : r.get("error") != null ? String.valueOf(r.get("error")) : "the proof did not run";
+        return s.append(com.proofix.agent.proof.ProofVerdict.HEADING).append(" - ").append(what).append(": NOT RUN\n  ")
+                .append(why).append('\n').toString();
+    }
+
+    private static void save(ChatStore.Chat chat, PrintStream out, String type, java.util.Map<String, Object> fields) {
+        try {
+            chat.add(type, fields);
+        } catch (ChatStore.StoreException x) {
+            out.println("chat: warning: " + x.getMessage());
         }
     }
 

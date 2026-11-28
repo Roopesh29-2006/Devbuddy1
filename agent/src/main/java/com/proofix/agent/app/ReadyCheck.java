@@ -19,7 +19,8 @@ import java.time.Instant;
 
 /**
  * When the app counts as up: any HTTP answer from base-url + ready path (any status), and, when a
- * ready-log text is given, a line of its output containing it. Polled every
+ * ready-log text is given, a line of this start's output containing it (the log file holds every start
+ * of the chat, so only what was written after this start began counts). Polled every
  * {@link Thresholds#APP_READY_POLL} until the timeout; this is the only waiting DevBuddy does for the
  * app. Base URLs are loopback only (checked by the options).
  */
@@ -57,13 +58,22 @@ public final class ReadyCheck {
         }
     }
 
-    /** Waits until the app is ready, has exited, or {@code timeout} passed. */
+    /** Waits until the app is ready, has exited, or {@code timeout} passed (the whole log counts). */
     public static Outcome await(AppProcess app, String url, String logText, Path log, Duration timeout, Clock clock,
+                                RetryingLlm.Sleeper sleeper) {
+        return await(app, url, logText, log, 0, timeout, clock, sleeper);
+    }
+
+    /**
+     * Waits until the app is ready, has exited, or {@code timeout} passed. Only the log from byte {@code from}
+     * on (what this start wrote) can hold the ready text.
+     */
+    public static Outcome await(AppProcess app, String url, String logText, Path log, long from, Duration timeout, Clock clock,
                                 RetryingLlm.Sleeper sleeper) {
         Instant end = clock.instant().plus(timeout);
         while (true) {
             if (!app.isAlive()) return Outcome.EXITED;
-            if (answers(url) && (logText == null || logHas(log, logText))) return Outcome.READY;
+            if (answers(url) && (logText == null || logHas(log, logText, from))) return Outcome.READY;
             if (!clock.instant().isBefore(end)) return Outcome.TIMED_OUT;
             try {
                 sleeper.sleep(Thresholds.APP_READY_POLL);
@@ -75,10 +85,29 @@ public final class ReadyCheck {
     }
 
     static boolean logHas(Path log, String text) {
-        try {
-            return Files.isRegularFile(log) && new String(Files.readAllBytes(log), StandardCharsets.UTF_8).contains(text);
+        return logHas(log, text, 0);
+    }
+
+    /** True when the log, from byte {@code from} on, contains {@code text}. */
+    static boolean logHas(Path log, String text, long from) {
+        if (!Files.isRegularFile(log)) return false;
+        try (java.nio.channels.SeekableByteChannel ch = Files.newByteChannel(log)) {
+            long size = ch.size();
+            if (size <= from) return false;
+            ch.position(Math.max(0, from));
+            java.io.InputStream in = java.nio.channels.Channels.newInputStream(ch);
+            return new String(in.readAllBytes(), StandardCharsets.UTF_8).contains(text);
         } catch (IOException e) {
             return false;
+        }
+    }
+
+    /** The log's size now (0 when it does not exist yet): where the next start's output begins. */
+    public static long size(Path log) {
+        try {
+            return Files.isRegularFile(log) ? Files.size(log) : 0;
+        } catch (IOException e) {
+            return 0;
         }
     }
 }

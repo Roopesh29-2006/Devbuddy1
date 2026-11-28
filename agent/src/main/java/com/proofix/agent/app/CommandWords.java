@@ -59,6 +59,51 @@ public final class CommandWords {
         return out;
     }
 
+    /**
+     * The words without the placeholders {@code names}, so the app runs with its own config (a proof's copy):
+     * a word that is only the placeholder goes together with the option word right before it
+     * ({@code -PoolSize {pool_size}}); an option word holding it goes alone ({@code --pool={pool_size}}).
+     * Any other place (a bare positional placeholder) cannot be left out cleanly: an error.
+     */
+    public static List<String> leaveOut(List<String> words, java.util.Set<String> names) throws CommandException {
+        if (names.isEmpty()) return words;
+        List<String> out = new ArrayList<>();
+        for (String w : words) {
+            String name = null;
+            Matcher m = PLACEHOLDER.matcher(w);
+            while (m.find()) if (names.contains(m.group(1))) name = m.group(1);
+            if (name == null) {
+                out.add(w);
+            } else if (w.equals("{" + name + "}") && out.size() > 1 && out.get(out.size() - 1).startsWith("-")) {
+                out.remove(out.size() - 1); // "-PoolSize {pool_size}": both go
+            } else if (!w.startsWith("-")) {
+                throw new CommandException("DevBuddy cannot leave {" + name + "} out of your --app-start command to start a "
+                        + "copy with its own settings; write it as an option, like -PoolSize {" + name + "} or --pool={" + name + "}");
+            } // "--pool={pool_size}": the word goes
+        }
+        return out;
+    }
+
+    /**
+     * The words for a start in {@code dir}: a relative first word that names a file in {@code dir} (for
+     * example {@code mvnw.cmd}) becomes that file's absolute path, because Windows looks a program up from
+     * DevBuddy's own folder, not the child's. Anything else stays (a program on the PATH).
+     */
+    public static List<String> resolveIn(List<String> words, java.nio.file.Path dir) {
+        String first = words.get(0);
+        try {
+            java.nio.file.Path p = java.nio.file.Path.of(first);
+            if (p.isAbsolute() || p.getRoot() != null) return words;
+            java.nio.file.Path there = dir.resolve(p);
+            if (!java.nio.file.Files.isRegularFile(there)) return words;
+            List<String> out = new ArrayList<>(words);
+            out.set(0, there.toAbsolutePath().normalize().toString());
+            return out;
+        } catch (java.nio.file.InvalidPathException e) {
+            return words;
+        }
+    }
+
     /** The words with every placeholder replaced; a placeholder without a value is an error. */
     public static List<String> fill(List<String> words, Map<String, String> values) throws CommandException {
         List<String> out = new ArrayList<>();

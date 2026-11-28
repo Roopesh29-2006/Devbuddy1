@@ -37,6 +37,10 @@ public final class DevBuddyAgent {
             - run_experiment tests a guess about a setting: DevBuddy restarts the app with the setting at a value, re-runs \
             this chat's step-up of the page, restores the app and classifies the result (CAPACITY, QUEUE_MOVED, NO_EFFECT \
             or INCONCLUSIVE) with its own summary. The person is asked first. It counts as one test.
+            - prove_fix proves a fix the person committed on a branch or commit: DevBuddy runs their tests and the same \
+            step-up on safe copies of their current code and of the branch, checks the page answers the same way, and \
+            gives its own result (PROVEN, IMPROVED, NO REAL CHANGE, WORSE or BROKE SOMETHING). The person is asked first. \
+            It counts as two tests. DevBuddy never writes code.
             - set_target records the person's response-time target. Call it when the person states one (for example "my \
             target is 500 ms"). Without one, DevBuddy uses: slowest 5% under 1000 ms.
             - submit_report hands in your final report. DevBuddy checks it and shows it to the person.
@@ -75,6 +79,10 @@ public final class DevBuddyAgent {
             - A root cause is "measured" only when a finding with role "possible cause" supports it; a symptom alone is \
             never the root cause. Otherwise it is a "hypothesis".
             - Every proposed fix is "proposed (untested)". Never say a fix will work.
+            - When the person asks to test or prove a fix, a branch or a commit, call prove_fix with the page and the branch \
+            or commit exactly as they named it. Never say a fix works unless a prove_fix result says PROVEN; relay \
+            DevBuddy's result line. If the person has no branch yet, tell them to commit the fix on a branch first; \
+            DevBuddy does not write code.
             - Never propose changing a setting unless an experiment classified it CAPACITY. Report what the experiment \
             showed using its summary.
             - When you mention an experiment, give its before and after numbers using DevBuddy's summary; never say a \

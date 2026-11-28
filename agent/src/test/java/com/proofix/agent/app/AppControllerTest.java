@@ -141,4 +141,31 @@ class AppControllerTest {
         }
         for (String n : List.of("PATH", "JAVA_HOME", "SPRING_DATASOURCE_URL", "TEMP")) assertFalse(AppEnv.hidden(n), n);
     }
+
+    @Test
+    void aLaterStartIsNotReadyOnAnEarlierStartsReadyLine() {
+        AppController app = controller(List.of("run-app"), "demo data:", 30);
+        assertTrue(app.start(AppController.Start.PLAIN).ready(), "the first start prints the ready line");
+        fake.neverPrintsReady = n -> n == 2; // answers HTTP at once, but is still getting ready (seeding)
+        AppController.Started s = app.start(AppController.Start.PLAIN);
+        assertFalse(s.ready(), "the first start's line in the shared log must not count");
+        assertEquals("the app was not ready after 30 s", s.why());
+        fake.neverPrintsReady = n -> false;
+        assertTrue(app.start(AppController.Start.PLAIN).ready(), "a third start that prints its own line is ready");
+        app.stop();
+    }
+
+    @Test
+    void theReadyTextCountsOnlyFromWhereThisStartBegan() throws Exception {
+        Path log = tmp.resolve("shared.log");
+        java.nio.file.Files.writeString(log, "first start\ndemo data: ready\n");
+        long from = ReadyCheck.size(log);
+        assertTrue(ReadyCheck.logHas(log, "demo data:", 0));
+        assertFalse(ReadyCheck.logHas(log, "demo data:", from));
+        java.nio.file.Files.writeString(log, "second start\n", java.nio.file.StandardOpenOption.APPEND);
+        assertFalse(ReadyCheck.logHas(log, "demo data:", from));
+        java.nio.file.Files.writeString(log, "demo data: ready\n", java.nio.file.StandardOpenOption.APPEND);
+        assertTrue(ReadyCheck.logHas(log, "demo data:", from));
+        assertEquals(0, ReadyCheck.size(tmp.resolve("missing.log")));
+    }
 }
