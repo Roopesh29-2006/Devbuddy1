@@ -18,8 +18,8 @@ import java.util.regex.Pattern;
 /**
  * The only git commands DevBuddy runs, preset in this class: {@code rev-parse}, {@code status --porcelain},
  * {@code diff --stat}, {@code diff --name-status}, {@code worktree add --detach}, {@code worktree remove
- * --force} and {@code worktree prune}. Never checkout, reset, commit, merge, push or anything that changes a
- * branch of the person's folder. Every command runs as {@code git -C <folder> -c core.hooksPath=<an empty
+ * --force} and {@code worktree prune}. Never a command that switches, resets, commits, merges or pushes, or
+ * anything else that changes a branch of the person's folder. Every command runs as {@code git -C <folder> -c core.hooksPath=<an empty
  * folder of DevBuddy's> ...}, so the person's git hooks never run, with the filtered environment
  * ({@link AppEnv}: no KEY, SECRET, TOKEN or PASSWORD variables) and no prompts.
  */

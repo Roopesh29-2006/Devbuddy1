@@ -3,7 +3,6 @@ package com.proofix.agent.proof;
 import org.w3c.dom.Document;
 import org.w3c.dom.Element;
 import org.w3c.dom.Node;
-import org.w3c.dom.NodeList;
 
 import javax.xml.XMLConstants;
 import javax.xml.parsers.DocumentBuilder;
@@ -46,9 +45,7 @@ public final class JUnitReports {
             try {
                 if (Files.size(f) > MAX_FILE_BYTES) continue;
                 Document d = parser.parse(f.toFile());
-                NodeList cases = d.getElementsByTagName("testcase");
-                for (int i = 0; i < cases.getLength(); i++) {
-                    Element c = (Element) cases.item(i);
+                for (Element c : testcases(d.getDocumentElement(), new ArrayList<>())) {
                     String id = c.getAttribute("classname") + "#" + c.getAttribute("name");
                     out.merge(id, status(c), (a, b) -> a.compareTo(b) <= 0 ? b : a); // the worse one wins
                 }
@@ -56,6 +53,19 @@ public final class JUnitReports {
                 // an unreadable report counts as no tests from that file
             }
             parser.reset();
+        }
+        return out;
+    }
+
+    /** Every testcase element under {@code e} (suites may nest). */
+    private static List<Element> testcases(Element e, List<Element> out) {
+        if (e == null) return out;
+        if (e.getNodeName().equals("testcase")) {
+            out.add(e);
+            return out;
+        }
+        for (Node n = e.getFirstChild(); n != null; n = n.getNextSibling()) {
+            if (n instanceof Element child) testcases(child, out);
         }
         return out;
     }

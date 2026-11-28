@@ -78,6 +78,12 @@ public final class Thresholds {
     public static final int DEFAULT_TEST_TIMEOUT_S = 600;
     public static final int MIN_TEST_TIMEOUT_S = 30;
     public static final int MAX_TEST_TIMEOUT_S = 3600;
+    /** A fix proof: p95 must improve by at least this share (same-code runs varied about 10-15%); worse by this much is WORSE. */
+    public static final double FIX_MIN_IMPROVEMENT = 0.20;
+    /** A proof's step-up when the chat has none yet: these levels ... */
+    public static final List<Integer> PROOF_DEFAULT_LEVELS = List.of(10, 25, 50, 100);
+    /** ... at this many seconds each. */
+    public static final int PROOF_DEFAULT_SECONDS = 20;
 
     // --- setting experiments (settings.Settings) ---------------------------------------------------
     /** The pool size an experiment may set: at least this ... */
