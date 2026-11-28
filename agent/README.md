@@ -1,4 +1,4 @@
-# DevBuddy agent — `chat` (Builds 2B-2a, 2B-2b-1, 2B-2b-2, 2B-2b-3, 2B-3)
+# DevBuddy agent — `chat` (Builds 2B-2a, 2B-2b-1, 2B-2b-2, 2B-2b-3, 2B-3, 2B-4)
 
 Ask a question about your app in plain words ("Can checkout handle 100 shoppers?") and DevBuddy
 answers with measured numbers. It reads the code map and saved test runs freely, asks you before
@@ -9,7 +9,7 @@ agent\mvnw.cmd -f agent\pom.xml package        (after runner\mvnw.cmd -f runner\
 java -jar agent\target\devbuddy-agent.jar chat --check [--model <name>]
 java -jar agent\target\devbuddy-agent.jar chat --graph <g.rl> --base-url <url> [--body-file <f>] [--model <name>] [--target-p95-ms <n>]
         [--app-start "<command>" [--app-ready-path </path>] [--app-ready-log "<text>"] [--app-ready-timeout-s <n>]]
-        [--test-cmd "<command>" [--test-timeout-s <n>]]
+        [--test-cmd "<command>" [--test-timeout-s <n>]] [--ui [--ui-port <n>]]
 java -jar agent\target\devbuddy-agent.jar chat --prove <branch-or-commit> --page "<page>" --graph <g.rl> --base-url <url>
         --app-start "<command>" [...the app options] [--test-cmd "<command>" [--test-timeout-s <n>]] [--body-file <f>] [--target-p95-ms <n>]
 java -jar agent\target\devbuddy-agent.jar chat --resume <id> --graph <g.rl> --base-url <url> [--body-file <f>] [--model <name>] [--target-p95-ms <n>]
@@ -265,6 +265,92 @@ line; no branch yet: commit the fix on a branch first.
 `chat --prove` saves the proof as a chat (`chat --list`) and starts only the two copies. Exit codes: 0
 PROVEN, 7 any other result (also a refusal or a stop), 6 when the current code's copy does not start,
 and the usual codes for usage, map and store errors.
+
+## The DevBuddy page (`chat --ui`) (2B-4)
+
+The same chat, in your browser, on your own machine: add `--ui` to any chat command (with every chat
+option; not with `--prove`, `--list` or `--check`). The page only **shows** what DevBuddy's code
+computes: no new verdict, no new AI, no number changed. Without `--ui` the console chat is unchanged.
+
+**The terminal** prints one line, `DevBuddy page: http://127.0.0.1:<port>/#<token> (opened in your
+browser)`, opens your default browser (through the JDK, no shell command; if it cannot, open the link
+yourself), then only short status lines (`Working on your question...`, `Waiting for your answer in the
+page.`). Closing the browser does not end the chat: End chat in the page, or Ctrl+C in the terminal,
+does (the same clean stop as always: the app stopped, a proof's copies removed). A reload or a second
+tab gets the whole chat again.
+
+**Security.**
+- The JDK's own HTTP server, bound to 127.0.0.1 only, on a free port (or `--ui-port <n>`, 1024-65535).
+- Every request: the Host header must be `127.0.0.1:<port>` or `localhost:<port>` (no DNS rebinding);
+  an Origin, when sent, must be the same. Otherwise 403. No CORS headers.
+- A random 256-bit token per chat. The link carries it in the `#fragment`, which a browser never sends
+  to a server; the page keeps it for that tab (`sessionStorage`, never a cookie) and sends it in the
+  `X-DevBuddy-Token` header with every data and command request. A missing or wrong token: 403. The
+  page's own files (a fixed list in the jar: code only, no data) need only the Host and Origin check,
+  because a browser cannot add a header when it opens a link.
+- Only those files are served (no listing); `Content-Security-Policy: default-src 'none'; script-src
+  'self'; style-src 'self'; connect-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none';
+  frame-ancestors 'none'`, `nosniff`, `no-referrer`, `no-store`. The page makes no outside request, ever.
+- The token is printed once, in that line; it is never saved in the chat file, a log or an event.
+
+**Events** (`GET /events`, Server-Sent Events read with `fetch` so the token can go in a header; kept in
+memory for the chat, so `?after=<seq>` replays what a page missed): `config`, `user`, `agent` (as shown
+after the reply guard, with `notChecked`), `approval` (id, kind test / experiment / proof, the exact
+question), `answered`, `line` (the tools' progress lines), `progress` (a level warming up or running),
+`level` (a finished level's numbers), `flow`, `verdict`, `target`, `budget`, `report` (the same sections
+and lines the console prints, built from one structure), `experiment`, `proof`, `proofStart`, `notice`,
+`error` (a plain line, never a stack trace), `ended`.
+
+**Commands** (POST, JSON, token required): `/ask {text}`; `/approve {id, yes}` (the first answer
+counts, a second is ignored; in page mode approvals come only from the page, the console is never
+asked); `/prove {ref}` ("Test a fix": `prove_fix` called in code, through the same approval, saved and
+logged like a model's call, on the page of the chat's latest step-up); `/exit`. `GET /branches` lists
+your local branches with one more preset git command (`for-each-ref --format=%(refname:short)
+refs/heads`), with the proof's safety (hooks off, filtered environment, only names the ref check takes).
+
+**What the page shows.** A header bar (base URL, map, target, model, tests left, a live / reconnecting
+dot, End chat). Left: the chat, approval cards (Yes / No, or the Y / N keys; then "You said yes,
+15:02"), progress lines, the input (Enter sends) and "Test a fix" (a branch list and a free field).
+Right: the verdict strip (the code's verdict line), the flow graph, the response-time chart (slowest 5%
+and average per level, the target as a dashed line, met / missed in green / red, the running level as
+an open point), the Experiment and Proof cards (before / after bars against the target; no bars when a
+proof's speed was not compared: its reason instead) and the report's sections (evidence references in
+a muted monospace line under each claim).
+
+**The flow graph** (`ui.FlowBuilder`, code; `flow.js` only draws it):
+- After each level, from that run's hotspots and the map's paths of the page: the page, the methods
+  the traces saw, the connection pool, each observed database; "outside calls" and "not on the map"
+  when the run has unmatched time of those kinds. At most 12 steps; the methods with the least time are
+  grouped as "other steps".
+- Edges: the map's caller to callee, skipping callers the traces did not see; "x50" when a step is
+  called more than once per request. Methods that use an observed database reach it through the pool.
+- Colour by share of the request time: below 10% neutral, 10-40% amber, above 40% red
+  (`Thresholds.FLOW_WARN_SHARE`, `FLOW_BAD_SHARE`); the share is always written in the step.
+- Dots: rate = the level's requests per second x calls per request; slower along longer calls (0.6 to
+  3 s); at most 400 on screen ("1 dot = N calls"). The pool's queue fills by its wait share.
+- Before a page's first measured level: its path from the map alone, grey, no dots, no numbers,
+  "waiting for the first level".
+- During a proof: the before and after flows, named by their commits, side by side when each half
+  has room for its columns, otherwise one above the other.
+- `prefers-reduced-motion`: no moving dots; thicker lines carry more calls.
+- Small print: "Drawn from measured traces (about 10% of requests sampled). Dots show rates, not
+  individual users." (the run's real sample ratio).
+
+**Design.** Plain HTML, CSS and JavaScript from the jar (no framework, no build step, no web fonts);
+the chart, bars and flow are drawn by our own SVG and canvas code. The design system lives in
+`app.css` only: the given colours, the system and monospace font stacks, a 4 px grid, 1 px borders,
+a shadow only on approval cards. `--muted` and `--warn` fail WCAG AA as text, so they are used only for
+dots, borders and fills. Below 1100 px wide the panes stack.
+
+**Known limits of the page.**
+- The flow updates once per finished level (about every 20 s): a trace's spans arrive in several
+  batches, so a one-second window would hold half-finished traces and show numbers DevBuddy never
+  measured.
+- Outside HTTP calls are one unnamed group: the runner never reads which service a client span calls.
+  Neither unmatched group has an edge (their callers and rates are not measured).
+- A proof's after copy is drawn with your current map's names: methods only the fix adds show as
+  "not on the map".
+- The page shows a resumed chat's earlier reports as they were printed then.
 
 ## The response-time target (our code decides "can handle")
 
@@ -628,6 +714,14 @@ and `chat --check` runs the same check before its call.
   result), `ProveToolTest` (the whole proof below the chat, Ctrl+C, refusals), `ProofChatTest` (step-up,
   report, "test my fix on branch fix/faster", yes, PROVEN, the code-written Proof section) and
   `ProveCommandTest` (`--prove`: output and exit codes, no key, no model).
+- The page: `UiServerTest` (Host, Origin and token on raw sockets; only the shipped files; the
+  headers), `UiChatTest` (the options, the one link line, the token never on disk), `UiEventsChatTest`
+  (a scripted chat driven over real HTTP by `ui.PageDriver`: the events in order, approvals only from
+  the page, a second answer ignored, a reconnect replaying everything, the report event's lines equal to
+  the console's), `UiProofChatTest` (Test a fix through the page's approval, the proof's flows and
+  card, the experiment card, `/branches`), `FlowBuilderTest` (nodes, edges, shares, bands, the caps and
+  the dot scale; the map-only flow) and `PageFilesTest` (nothing inline, no outside address, text never
+  becomes markup, the colours only in `app.css`).
 - `LastTryTest` replays the 27 Nov report sequence with synthetic ids (refused once, then the last
   try, an experiment present) and leaves out every optional field on the last try.
   `ReportFallbackChatTest` covers the nudge, the fallback block and an injected crash in
