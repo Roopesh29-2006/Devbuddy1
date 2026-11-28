@@ -77,9 +77,16 @@ public final class ProofVerdict {
 
     public static Result decide(Input in) {
         List<String> broke = new ArrayList<>();
-        if (in.afterProblem() != null) broke.add(in.afterProblem());
+        List<String> noSpeed = new ArrayList<>(); // why after's times are not a measure of the page's work
+        if (in.afterProblem() != null) {
+            broke.add(in.afterProblem());
+            noSpeed.add("after did not start");
+        }
         String testLine = tests(in, broke);
-        if (in.answers() != null && !in.answers().same()) broke.add(in.page() + " answers " + in.answers().line());
+        if (in.answers() != null && !in.answers().same()) {
+            broke.add(in.page() + " answers " + in.answers().line());
+            noSpeed.add("after's answers " + in.answers().line().replaceFirst("^changed: ", "changed (") + ")");
+        }
         Map<Integer, Map<?, ?>> b = byUsers(in.before());
         Map<Integer, Map<?, ?>> a = byUsers(in.after());
         Integer users = null;
@@ -91,6 +98,9 @@ public final class ProofVerdict {
                 String split = a.get(u).get("errorsByClass") instanceof Map<?, ?> m ? StepUpTool.errorSplit(m) : "";
                 broke.add("after had " + ae + (ae == 1 ? " error" : " errors") + (split.isEmpty() ? "" : " (" + split + ")") + " at "
                         + u + " users, where before had none");
+                if (noSpeed.stream().noneMatch(x -> x.startsWith("after had errors"))) {
+                    noSpeed.add("after had errors" + (split.isEmpty() ? "" : " (" + split + ")") + " where before had none");
+                }
             }
             if (Verdict.meets(b.get(u), in.targetP95Ms()) != null && Verdict.meets(a.get(u), in.targetP95Ms()) != null) users = u;
         }
@@ -101,7 +111,15 @@ public final class ProofVerdict {
         String aid = null;
         String p95Line;
         Kind kind;
-        if (users == null) {
+        if (!noSpeed.isEmpty()) {
+            // a failing or erroring after can be fast for the wrong reason: never a speed, never "within your target"
+            p95Line = "Speed not compared: " + String.join("; ", noSpeed) + ".";
+            kind = Kind.BROKE_SOMETHING;
+            if (users != null) {
+                bid = b.get(users).get("runId") instanceof String s ? s : null;
+                aid = a.get(users).get("runId") instanceof String s ? s : null;
+            }
+        } else if (users == null) {
             p95Line = "No level was measured in both runs, so the times cannot be compared.";
             kind = broke.isEmpty() ? Kind.NOT_COMPARED : Kind.BROKE_SOMETHING;
         } else {

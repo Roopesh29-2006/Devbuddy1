@@ -297,6 +297,7 @@ class ProveToolTest {
         assertTrue(r.get("broke").toString().contains("the app did not start from branch fix/faster (the app exited while starting)"),
                 r.toString());
         assertEquals(1, budget.testsUsed(), "only the before test ran");
+        assertTrue(((List<?>) r.get("lines")).contains("Speed not compared: after did not start."), r.toString());
     }
 
     @Test

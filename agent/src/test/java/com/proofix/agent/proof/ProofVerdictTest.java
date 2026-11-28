@@ -139,4 +139,38 @@ class ProofVerdictTest {
         assertEquals(ProofVerdict.Kind.PROVEN, r.kind());
         assertEquals(ProofVerdict.Kind.NOT_COMPARED, decide(run("b"), run("a", 100), null, null, SAME).kind());
     }
+
+    @Test
+    void failedAnswersShowNoSpeed() {
+        AnswerCheck.Answers b = new AnswerCheck.Answers(new TreeSet<>(List.of("2xx")), new TreeSet<>(List.of("orderId", "total")), true, 0);
+        AnswerCheck.Answers a = new AnswerCheck.Answers(new TreeSet<>(List.of("4xx")), new TreeSet<>(), true, 0);
+        ProofVerdict.Result r = decide(run("b", 916), run("a", 145), tests(FOUR), tests(FOUR), AnswerCheck.compare(b, a));
+        assertEquals(ProofVerdict.Kind.BROKE_SOMETHING, r.kind());
+        assertEquals("Speed not compared: after's answers changed (status 2xx -> 4xx; missing fields: orderId, total).",
+                r.lines().get(1));
+        assertTrue(r.lines().stream().noneMatch(l -> l.contains("within your") || l.contains("145")), r.lines().toString());
+        assertEquals(null, r.beforeP95());
+        assertEquals(null, r.afterP95());
+        assertTrue(r.toJson().get("afterP95Ms") == null);
+        assertEquals("Runs: before b-users-010, after a-users-010", r.lines().get(4), "the runs are still named");
+    }
+
+    @Test
+    void newErrorsShowNoSpeedWithTheirSplit() {
+        List<Map<String, Object>> after = run("a", 145);
+        Map<String, Object> l = level(10, 145, 250, "a-users-010");
+        l.put("errorsByClass", Map.of("4xx", 250L));
+        after.set(0, l);
+        ProofVerdict.Result r = decide(run("b", 916), after, tests(FOUR), tests(FOUR), SAME);
+        assertEquals("Speed not compared: after had errors (4xx 250) where before had none.", r.lines().get(1));
+    }
+
+    @Test
+    void aFailingTestAloneStillShowsTheSpeed() {
+        Map<String, JUnitReports.Status> after = new java.util.TreeMap<>(FOUR);
+        after.put("a.ATest#one", JUnitReports.Status.FAILED);
+        ProofVerdict.Result r = decide(run("b", 957), run("a", 212), tests(FOUR), tests(after), SAME);
+        assertEquals(ProofVerdict.Kind.BROKE_SOMETHING, r.kind());
+        assertTrue(r.lines().get(1).startsWith("Slowest 5% at 10 users: 957 -> 212 ms"), r.lines().toString());
+    }
 }
