@@ -66,8 +66,10 @@ earlier chats are **history**:
   --app-start and start your app yourself). Nothing was started.` (exit 6).
 - At chat start: `DevBuddy will start your app with your --app-start command and stop it when this
   chat ends.`, then `Starting your app...` and `Your app is ready (23 s).` Ready means any HTTP
-  answer from base URL + `--app-ready-path`, and (with `--app-ready-log`) a line of the app's output
-  containing that text. It is polled every 0.5 s until the timeout. If the app exits or is not ready
+  answer from base URL + `--app-ready-path`, and (with `--app-ready-log`) a line containing that text
+  in what **this start** wrote to the log (the log holds every start of the chat; until 28 Nov a later
+  start, such as a proof's after copy or an experiment's restart, counted as ready on an earlier start's
+  line while it was still getting ready). It is polled every 0.5 s until the timeout. If the app exits or is not ready
   in time, the chat says why and stops (exit 6).
 - **The command** is split into words like a simple shell command (double quotes group words,
   backslashes stay), and no shell runs it, so pipes and redirections don't work. It runs as your user,
@@ -127,9 +129,12 @@ The agent can test its own guess: "too few connections" or "too much work per re
 2. Approval, every time: `Restart your app with database connection pool size = 50 (now 10), re-run
    the same test (25, 50 users, 20 s each, about 56 s), then restart it back to 10? [y/n]`. A no costs
    nothing.
-3. Restart with the value and wait until ready. An app that does not start with it is restored and
-   reported as a result (`the app did not start with database connection pool size = 50`).
-4. The same step-up, progress lines starting with `Experiment:`.
+3. The answer check on the running app (3 requests, the same body; see "Proving a fix"), then restart
+   with the value and wait until ready. An app that does not start with it is restored and reported as
+   a result (`the app did not start with database connection pool size = 50`).
+4. The answer check again, then the same step-up, progress lines starting with `Experiment:`. If the
+   answers differ, the result is INCONCLUSIVE: `Inconclusive: POST /orders answers changed (status 2xx
+   -> 4xx) with database connection pool size = 50, so the two tests are not comparable.` (no finding).
 5. **Always** (finally): restart with the value from before, `Restored database connection pool size
    = 10, app is ready.` If that fails, one loud line: `!!! DevBuddy could not restart your app with
    ... Start it yourself the way you normally do, then continue the chat.`, and no more experiments.
@@ -139,7 +144,7 @@ The agent can test its own guess: "too few connections" or "too much work per re
 
 | Classification | When |
 |---|---|
-| INCONCLUSIVE | either run has no traced data at that level, or an error share >= 1% |
+| INCONCLUSIVE | the page's answers changed with the value (status class or fields), either run has no traced data at that level, or an error share >= 1% |
 | NO_EFFECT (the pool is not the bottleneck) | the wait was already < 10% of the time, or fell by < 50% |
 | QUEUE_MOVED (the work per request is the cause) | the wait fell by >= 50% and database time per request rose by >= 25% |
 | CAPACITY (a bigger pool helps) | the wait fell by >= 50%, the average by >= 20%, and database time rose by < 25% |
@@ -216,7 +221,9 @@ config files (`application*.yml/properties`) changed, test files deleted (file n
 **The answer check.** Before each copy's load test the page's request is sent 3 times (the same body
 file). Each answer's status class (2xx, 4xx, ...) and the set of its JSON field names (nested names as
 paths, arrays as `[]`) are kept; values never are. "Same" means the same status classes and field
-names as before.
+names as before. Your `--app-start` command must give every start the same starting data (the demo
+seeds fixed data into a fresh database on every start); DevBuddy cannot reset an app's data, and the
+answer check is what shows when the two copies do not answer alike.
 
 **Each copy's own settings.** A proof leaves the setting placeholder out of `--app-start` together
 with its option word (`-PoolSize {pool_size}` goes; so does `--pool={pool_size}`), so each copy runs
@@ -232,6 +239,11 @@ refused with the reason. Experiments and normal starts are unchanged.
 | IMPROVED | improved by at least 20% but above the target, or the target met without tests ("Tests not run, so not proven.") |
 | NO REAL CHANGE | changed by less than 20% either way |
 | WORSE | p95 worse by at least 20% |
+
+When after's answers changed, it had errors where before had none, or it did not start, the speed line
+is `Speed not compared: after's answers changed (status 2xx -> 4xx).` (or the other reason) and the
+result has no before/after p95: an after that fails can be fast for the wrong reason. A failing test
+alone still shows the speed.
 
 The Proof section is written by our code (the model cannot write it) and names the branch, never "the
 proposed fix":
@@ -365,7 +377,10 @@ A wait for a connection is a symptom: it shows the line is full, never why.
    - Only `y`/`yes` runs the test. `n`, end of input, or three unclear answers mean no.
    - A no costs nothing; the model is told to continue without that test.
 4. **The test.** It prints progress lines in the chat, e.g.
-   `Testing 25 users... done: avg 305 ms, 0 errors` (or `..., 812 rate-limited`). Each level is
+   `Testing 25 users... done: avg 305 ms, 0 errors` (or `..., 812 rate-limited`). Every answer that is
+   not 2xx is an error (the runner's rule; 429, and 503 with Retry-After, are rate-limited), and errors
+   are split by class: `done: avg 12 ms, 250 errors (4xx 250)`; each level's result has
+   `errorsByClass`. Each level is
    mapped onto the graph, as `angio stepup` does.
 
 **Rate limits.** 429 answers, and 503 answers with `Retry-After`, are `rateLimited`: not errors,
