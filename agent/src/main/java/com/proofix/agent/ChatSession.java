@@ -491,7 +491,9 @@ public final class ChatSession {
                     case "user" -> "The person: " + e.get("text");
                     case "agent" -> "You: " + e.get("text");
                     case "approval" -> "Asked: " + e.get("question") + " Answer: " + e.get("answer");
-                    case "tool_result" -> "run_stepup".equals(e.get("tool")) ? "run_stepup result: " + om.writeValueAsString(e.get("result")) : null;
+                    case "tool_result" -> "run_stepup".equals(e.get("tool")) ? "run_stepup result: " + om.writeValueAsString(e.get("result"))
+                            : "prove_fix".equals(e.get("tool")) && e.get("result") instanceof Map<?, ?> r && r.get("summary") != null
+                            ? "prove_fix result: " + r.get("summary") : null;
                     case "report" -> "Report shown (verified " + e.get("verified") + "): " + om.writeValueAsString(e.get("report"));
                     default -> null;
                 };

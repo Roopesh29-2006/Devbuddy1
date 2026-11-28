@@ -55,10 +55,22 @@ public final class ChatMain {
     public static final int MODEL_UNAVAILABLE = 5;
     public static final int APP_ERROR = 6;
 
-    /** What a chat needs from outside; tests replace the model, the console, the executor, the clock and the app host. */
+    /**
+     * What a chat needs from outside; tests replace the model, the console, the executor, the clock, the app host
+     * and the person's folder ({@code folder}: where DevBuddy runs; a proof copies its git repository).
+     */
     public record Environment(UnaryOperator<String> env, BufferedReader in, PrintStream out, PrintStream err, Clock clock,
                               AngioPaths paths, Function<String, BaseLlm> model, RetryingLlm.Sleeper sleeper,
-                              StepUpExecutor executor, Scheduler modelTimer, AppHost app, java.util.function.Consumer<String> toolFault) {
+                              StepUpExecutor executor, Scheduler modelTimer, AppHost app, java.util.function.Consumer<String> toolFault,
+                              java.nio.file.Path folder) {
+        /** The current folder. */
+        public Environment(UnaryOperator<String> env, BufferedReader in, PrintStream out, PrintStream err, Clock clock,
+                           AngioPaths paths, Function<String, BaseLlm> model, RetryingLlm.Sleeper sleeper,
+                           StepUpExecutor executor, Scheduler modelTimer, AppHost app, java.util.function.Consumer<String> toolFault) {
+            this(env, in, out, err, clock, paths, model, sleeper, executor, modelTimer, app, toolFault,
+                    java.nio.file.Path.of("").toAbsolutePath());
+        }
+
         /** No injected tool faults. */
         public Environment(UnaryOperator<String> env, BufferedReader in, PrintStream out, PrintStream err, Clock clock,
                            AngioPaths paths, Function<String, BaseLlm> model, RetryingLlm.Sleeper sleeper,
@@ -221,9 +233,10 @@ public final class ChatMain {
             out.println("This chat started your app last time; without --app-start DevBuddy does not start it now.");
         }
         BaseLlm model = new RetryingLlm(e.model().apply(options.model()), e.sleeper(), e.modelTimer(), e.out());
+        com.proofix.agent.proof.ProveTool.Setup proof = app == null ? null : proofSetup(options, e, chat.id(), true, false);
         ChatSession session = new ChatSession(options.graph(), options.baseUrl(), options.body(), model,
                 new ConsoleApprover(e.in(), out), e.executor(), budget, out, chat, context, options.model(), redact, debug, target,
-                e.clock().getZone(), app, pool, new ErrorLog(e.paths().root(), chat.id(), redact, e.clock()), e.toolFault());
+                e.clock().getZone(), app, pool, new ErrorLog(e.paths().root(), chat.id(), redact, e.clock()), e.toolFault(), proof);
         try {
             out.println("Ask a question about your app (an empty line or \"exit\" ends the chat).");
             while (true) {
@@ -249,6 +262,27 @@ public final class ChatMain {
                 e.app().removeHook().accept(hook);
             }
         }
+    }
+
+    /**
+     * What {@code prove_fix} needs: the person's folder, the data folder, the chat id, the app's environment
+     * (filtered again for each command), the test command (--test-cmd, or none), the hooks, and whether the
+     * person's own app is restarted afterwards and whether the command itself is the consent ({@code --prove}).
+     */
+    static com.proofix.agent.proof.ProveTool.Setup proofSetup(ChatOptions o, Environment e, String chatId, boolean restore,
+                                                            boolean commandIsConsent) {
+        java.util.Map<String, String> env = e.app().environment().get();
+        com.proofix.agent.proof.TestCommand tests = null;
+        if (o.tests() != null) {
+            try {
+                tests = new com.proofix.agent.proof.TestCommand(CommandWords.split(o.tests().command()),
+                        Duration.ofSeconds(o.tests().timeoutS()), env, e.clock());
+            } catch (CommandWords.CommandException x) {
+                tests = null; // checked when the options were parsed
+            }
+        }
+        return new com.proofix.agent.proof.ProveTool.Setup(e.folder(), e.paths().root(), chatId, env, tests, e.clock(),
+                o.baseUrl().replaceAll("/+$", ""), o.body(), e.app().addHook(), e.app().removeHook(), restore, commandIsConsent);
     }
 
     /** Prints a line and saves it as a notice (redacted like every entry). */

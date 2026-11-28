@@ -4,6 +4,7 @@ import org.junit.jupiter.api.Test;
 
 import java.util.List;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -92,5 +93,19 @@ class InstructionTest {
     void theInstructionHasNoTemplatePlaceholders() {
         // ADK fills {name} placeholders from session state; the instruction must have none.
         assertFalse(DevBuddyAgent.INSTRUCTION.contains("{") || DevBuddyAgent.INSTRUCTION.contains("}"));
+    }
+
+    @Test
+    void proofsAreTheCodesAndDevBuddyWritesNoCode() {
+        String i = DevBuddyAgent.INSTRUCTION;
+        for (String must : java.util.List.of(
+                "When the person asks to test or prove a fix, a branch or a commit, call prove_fix",
+                "Never say a fix works unless a prove_fix result says PROVEN; relay DevBuddy's result line.",
+                "If the person has no branch yet, tell them to commit the fix on a branch first; DevBuddy does not write code.",
+                "It counts as two tests.")) {
+            assertTrue(i.contains(must), must);
+        }
+        assertTrue(ChatSession.toolNames().contains("prove_fix"));
+        assertEquals(9, ChatSession.toolNames().size());
     }
 }
