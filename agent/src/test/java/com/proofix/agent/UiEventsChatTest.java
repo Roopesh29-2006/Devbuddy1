@@ -90,6 +90,8 @@ class UiEventsChatTest {
             assertTrue(page.next("line").get("text").toString().startsWith("Warming up POST /checkout"));
             Map<String, Object> warm = page.next("progress");
             assertEquals(List.of("stepup", "warmup", 25), List.of(warm.get("tag"), warm.get("state"), warm.get("users")));
+            Map<String, Object> waiting = page.next("flow");
+            assertEquals(List.of(false, "waiting for the first level"), List.of(waiting.get("measured"), waiting.get("label")));
             Map<String, Object> run25 = page.next("progress");
             assertEquals(List.of("running", 25, 20), List.of(run25.get("state"), run25.get("users"), run25.get("seconds")));
             Map<String, Object> level25 = page.next("level");
@@ -97,6 +99,10 @@ class UiEventsChatTest {
                     level25.get("users"), level25.get("p95Ms"), level25.get("avgMs"), level25.get("meetsTarget")));
             assertEquals("20261126-201501-abcdef-users-025", level25.get("runId"));
             assertEquals("20261126-201501-abcdef", level25.get("session"));
+            Map<String, Object> flow25 = page.next("flow");
+            assertEquals(List.of(true, 25, "Level 25 users, measured", "20261126-201501-abcdef-users-025"),
+                    List.of(flow25.get("measured"), flow25.get("users"), flow25.get("label"), flow25.get("runId")));
+            assertTrue(flow25.toString().contains("x53") || flow25.toString().contains("callsPerRequest=53.0"), flow25.toString());
             assertEquals(50, page.next("level").get("users"));
             assertEquals(4, ((Number) page.next("budget").get("testsLeft")).intValue(), "one test used");
             Map<String, Object> verdict = page.next("verdict");

@@ -209,6 +209,43 @@ public final class StepUpTool extends AgentTool {
         if (e != null) e.emit(type, fields);
     }
 
+    /** The map's paths of each page (read once), and the flow panels that already show a measured level. */
+    private final Map<String, Map<String, Object>> traces = new java.util.concurrent.ConcurrentHashMap<>();
+    private final java.util.Set<String> measuredFlows = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+    /** A proof's copies have their own flow panels; the chat's step-ups and experiments share one. */
+    static String flowPanel(Names.Page page, String tag) {
+        return page + "|" + (tag.equals("before") || tag.equals("after") ? tag : "main");
+    }
+
+    private Map<String, Object> trace(Names.Page page) {
+        return traces.computeIfAbsent(page.toString(), k -> {
+            try {
+                return com.proofix.runner.graph.store.GraphQueries.ask(graph, "trace", List.of(page.method(), page.path()));
+            } catch (Exception x) {
+                return Map.of();
+            }
+        });
+    }
+
+    /** Before a panel's first measured level: the page's path from the map (grey, no numbers). */
+    private void flowFromMap(Names.Page page, String tag) {
+        if (events == null || measuredFlows.contains(flowPanel(page, tag))) return;
+        emit("flow", com.proofix.agent.ui.FlowBuilder.fromMap(page.toString(), tag, trace(page)));
+    }
+
+    /** After a level: its flow from the run's hotspots and the map (nothing when the level was not mapped). */
+    private void flowOfLevel(Names.Page page, String tag, int users, String runId) {
+        if (events == null || runId == null) return;
+        try {
+            Map<String, Object> hot = com.proofix.runner.graph.store.RunQueries.hotspots(graph, page.method(), page.path(), runId);
+            emit("flow", com.proofix.agent.ui.FlowBuilder.measured(page.toString(), tag, users, hot, trace(page)));
+            measuredFlows.add(flowPanel(page, tag));
+        } catch (Exception x) {
+            // no flow for this level; the chart and the chat still have its numbers
+        }
+    }
+
     private Map<String, Object> budgetJson() {
         Map<String, Object> b = new LinkedHashMap<>();
         b.put("testsLeft", budget.testsLeft());
@@ -322,6 +359,7 @@ public final class StepUpTool extends AgentTool {
             Map<String, Object> m = base("warmup", users);
             m.put("seconds", d.toSeconds());
             emit("progress", m);
+            flowFromMap(page, tag);
         }
 
         @Override
@@ -355,6 +393,7 @@ public final class StepUpTool extends AgentTool {
             m.put("session", ChatRuns.session(runId));
             m.put("meetsTarget", Verdict.meets(m, target.p95Ms()));
             emit("level", m);
+            flowOfLevel(page, tag, l.users(), runId);
         }
     }
 
