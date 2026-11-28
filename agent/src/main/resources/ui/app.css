@@ -183,3 +183,19 @@ a { color: var(--accent); }
 .report-removed .report-text, .report-note-row .report-text { color: var(--text-2); font-style: italic; }
 .report-evidence { font-size: 12px; color: var(--text-2); overflow-wrap: anywhere; }
 .report-unverified .report-title { color: var(--bad); }
+
+/* flow graph */
+.flow-root { display: flex; flex-direction: column; gap: var(--s3); }
+.flow-root.flow-pair { flex-direction: row; }
+.flow-root.flow-pair .flow-view { flex: 1; min-width: 0; }
+.flow-view-head { display: flex; gap: var(--s2); margin-bottom: var(--s1); }
+.flow-view-head > * { align-self: baseline; }
+.flow-view-title { font-weight: 600; }
+.flow-view-label { margin-left: auto; }
+.flow-stage { position: relative; overflow-x: auto; }
+.flow-stage svg { display: block; }
+.flow-dots { position: absolute; left: 0; top: 0; pointer-events: none; }
+.flow-name { font: 600 12px var(--font); }
+.flow-num { font: 11px var(--mono); font-variant-numeric: tabular-nums; }
+.flow-note { margin-top: var(--s1); }
+.flow-sub { font: 11px var(--font); }

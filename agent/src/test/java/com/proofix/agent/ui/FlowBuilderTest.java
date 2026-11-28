@@ -54,8 +54,8 @@ class FlowBuilderTest {
                 ((List<?>) f.get("nodes")).stream().map(n -> ((Map<?, ?>) n).get("id")).toList(), "1% of the time is not on the map");
         // the controller was not traced: the page calls the service; the repository reaches the database through the pool
         assertEquals(List.of("page -> " + TestMap.SERVICE + " x1.0", TestMap.SERVICE + " -> " + TestMap.REPO + " x50.0",
-                TestMap.REPO + " -> " + TestMap.POOL + " x50.0", TestMap.POOL + " -> " + TestMap.POSTGRES + " x53.0",
-                "page -> unmapped"), edges(f));
+                TestMap.REPO + " -> " + TestMap.POOL + " x50.0", TestMap.POOL + " -> " + TestMap.POSTGRES + " x53.0"), edges(f),
+                "no edge to time not on the map: no caller or rate is measured for it");
         Map<?, ?> repo = nodeOf(f, TestMap.REPO);
         assertEquals("CartItemRepository.findById", repo.get("name"));
         assertEquals("shop.CartItemRepository.findById", repo.get("full"));

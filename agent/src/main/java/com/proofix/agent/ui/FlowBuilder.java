@@ -22,7 +22,7 @@ import java.util.Set;
  *       per request, time per call and share of the request time) and the map's paths of the page (who calls
  *       whom). Nodes: the page, the traced methods, the connection pool, each observed database, and, when the
  *       run has unmatched time, "outside calls" (client spans; the runner never reads which service) and
- *       "not on the map". At most {@link Thresholds#FLOW_MAX_NODES}; the methods with the least time are
+ *       "not on the map" (these two without edges: their callers and calls are not measured). At most {@link Thresholds#FLOW_MAX_NODES}; the methods with the least time are
  *       grouped as "other steps". Edges: the map's caller to callee, skipping callers the traces did not see.
  *       Dots: rate = the level's requests per second x the callee's calls per request; travel time from the
  *       time per call; one dot = {@code dotScale} calls so that at most {@link Thresholds#FLOW_MAX_DOTS} are
@@ -315,14 +315,12 @@ public final class FlowBuilder {
         if (outsideShare > 0) {
             Map<String, Object> o = node("outside", "outside", "outside calls", "outside HTTP calls (the service is not named)");
             o.put("share", round4(outsideShare));
-            nodes.add(at(o, lastCol, row++));
-            edges.add(edge("page", "outside"));
+            nodes.add(at(o, lastCol, row++)); // no edge: which step calls out, and how often, is not measured
         }
         if (unmappedShare > 0) {
             Map<String, Object> o = node("unmapped", "unmapped", "not on the map", "time in steps the code map does not have");
             o.put("share", round4(unmappedShare));
-            nodes.add(at(o, lastCol, row));
-            edges.add(edge("page", "unmapped"));
+            nodes.add(at(o, lastCol, row)); // no edge: no caller is known for time that is not on the map
         }
 
         // colours and dots
