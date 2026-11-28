@@ -43,6 +43,8 @@ public final class FakeApp implements AppProcess.Launcher {
     public IntPredicate neverPrintsReady = n -> false;
     /** Start number -> cannot be stopped. */
     public IntPredicate stopFails = n -> false;
+    /** Start number -> what every request answers (200), for example JSON for the answer check. */
+    public java.util.function.IntFunction<String> answer = n -> "ok";
     /** Start number -> the launch itself throws. */
     public IntPredicate launchFails = n -> false;
     private Running current;
@@ -82,7 +84,8 @@ public final class FakeApp implements AppProcess.Launcher {
         if (!exitsAtStart.test(n)) {
             r.server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), port), 0);
             r.server.createContext("/", x -> {
-                byte[] b = "ok".getBytes(StandardCharsets.UTF_8);
+                x.getRequestBody().readAllBytes();
+                byte[] b = answer.apply(n).getBytes(StandardCharsets.UTF_8);
                 x.sendResponseHeaders(200, b.length);
                 x.getResponseBody().write(b);
                 x.close();

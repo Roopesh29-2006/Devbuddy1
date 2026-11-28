@@ -162,6 +162,14 @@ public final class StepUpTool extends AgentTool {
         return resultJson(page, seconds, result, skippedForBudget);
     }
 
+    /** The runner's checks for a step-up of {@code page} (no budget, no approval, nothing runs). */
+    public void check(String page, List<Integer> levels, int seconds) throws ToolException {
+        if (seconds < MIN_SECONDS || seconds > MAX_SECONDS) {
+            throw new ToolException("secondsPerLevel must be between " + MIN_SECONDS + " and " + MAX_SECONDS);
+        }
+        prepare(Names.page(page), levels, seconds);
+    }
+
     /**
      * For {@code run_experiment}: the same step-up (the runner's checks, one test of the budget), without
      * asking (the experiment asked), its progress lines starting with {@code prefix}.

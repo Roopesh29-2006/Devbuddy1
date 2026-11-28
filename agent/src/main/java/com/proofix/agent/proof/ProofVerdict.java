@@ -45,7 +45,13 @@ public final class ProofVerdict {
 
     /** Everything the verdict needs; {@code testsBefore}/{@code testsAfter} null when there is no --test-cmd. */
     public record Input(String what, String page, int targetP95Ms, List<? extends Map<?, ?>> before, List<? extends Map<?, ?>> after,
-                        TestCommand.Result testsBefore, TestCommand.Result testsAfter, Duration testLimit, AnswerCheck.Diff answers) {}
+                        TestCommand.Result testsBefore, TestCommand.Result testsAfter, Duration testLimit, AnswerCheck.Diff answers,
+                        String afterProblem) {
+        public Input(String what, String page, int targetP95Ms, List<? extends Map<?, ?>> before, List<? extends Map<?, ?>> after,
+                     TestCommand.Result testsBefore, TestCommand.Result testsAfter, Duration testLimit, AnswerCheck.Diff answers) {
+            this(what, page, targetP95Ms, before, after, testsBefore, testsAfter, testLimit, answers, null);
+        }
+    }
 
     /** The verdict: its kind, the compared level, the Proof section's lines, and what broke. */
     public record Result(Kind kind, Integer users, Double beforeP95, Double afterP95, String beforeRunId, String afterRunId,
@@ -70,6 +76,7 @@ public final class ProofVerdict {
 
     public static Result decide(Input in) {
         List<String> broke = new ArrayList<>();
+        if (in.afterProblem() != null) broke.add(in.afterProblem());
         String testLine = tests(in, broke);
         if (in.answers() != null && !in.answers().same()) broke.add(in.page() + " answers " + in.answers().line());
         Map<Integer, Map<?, ?>> b = byUsers(in.before());

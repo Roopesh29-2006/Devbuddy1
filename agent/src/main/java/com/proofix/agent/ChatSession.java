@@ -61,7 +61,7 @@ public final class ChatSession {
     public static final String NO_FRESH_TEST = "No fresh test, so no verdict.";
 
     /** The tools whose results hold this chat's own runs. */
-    static final java.util.Set<String> MAKES_RUNS = java.util.Set.of("run_stepup", "run_experiment");
+    static final java.util.Set<String> MAKES_RUNS = java.util.Set.of("run_stepup", "run_experiment", "prove_fix");
 
     /** FAILED: the question could not be answered; {@link #lastFailure()} says why. */
     public enum Outcome { ANSWERED, CALL_LIMIT, FAILED }
@@ -92,6 +92,8 @@ public final class ChatSession {
     private final StepUps stepUps = new StepUps();
     /** This chat's setting experiments. */
     private final Experiments experiments = new Experiments();
+    /** This chat's fix proofs. */
+    private final com.proofix.agent.proof.Proofs proofs = new com.proofix.agent.proof.Proofs();
     /** The runs this chat made (every other saved run is history). */
     private final ChatRuns chatRuns;
     /** The numbers this chat's tool results back (and what the person typed): the evidence guard's reference. */
@@ -131,6 +133,16 @@ public final class ChatSession {
                        Budget budget, PrintStream out, ChatStore.Chat chat, String context, String modelName, Redact redact,
                        PrintStream debug, Target target, java.time.ZoneId zone, AppController app, Settings.Pool pool,
                        ErrorLog errorLog, java.util.function.Consumer<String> beforeCall) {
+        this(graph, baseUrl, body, model, approver, executor, budget, out, chat, context, modelName, redact, debug, target, zone,
+                app, pool, errorLog, beforeCall, null);
+    }
+
+    /** {@code proofSetup} (or null: no proofs, the tool says why): what {@code prove_fix} needs from outside the chat. */
+    public ChatSession(Path graph, String baseUrl, byte[] body, BaseLlm model, Approver approver, StepUpExecutor executor,
+                       Budget budget, PrintStream out, ChatStore.Chat chat, String context, String modelName, Redact redact,
+                       PrintStream debug, Target target, java.time.ZoneId zone, AppController app, Settings.Pool pool,
+                       ErrorLog errorLog, java.util.function.Consumer<String> beforeCall,
+                       com.proofix.agent.proof.ProveTool.Setup proofSetup) {
         this.out = out;
         this.target = target;
         this.chatRuns = new ChatRuns(zone);
@@ -145,6 +157,7 @@ public final class ChatSession {
                 if ("run_stepup".equals(e.get("tool"))) stepUps.add(r);
                 if (MAKES_RUNS.contains(String.valueOf(e.get("tool")))) chatRuns.add(r);
                 if ("run_experiment".equals(e.get("tool"))) experiments.add(r);
+                if ("prove_fix".equals(e.get("tool"))) proofs.add(r);
                 if (MAKES_RUNS.contains(String.valueOf(e.get("tool"))) && Boolean.TRUE.equals(r.get("ran"))) roundFinalAtResume = false;
             }
             if ("user".equals(e.get("type")) && e.get("text") instanceof String t) ledger.addTyped(t);
@@ -164,6 +177,7 @@ public final class ChatSession {
         StepUpTool stepUp = new StepUpTool(graph, baseUrl, body, budget, logged, executor, out, target);
         tools.add(stepUp);
         tools.add(new ExperimentTool(graph, stepUps, budget, logged, stepUp, app, pool, experiments, target, out));
+        tools.add(new com.proofix.agent.proof.ProveTool(stepUps, budget, logged, stepUp, app, pool, target, out, proofSetup));
         tools.add(new SetTargetTool(target, stepUps, p95 -> {
             try {
                 chat.target(p95, "chat");
@@ -174,6 +188,7 @@ public final class ChatSession {
         }));
         this.validator = new ReportValidator(graph, ledger, stepUps, target, chatRuns);
         validator.setExperiments(experiments); // their findings, the one allowed cross-session comparison, the setting rule
+        validator.setProofs(proofs); // the Proof section, and before/after as an allowed comparison
         this.reportTool = new ReportTool(validator, out, new ReportTool.Sink() {
             @Override
             public void printed(com.proofix.agent.report.Report r, boolean verified, String text) {
@@ -217,6 +232,10 @@ public final class ChatSession {
                     experiments.add(result);
                     saveBudget();
                 }
+                if (tool.equals("prove_fix")) {
+                    proofs.add(result);
+                    saveBudget();
+                }
             }
         };
         CrashReporter crashes = (tool, e) -> {
@@ -240,8 +259,8 @@ public final class ChatSession {
 
     /** The full list of tool names (fixed). */
     public static List<String> toolNames() {
-        return List.of("list_pages", "describe_page", "list_runs", "run_hotspots", "run_stepup", "run_experiment", "set_target",
-                "submit_report");
+        return List.of("list_pages", "describe_page", "list_runs", "run_hotspots", "run_stepup", "run_experiment", "prove_fix",
+                "set_target", "submit_report");
     }
 
     /** One question: runs the agent until it answers, prints its replies, saves everything. */
@@ -318,6 +337,8 @@ public final class ChatSession {
         }, nowhere));
         tools.add(new ExperimentTool(noGraph, new StepUps(), budget, p -> false, null, null, null, new Experiments(), new Target(),
                 nowhere));
+        tools.add(new com.proofix.agent.proof.ProveTool(new StepUps(), budget, p -> false, null, null, null, new Target(), nowhere,
+                null));
         tools.add(new SetTargetTool(new Target(), new StepUps(), p -> { }));
         tools.add(new ReportTool(new ReportValidator(noGraph), nowhere, (r, v, t) -> { }));
         List<String> bad = new ArrayList<>();
@@ -378,11 +399,13 @@ public final class ChatSession {
         if (testedPages.isEmpty() || reportShown) return false;
         List<String> verdicts = new ArrayList<>();
         List<String> experimentLines = new ArrayList<>();
+        List<String> proofLines = new ArrayList<>();
         for (String page : testedPages) {
             verdicts.add(validator.verdictLine(page));
             experimentLines.addAll(validator.experimentLines(page));
+            proofLines.addAll(validator.proofLines(page));
         }
-        String text = com.proofix.agent.report.ReportRenderer.fallback(verdicts, experimentLines);
+        String text = com.proofix.agent.report.ReportRenderer.fallback(verdicts, experimentLines, proofLines);
         out.println();
         out.print(text);
         out.flush();

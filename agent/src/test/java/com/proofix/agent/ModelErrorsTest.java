@@ -197,7 +197,7 @@ class ModelErrorsTest {
     void checkMakesOneCallWithAllSixToolsAndSaysOk() throws Exception {
         ScriptedLlm model = new ScriptedLlm().reply("ok");
         assertEquals(ChatMain.OK, run(model, "", "--check"));
-        assertEquals("Gemini key, model gemini-2.5-flash and DevBuddy's 8 tools: OK\n", stdout());
+        assertEquals("Gemini key, model gemini-2.5-flash and DevBuddy's 9 tools: OK\n", stdout());
         assertEquals(1, model.requests.size());
         assertEquals(ChatSession.toolNames().stream().sorted().toList(),
                 model.requests.get(0).tools().keySet().stream().sorted().toList());
@@ -210,7 +210,7 @@ class ModelErrorsTest {
     void checkNamesTheModelAndAcceptsAGraph() throws Exception {
         assertEquals(ChatMain.OK, run(new ScriptedLlm().reply("ok"), "", "--check", "--model", "gemini-flash-latest",
                 "--graph", graph.toString()));
-        assertEquals("Gemini key, model gemini-flash-latest and DevBuddy's 8 tools: OK\n", stdout());
+        assertEquals("Gemini key, model gemini-flash-latest and DevBuddy's 9 tools: OK\n", stdout());
     }
 
     @Test

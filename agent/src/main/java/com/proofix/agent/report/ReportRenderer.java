@@ -31,10 +31,16 @@ public final class ReportRenderer {
      * {@code unverified} (problems left on the last try), {@code downgraded} (rootCause changed).
      */
     public record Context(String verdictLine, boolean targetMissed, List<String> unverified, boolean downgraded,
-                          List<String> experiment, String fixNote) {
+                          List<String> experiment, String fixNote, List<String> proof) {
         public Context {
             unverified = unverified == null ? List.of() : List.copyOf(unverified);
             experiment = experiment == null ? List.of() : List.copyOf(experiment);
+            proof = proof == null ? List.of() : List.copyOf(proof);
+        }
+
+        public Context(String verdictLine, boolean targetMissed, List<String> unverified, boolean downgraded,
+                       List<String> experiment, String fixNote) {
+            this(verdictLine, targetMissed, unverified, downgraded, experiment, fixNote, List.of());
         }
 
         public Context(String verdictLine, boolean targetMissed, List<String> unverified, boolean downgraded) {
@@ -51,12 +57,30 @@ public final class ReportRenderer {
      * verdict lines and Experiment sections (never the model's text), and that the cause and fix are not shown.
      */
     public static String fallback(List<String> verdictLines, List<String> experimentLines) {
+        return fallback(verdictLines, experimentLines, List.of());
+    }
+
+    /** The same, with the code-written Proof sections ({@code proofLines}, see {@link #proof}). */
+    public static String fallback(List<String> verdictLines, List<String> experimentLines, List<String> proofLines) {
         StringBuilder s = new StringBuilder(NO_CHECKED_REPORT).append('\n');
         s.append(VERDICT_HEADING).append('\n');
         for (String v : verdictLines) s.append("  ").append(v).append('\n');
         experiment(s, experimentLines);
         if (experimentLines.isEmpty()) s.append('\n');
+        if (!proofLines.isEmpty()) proof(s, proofLines);
         return s.append(NOT_SHOWN).append('\n').toString();
+    }
+
+    /**
+     * The code-written Proof section(s): a line starting with {@value ProofVerdict#HEADING} is a heading
+     * ("Proof (DevBuddy) - branch fix/x: PROVEN"), the others are indented under it. The model cannot write it.
+     */
+    static void proof(StringBuilder s, List<String> lines) {
+        for (String l : lines) {
+            if (l.startsWith(com.proofix.agent.proof.ProofVerdict.HEADING)) s.append(l).append('\n');
+            else s.append("  ").append(l).append('\n');
+        }
+        s.append('\n');
     }
 
     /** The heading of the code-written Experiment section (the model cannot write it). */
@@ -90,13 +114,15 @@ public final class ReportRenderer {
             many(s, "Evidence", r.evidence(), true);
             experiment(s, ctx.experiment());
             one(s, "Proposed fix (proposed, untested)", r.proposedFix(), ctx.fixNote() == null ? null : "(" + ctx.fixNote() + ")");
-            s.append("Proof\n  ").append(NOT_YET_TESTED).append("\n\n");
+            if (ctx.proof().isEmpty()) s.append("Proof\n  ").append(NOT_YET_TESTED).append("\n\n");
+            else proof(s, ctx.proof());
             texts(s, "Limits of this test", r.limits());
         } else {
             one(s, "Verdict", r.verdict());
             many(s, "Why it holds up", r.whyItHoldsUp(), true);
             many(s, "Evidence", r.evidence(), true);
             experiment(s, ctx.experiment());
+            if (!ctx.proof().isEmpty()) proof(s, ctx.proof());
             texts(s, "Limits of this test", r.limits());
             many(s, "Watch-outs", r.watchOuts(), true);
         }

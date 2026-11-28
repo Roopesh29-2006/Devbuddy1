@@ -61,6 +61,8 @@ public final class AppController {
     private boolean stopped;
     /** Set while an experiment runs: "database connection pool size = 50", for the Ctrl+C line. */
     private volatile String experiment;
+    /** Set while a proof runs a copy: "branch fix/x", for the Ctrl+C line. */
+    private volatile String proofCopy;
 
     public AppController(Config config, Map<String, String> inheritedEnv, AppProcess.Launcher launcher, Clock clock,
                          RetryingLlm.Sleeper sleeper, PrintStream out) {
@@ -136,6 +138,24 @@ public final class AppController {
         }
     }
 
+    /**
+     * Why {@code s} could not start the app (its command cannot be built: a placeholder that cannot be filled
+     * or left out), or null. Nothing is stopped or started.
+     */
+    public String problem(Start s) {
+        try {
+            CommandWords.fill(CommandWords.leaveOut(config.words(), s.leaveOut()), s.placeholders());
+            return null;
+        } catch (CommandWords.CommandException e) {
+            return e.getMessage();
+        }
+    }
+
+    /** Marks a proof's copy as running ({@code what}, e.g. "a copy of branch fix/x"), or null when done. */
+    public void proofCopy(String what) {
+        this.proofCopy = what;
+    }
+
     /** Marks an experiment as running ({@code what}, e.g. "database connection pool size = 50"), or null when done. */
     public void experiment(String what) {
         this.experiment = what;
@@ -156,7 +176,10 @@ public final class AppController {
         }
         if (!was) return;
         String e = experiment;
-        if (e != null) {
+        String copy = proofCopy;
+        if (copy != null) {
+            out.println("Stopped your app; it was running " + copy + " for the proof. Your folder was not changed.");
+        } else if (e != null) {
             out.println("Stopped your app; it was running with " + e + " for the experiment. Nothing was changed on disk.");
         } else {
             out.println(ok ? "Stopped your app." : "DevBuddy could not stop every process of your app; check your task manager.");
