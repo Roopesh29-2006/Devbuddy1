@@ -62,6 +62,18 @@ public final class Budget {
         return null;
     }
 
+    /**
+     * Why {@code tests} load tests, estimated to take {@code estimate} together, may not start, or null when
+     * they fit (a fix proof runs two).
+     */
+    public synchronized String refusal(int tests, Duration estimate) {
+        if (tests > 1 && testsLeft() > 0 && testsLeft() < tests) {
+            return "this needs " + tests + " load tests but only " + testsLeft() + " of the " + MAX_TESTS
+                    + " tests per chat " + (testsLeft() == 1 ? "is" : "are") + " left";
+        }
+        return refusal(estimate);
+    }
+
     /** Counts the test and starts its clock. */
     public synchronized void start() {
         if (testStartedAt != null) throw new IllegalStateException("a test is already running");
