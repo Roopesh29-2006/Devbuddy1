@@ -342,6 +342,12 @@ the chart, bars and flow are drawn by our own SVG and canvas code. The design sy
 a shadow only on approval cards. `--muted` and `--warn` fail WCAG AA as text, so they are used only for
 dots, borders and fills. Below 1100 px wide the panes stack.
 
+**The running level, live.** About once a second while a level runs, the runner's load generator hands
+over its numbers so far (requests, errors, rate-limited answers, the average, and the slowest 5% from a
+histogram with 5%-wide buckets, so "about"). The chart shows them as the running level's open point and a
+line under the chart. They come from shared counters filled alongside each request's own recording; the
+level's final numbers are exact and computed as before (`LoadProgressTest` in the runner).
+
 **Known limits of the page.**
 - The flow updates once per finished level (about every 20 s): a trace's spans arrive in several
   batches, so a one-second window would hold half-finished traces and show numbers DevBuddy never

@@ -28,6 +28,8 @@ public final class ScriptedExecutor implements StepUpExecutor {
     /** Extra clock time per level beyond its planned duration. */
     public Duration levelOverrun = Duration.ZERO;
     public final List<StepUpRun.Prepared> runs = new ArrayList<>();
+    /** When true, each level sends one numbers-so-far snapshot halfway through (as the real one does every second). */
+    public boolean liveSnapshots;
     /** Called after each level with (users, runId), e.g. to put a mapped run on the map. */
     public java.util.function.BiConsumer<Integer, String> onLevel = (u, id) -> { };
 
@@ -74,8 +76,13 @@ public final class ScriptedExecutor implements StepUpExecutor {
                 skipped.addAll(r.levels().subList(i, r.levels().size()));
                 break;
             }
+            LoadGenerator.Result result = level.apply(users);
+            if (liveSnapshots) {
+                listener.second(new LoadGenerator.Snapshot(users, r.perLevel().toMillis() / 2, result.requests() / 2, result.errors() / 2,
+                        result.rateLimited() / 2, result.latency().avgNanos() / 1e6, result.latency().p95Nanos() / 1e6));
+            }
             clock.advance(r.perLevel().plus(levelOverrun));
-            StepUp.Level l = new StepUp.Level(users, level.apply(users), new TraceFile.Measure(100, 53, 53, 53,
+            StepUp.Level l = new StepUp.Level(users, result, new TraceFile.Measure(100, 53, 53, 53,
                     new LatencyStats(0, 0, 0, 0, 0), 0, 0));
             String f = String.format("users-%03d", users);
             measured.add(l);

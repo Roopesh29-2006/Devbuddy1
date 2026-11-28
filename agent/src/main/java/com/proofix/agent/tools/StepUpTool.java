@@ -377,6 +377,21 @@ public final class StepUpTool extends AgentTool {
             return true;
         }
 
+        /** The level's numbers so far (about once a second), to the page: the running point of the chart. */
+        @Override
+        public void second(com.proofix.runner.angio.LoadGenerator.Snapshot s) {
+            if (events == null) return;
+            Map<String, Object> m = base("live", s.users());
+            m.put("elapsedSeconds", s.elapsedMillis() / 1000);
+            m.put("requests", s.requests());
+            m.put("errors", s.errors());
+            m.put("rateLimited", s.rateLimited());
+            m.put("avgMs", Math.round(s.avgMs() * 10) / 10.0);
+            m.put("p95Ms", Math.round(s.p95Ms()));
+            m.put("p95Approximate", true); // from 5%-wide buckets; the level's final p95 is exact
+            emit("progress", m);
+        }
+
         @Override
         public void levelDone(StepUp.Level l, String folder, String runId, String mapReason) {
             progress.println(line(l));

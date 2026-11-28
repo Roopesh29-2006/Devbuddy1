@@ -42,7 +42,8 @@ const DBChart = (() => {
     const W = Math.max(360, body.clientWidth - 24);
     const xs = levels.map(l => l.users);
     if (running && !xs.includes(running.users)) xs.push(running.users);
-    const yTop = niceMax(Math.max(target || 0, ...levels.map(l => l.p95Ms || 0), ...levels.map(l => l.avgMs || 0)) * 1.1);
+    const yTop = niceMax(Math.max(target || 0, running && running.p95Ms || 0, ...levels.map(l => l.p95Ms || 0),
+      ...levels.map(l => l.avgMs || 0)) * 1.1);
     const x = i => PAD.l + (xs.length === 1 ? (W - PAD.l - PAD.r) / 2 : i * (W - PAD.l - PAD.r) / (xs.length - 1));
     const y = v => PAD.t + (H - PAD.t - PAD.b) * (1 - Math.min(v, yTop) / yTop);
     const svg = node("svg", { width: W, height: H, viewBox: "0 0 " + W + " " + H, role: "img",
@@ -87,9 +88,17 @@ const DBChart = (() => {
       const cy = hasLive ? y(running.p95Ms) : y(0) - 10;
       svg.appendChild(node("circle", { cx: x(i), cy: cy, r: 5, fill: css("--panel"), stroke: text, "stroke-width": 1.5 }));
       svg.appendChild(node("text", { x: x(i), y: cy - 9, "text-anchor": "middle", class: "chart-num", fill: text2 },
-        hasLive ? Math.round(running.p95Ms) + " so far" : "running"));
+        hasLive ? "about " + Math.round(running.p95Ms) + " so far" : "running"));
     }
     body.appendChild(svg);
+    if (running) { // the running level's numbers so far (the level's final numbers replace them when it ends)
+      const live = typeof running.requests === "number"
+        ? "Running " + running.users + " users: " + running.elapsedSeconds + " of " + running.seconds + " s, " + running.requests
+          + " requests, " + running.errors + (running.errors === 1 ? " error" : " errors") + ", average " + ms(running.avgMs)
+          + ", slowest 5% about " + ms(running.p95Ms) + " so far."
+        : "Running " + running.users + " users (" + running.seconds + " s)...";
+      body.appendChild(DB.el("div", "chart-live small mono", live));
+    }
     const legend = DB.el("div", "chart-legend small secondary",
       "Solid: slowest 5%. Dotted: average. Dashed: your target. Green or red point: met or missed the target.");
     body.appendChild(legend);
@@ -113,7 +122,7 @@ const DBChart = (() => {
     }
     if (e.state === "running") {
       page = e.page;
-      running = { users: e.users };
+      running = { users: e.users, seconds: e.seconds };
       draw();
     }
     if (e.state === "live" && running && running.users === e.users) {

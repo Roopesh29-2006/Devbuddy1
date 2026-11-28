@@ -49,6 +49,9 @@ public final class StepUpRun {
             return true;
         }
 
+        /** A level's numbers so far, about once a second while it runs (the level's final numbers come in levelDone). */
+        default void second(LoadGenerator.Snapshot snapshot) {}
+
         /** {@code runId} is null when the level could not be mapped ({@code mapReason} says why). */
         default void levelDone(StepUp.Level level, String folder, String runId, String mapReason) {}
     }
@@ -117,7 +120,7 @@ public final class StepUpRun {
             }
             String folder = String.format(Locale.ROOT, "users-%03d", s.users());
             Measurement.Measured m = Measurement.measureLevel(s, p.aim(), live, rt,
-                    started -> Files.createDirectory(parent.resolve(folder)));
+                    started -> Files.createDirectory(parent.resolve(folder)), listener::second);
             measured.add(m.level());
             folders.add(folder);
             String reason = mapLevel(r.graph(), m.dir(), paths);

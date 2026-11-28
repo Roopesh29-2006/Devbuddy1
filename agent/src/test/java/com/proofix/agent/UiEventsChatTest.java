@@ -45,6 +45,7 @@ class UiEventsChatTest {
         FakeClock clock = new FakeClock();
         fake = new FakeApp();
         executor = new ScriptedExecutor(clock, users -> ScriptedExecutor.result(1000L * users, 0, 0, 420, 1137));
+        executor.liveSnapshots = true; // one numbers-so-far snapshot per level, as the real one sends every second
         executor.onLevel = (users, id) -> {
             try {
                 TestMap.addRun(graph, TestMap.freshLevel(id, users));
@@ -94,6 +95,10 @@ class UiEventsChatTest {
             assertEquals(List.of(false, "waiting for the first level"), List.of(waiting.get("measured"), waiting.get("label")));
             Map<String, Object> run25 = page.next("progress");
             assertEquals(List.of("running", 25, 20), List.of(run25.get("state"), run25.get("users"), run25.get("seconds")));
+            Map<String, Object> live25 = page.next("progress");
+            assertEquals(List.of("live", 25, 10, 12500, 1137, true), List.of(live25.get("state"), live25.get("users"),
+                    live25.get("elapsedSeconds"), live25.get("requests"), live25.get("p95Ms"), live25.get("p95Approximate")),
+                    "the level's numbers so far, before it ends");
             Map<String, Object> level25 = page.next("level");
             assertEquals(List.of("stepup", "POST /checkout", 25, 1137.0, 420.0, false), List.of(level25.get("tag"), level25.get("page"),
                     level25.get("users"), level25.get("p95Ms"), level25.get("avgMs"), level25.get("meetsTarget")));
