@@ -135,6 +135,11 @@ public final class ExperimentTool extends AgentTool {
         Map<String, Object> test = null;
         String notStarted = null;
         boolean restored = false;
+        // the page's answers with the value it has now, then with the experiment's value: a change makes it INCONCLUSIVE
+        byte[] body = page.method().equals("GET") ? null : stepUp.body();
+        com.proofix.agent.proof.AnswerCheck.Answers answersBefore =
+                com.proofix.agent.proof.AnswerCheck.check(stepUp.baseUrl(), page.method(), page.path(), body);
+        com.proofix.agent.proof.AnswerCheck.Answers answersWith = null;
         app.experiment(now);
         try {
             out.println(PREFIX + "restarting your app with " + now + "...");
@@ -144,7 +149,8 @@ public final class ExperimentTool extends AgentTool {
                 notStarted = s.why();
                 out.println(PREFIX + "your app did not start with " + now + " (" + s.why() + ").");
             } else {
-                out.println(PREFIX + "your app is ready with " + now + " (" + s.took().toSeconds() + " s).");
+                out.println(PREFIX + "your app is ready with " + now + " (" + s.took().toSeconds() + " s); checking its answers...");
+                answersWith = com.proofix.agent.proof.AnswerCheck.check(stepUp.baseUrl(), page.method(), page.path(), body);
                 test = stepUp.runFor(page.toString(), levels, seconds, PREFIX);
             }
         } finally {
@@ -193,8 +199,19 @@ public final class ExperimentTool extends AgentTool {
         result.put("experimentRunIds", expIds);
         result.put("experimentLevels", expLevels);
         result.putAll(c.toJson());
+        com.proofix.agent.proof.AnswerCheck.Diff answers = com.proofix.agent.proof.AnswerCheck.compare(answersBefore, answersWith);
+        result.put("answersBefore", answersBefore.toJson());
+        result.put("answersWith", answersWith.toJson());
+        result.put("answersSame", answers.same());
+        if (!answers.same()) { // its times measure different answers, not the setting's effect
+            result.put("classification", Comparison.Kind.INCONCLUSIVE.name());
+            result.put("summary", "Inconclusive: " + page + " answers " + answers.line().replaceFirst("^changed: ", "changed (")
+                    + ") with " + now + ", so the two tests are not comparable.");
+            result.remove("findings");
+        }
         Experiments.Done done = Experiments.parse(result);
         if (done != null && done.finding() != null) result.put("findings", com.proofix.agent.findings.Finding.json(List.of(done.finding())));
+        if (!answers.same()) result.remove("findings");
         result.put("note", "Report what the experiment showed using its summary. Never propose changing a setting unless an "
                 + "experiment classified it CAPACITY.");
         result.put("budget", budgetJson());

@@ -162,6 +162,16 @@ public final class StepUpTool extends AgentTool {
         return resultJson(page, seconds, result, skippedForBudget);
     }
 
+    /** The app's base URL (loopback) this tool tests. */
+    public String baseUrl() {
+        return baseUrl;
+    }
+
+    /** The body sent to every page that is not a GET (or null). */
+    public byte[] body() {
+        return body;
+    }
+
     /** The runner's checks for a step-up of {@code page} (no budget, no approval, nothing runs). */
     public void check(String page, List<Integer> levels, int seconds) throws ToolException {
         if (seconds < MIN_SECONDS || seconds > MAX_SECONDS) {
