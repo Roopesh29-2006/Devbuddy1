@@ -2,6 +2,7 @@
 #
 #   powershell -ExecutionPolicy Bypass -File tools\angio\start-demo.ps1 -Graph C:\work\demo.rl
 #       [-Endpoint "POST /checkout"] [-ItemsPerCart 50] [-Db h2|postgres] [-PoolSize N] [-Sample 0.1]
+#       [-RunnerJar C:\dev\Proofix\runner\target\devbuddy-runner.jar]
 #
 # Steps: check that the app port (8080) and, with -Db postgres, 55432 are free (else: which port and how to
 # find its process, nothing started) -> build the runner and demo jars if missing -> verify the agent jar against the pinned
@@ -23,6 +24,10 @@
 # --spring.datasource.hikari.maximum-pool-size=N. No file is edited, and "scan" never sees it: the
 # graph keeps describing the code's own config. -Sample <ratio> (0.001-1.0): the share of requests
 # traced, passed to "angio aim --sample".
+# -RunnerJar <path>: use this runner jar (the tool that checks the agent jar and writes its config)
+# instead of runner\target\devbuddy-runner.jar next to this script, and never build the runner. For a
+# copy of the repo (a DevBuddy fix proof's worktree), so each copy builds only the demo app from its own
+# code. The jar must exist; give an absolute path.
 # Just before the app starts, live\demo-start.json records {db, sampleRatio, poolSizeOverride,
 # poolEnvOverride} so "measure"/"stepup" state what the running app really got. It is deleted when
 # the app exits (and a leftover one when this script starts).
@@ -34,7 +39,8 @@ param(
     [ValidateRange(1, 10000)][int]$ItemsPerCart = 0,
     [ValidateSet('h2', 'postgres')][string]$Db = 'h2',
     [ValidateRange(0, 200)][int]$PoolSize = 0,
-    [string]$Sample = ''
+    [string]$Sample = '',
+    [string]$RunnerJar = ''
 )
 $ErrorActionPreference = 'Stop'
 $Inv = [System.Globalization.CultureInfo]::InvariantCulture
@@ -104,7 +110,15 @@ $demoStart = Join-Path $live 'demo-start.json'
 Remove-Item -LiteralPath $demoStart -ErrorAction SilentlyContinue
 
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
+# PowerShell names ignore case: $runnerJar below IS the -RunnerJar parameter, so keep what was given first.
+$givenRunnerJar = $RunnerJar
 $runnerJar = Join-Path $root 'runner\target\devbuddy-runner.jar'
+if ($givenRunnerJar) {
+    if (-not [System.IO.Path]::IsPathRooted($givenRunnerJar) -or -not (Test-Path -LiteralPath $givenRunnerJar -PathType Leaf)) {
+        Exit-Start '-RunnerJar must be the absolute path of an existing devbuddy-runner.jar'
+    }
+    $runnerJar = $givenRunnerJar
+}
 $demoDir = Join-Path $root 'demo\quickcart-demo'
 $demoJar = Join-Path $demoDir 'target\quickcart-demo.jar'
 
@@ -124,7 +138,7 @@ if ($Db -eq 'postgres') {
     }
 }
 
-if (-not (Test-Path -LiteralPath $runnerJar)) {
+if (-not $givenRunnerJar -and -not (Test-Path -LiteralPath $runnerJar)) {
     Write-Output 'building the runner ...'
     & (Join-Path $root 'runner\mvnw.cmd') -q -f (Join-Path $root 'runner\pom.xml') -DskipTests package
     if ($LASTEXITCODE -ne 0) { Exit-Start 'runner build failed' }
