@@ -74,6 +74,11 @@ public final class Thresholds {
     /** After its server process is ended, how long a start command gets to clean up and exit by itself. */
     public static final Duration APP_STOP_GRACE = Duration.ofSeconds(20);
 
+    // --- the person's tests in a proof (proof.ProveTool) -------------------------------------------
+    public static final int DEFAULT_TEST_TIMEOUT_S = 600;
+    public static final int MIN_TEST_TIMEOUT_S = 30;
+    public static final int MAX_TEST_TIMEOUT_S = 3600;
+
     // --- setting experiments (settings.Settings) ---------------------------------------------------
     /** The pool size an experiment may set: at least this ... */
     public static final int POOL_SIZE_MIN = 1;

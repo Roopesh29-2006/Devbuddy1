@@ -118,6 +118,10 @@ public final class ChatMain {
             return USAGE_ERROR;
         }
         if (options.mode() == ChatOptions.Mode.LIST) return list(e);
+        if (options.mode() == ChatOptions.Mode.PROVE) {
+            e.err().println("chat: --prove is not available in this build yet");
+            return USAGE_ERROR;
+        }
         Optional<ApiKey> key = ApiKey.read(e.env());
         if (key.isEmpty()) {
             e.err().println(ApiKey.MISSING);
