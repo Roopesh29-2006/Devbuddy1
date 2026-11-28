@@ -90,6 +90,7 @@ public final class AppController {
     public Started start(Start s) {
         Instant t0 = clock.instant();
         AppProcess started;
+        long from; // the log holds every start of the chat: only what this start writes can make it ready
         synchronized (lock) {
             if (stopped) return new Started(false, "the chat is ending", Duration.ZERO);
             if (app != null && app.isAlive()) app.stop(Thresholds.APP_STOP_GRACE);
@@ -101,6 +102,7 @@ public final class AppController {
             } catch (CommandWords.CommandException e) {
                 return new Started(false, e.getMessage(), Duration.ZERO);
             }
+            from = ReadyCheck.size(config.log());
             try {
                 app = launcher.start(words, AppEnv.forApp(inheritedEnv, s.env()), config.log(), s.dir());
             } catch (IOException | RuntimeException e) {
@@ -109,7 +111,7 @@ public final class AppController {
             }
             started = app;
         }
-        ReadyCheck.Outcome o = ReadyCheck.await(started, config.readyUrl(), config.readyLog(), config.log(),
+        ReadyCheck.Outcome o = ReadyCheck.await(started, config.readyUrl(), config.readyLog(), config.log(), from,
                 config.readyTimeout(), clock, sleeper);
         Duration took = Duration.between(t0, clock.instant());
         return switch (o) {
