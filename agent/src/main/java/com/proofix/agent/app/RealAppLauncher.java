@@ -11,7 +11,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
 /**
- * Starts the app as a child process of DevBuddy: as the person's user, in the current folder, with
+ * Starts the app as a child process of DevBuddy: as the person's user, in the current folder (or the given one), with
  * exactly the environment given ({@link AppEnv}), stdout and stderr appended to the log file, stdin
  * closed. Stopping ends the whole process tree, innermost first, so a start script (for example one
  * that runs the app and a database container) gets to clean up when its app exits.
@@ -19,15 +19,21 @@ import java.util.concurrent.TimeoutException;
 public final class RealAppLauncher implements AppProcess.Launcher {
 
     @Override
-    public AppProcess start(List<String> words, Map<String, String> env, Path log) throws IOException {
+    public AppProcess start(List<String> words, Map<String, String> env, Path log, Path dir) throws IOException {
         Files.createDirectories(log.toAbsolutePath().getParent());
         ProcessBuilder b = new ProcessBuilder(words);
+        if (dir != null) b.directory(dir.toFile());
         b.environment().clear();
         b.environment().putAll(env);
         b.redirectErrorStream(true);
         b.redirectOutput(ProcessBuilder.Redirect.appendTo(log.toFile()));
         Process p = b.start();
         p.getOutputStream().close();
+        return new Child(p);
+    }
+
+    /** A started process as an {@link AppProcess}: stopping it ends its whole process tree. */
+    public static AppProcess of(Process p) {
         return new Child(p);
     }
 

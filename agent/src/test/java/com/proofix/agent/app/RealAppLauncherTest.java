@@ -40,6 +40,13 @@ class RealAppLauncherTest {
         }
     }
 
+    /** Prints the folder it runs in, then exits. */
+    public static final class Here {
+        public static void main(String[] args) {
+            System.out.println("here " + Path.of("").toAbsolutePath());
+        }
+    }
+
     /** Waits (until it is ended). */
     public static final class Waits {
         public static void main(String[] args) throws Exception {
@@ -62,7 +69,7 @@ class RealAppLauncherTest {
         inherited.put("DEVBUDDY_TEST_SECRET", "should-not-pass");
         Path log = tmp.resolve("apps").resolve("a.log");
         AppProcess p = new RealAppLauncher().start(List.of(java(), "-cp", classes(), EnvNames.class.getName()),
-                AppEnv.forApp(inherited, Map.of("DEVBUDDY_TEST_POOL", "50")), log);
+                AppEnv.forApp(inherited, Map.of("DEVBUDDY_TEST_POOL", "50")), log, null);
         assertTrue(p.stop(Duration.ofSeconds(30)), "it has no children: stop waits for it to exit by itself");
         List<String> names = Files.readAllLines(log, StandardCharsets.UTF_8);
         assertTrue(names.contains("DEVBUDDY_TEST_POOL"), names.toString());
@@ -75,7 +82,7 @@ class RealAppLauncherTest {
     void stoppingEndsTheWholeTree() throws Exception {
         Path log = tmp.resolve("apps").resolve("b.log");
         AppProcess p = new RealAppLauncher().start(List.of(java(), "-cp", classes(), Parent.class.getName(), classes()),
-                AppEnv.forApp(System.getenv(), Map.of()), log);
+                AppEnv.forApp(System.getenv(), Map.of()), log, null);
         long child = -1;
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30); // readiness-style polling with a timeout
         while (child < 0 && System.nanoTime() < deadline) {
@@ -89,5 +96,15 @@ class RealAppLauncherTest {
         assertFalse(p.isAlive());
         assertTrue(grandchild.onExit().get(10, TimeUnit.SECONDS) != null);
         assertFalse(grandchild.isAlive(), "the innermost process was ended too");
+    }
+
+    @Test
+    void theChildRunsInTheGivenFolder() throws Exception {
+        Path log = tmp.resolve("here.log");
+        Path dir = Files.createDirectories(tmp.resolve("copy"));
+        AppProcess p = new RealAppLauncher().start(List.of(java(), "-cp", classes(), Here.class.getName()),
+                AppEnv.forApp(System.getenv(), Map.of()), log, dir);
+        assertTrue(p.stop(Duration.ofSeconds(30)));
+        assertTrue(Files.readString(log).contains("here " + dir.toAbsolutePath()), Files.readString(log));
     }
 }

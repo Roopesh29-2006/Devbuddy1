@@ -25,8 +25,8 @@ import java.util.function.IntPredicate;
  */
 public final class FakeApp implements AppProcess.Launcher {
 
-    /** One start: its words (placeholders filled) and environment. */
-    public record Start(List<String> words, Map<String, String> env) {
+    /** One start: its words (placeholders filled), environment and folder (null: the current one). */
+    public record Start(List<String> words, Map<String, String> env, Path dir) {
         public Set<String> envNames() {
             return new TreeSet<>(env.keySet());
         }
@@ -71,10 +71,10 @@ public final class FakeApp implements AppProcess.Launcher {
     }
 
     @Override
-    public AppProcess start(List<String> words, Map<String, String> env, Path log) throws IOException {
+    public AppProcess start(List<String> words, Map<String, String> env, Path log, Path dir) throws IOException {
         int n = starts.size() + 1;
         if (launchFails.test(n)) throw new IOException("cannot run");
-        starts.add(new Start(List.copyOf(words), Map.copyOf(env)));
+        starts.add(new Start(List.copyOf(words), Map.copyOf(env), dir));
         Files.createDirectories(log.toAbsolutePath().getParent());
         Files.writeString(log, "starting with " + words.size() + " words\n", StandardCharsets.UTF_8,
                 StandardOpenOption.CREATE, StandardOpenOption.APPEND);

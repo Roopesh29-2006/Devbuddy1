@@ -87,6 +87,15 @@ public final class Settings {
                     : AppController.Start.PLAIN;
         }
 
+        /**
+         * A proof's copy in {@code dir}: started with its own config. The pool placeholder is left out of the
+         * command and no pool variable is set, so the copy's own setting (or its default) is what runs.
+         */
+        public AppController.Start ownConfig(java.nio.file.Path dir) {
+            return new AppController.Start(Map.of(), Map.of(), dir,
+                    how == How.PLACEHOLDER ? java.util.Set.of(POOL_PLACEHOLDER) : java.util.Set.of());
+        }
+
         /** The experiment's start with {@code value}. */
         public AppController.Start with(int value) {
             return switch (how) {

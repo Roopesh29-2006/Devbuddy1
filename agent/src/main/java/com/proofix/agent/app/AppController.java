@@ -28,13 +28,22 @@ public final class AppController {
         }
     }
 
-    /** What one start sets: placeholder values ({@code {pool_size}}) and environment variables. */
-    public record Start(Map<String, String> placeholders, Map<String, String> env) {
+    /**
+     * What one start sets: placeholder values ({@code {pool_size}}) and environment variables; for a proof's
+     * copy also the folder it starts in ({@code dir}, null: the current folder) and the placeholders left out
+     * of the command ({@code leaveOut}: the copy runs with its own config, see {@link CommandWords#leaveOut}).
+     */
+    public record Start(Map<String, String> placeholders, Map<String, String> env, Path dir, java.util.Set<String> leaveOut) {
         public static final Start PLAIN = new Start(Map.of(), Map.of());
 
         public Start {
             placeholders = Map.copyOf(placeholders);
             env = Map.copyOf(env);
+            leaveOut = java.util.Set.copyOf(leaveOut);
+        }
+
+        public Start(Map<String, String> placeholders, Map<String, String> env) {
+            this(placeholders, env, null, java.util.Set.of());
         }
     }
 
@@ -85,12 +94,13 @@ public final class AppController {
             app = null;
             List<String> words;
             try {
-                words = CommandWords.fill(config.words(), s.placeholders());
+                words = CommandWords.fill(CommandWords.leaveOut(config.words(), s.leaveOut()), s.placeholders());
+                if (s.dir() != null) words = CommandWords.resolveIn(words, s.dir());
             } catch (CommandWords.CommandException e) {
                 return new Started(false, e.getMessage(), Duration.ZERO);
             }
             try {
-                app = launcher.start(words, AppEnv.forApp(inheritedEnv, s.env()), config.log());
+                app = launcher.start(words, AppEnv.forApp(inheritedEnv, s.env()), config.log(), s.dir());
             } catch (IOException | RuntimeException e) {
                 return new Started(false, "the --app-start command could not be run (" + e.getClass().getSimpleName() + ")",
                         Duration.between(t0, clock.instant()));
