@@ -73,6 +73,10 @@ public final class ChatSession {
     private final PrintStream out;
     /** The DevBuddy page, or null (the console). */
     private final com.proofix.agent.ui.UiEvents ui;
+    /** prove_fix, also called directly from the page. */
+    private final com.proofix.agent.proof.ProveTool proveTool;
+    /** The page of this chat's latest step-up (from run_stepup results). */
+    private volatile String lastStepUpPage;
     private final ChatStore.Chat chat;
     private final Budget budget;
     private final ReportTool reportTool;
@@ -170,7 +174,10 @@ public final class ChatSession {
             }
             if ("tool_result".equals(e.get("type")) && e.get("result") instanceof Map<?, ?> r) {
                 ledger.addToolResult(r);
-                if ("run_stepup".equals(e.get("tool"))) stepUps.add(r);
+                if ("run_stepup".equals(e.get("tool"))) {
+                    stepUps.add(r);
+                    if (Boolean.TRUE.equals(r.get("ran")) && r.get("page") instanceof String p) lastStepUpPage = p;
+                }
                 if (MAKES_RUNS.contains(String.valueOf(e.get("tool")))) chatRuns.add(r);
                 if ("run_experiment".equals(e.get("tool"))) experiments.add(r);
                 if ("prove_fix".equals(e.get("tool"))) proofs.add(r);
@@ -194,7 +201,9 @@ public final class ChatSession {
         stepUp.events(ui); // levels and progress to the page (nothing without one)
         tools.add(stepUp);
         tools.add(new ExperimentTool(graph, stepUps, budget, logged, stepUp, app, pool, experiments, target, out));
-        tools.add(new com.proofix.agent.proof.ProveTool(stepUps, budget, logged, stepUp, app, pool, target, out, proofSetup));
+        this.proveTool = new com.proofix.agent.proof.ProveTool(stepUps, budget, logged, stepUp, app, pool, target, out, proofSetup);
+        proveTool.events(ui);
+        tools.add(proveTool);
         tools.add(new SetTargetTool(target, stepUps, p95 -> {
             try {
                 chat.target(p95, "chat");
@@ -256,15 +265,20 @@ public final class ChatSession {
                 if (tool.equals("run_stepup")) {
                     stepUps.add(result);
                     saveBudget();
-                    if (Boolean.TRUE.equals(result.get("ran")) && result.get("page") instanceof String p) emitVerdict(p);
+                    if (Boolean.TRUE.equals(result.get("ran")) && result.get("page") instanceof String p) {
+                        lastStepUpPage = p;
+                        emitVerdict(p);
+                    }
                 }
                 if (tool.equals("run_experiment")) {
                     experiments.add(result);
                     saveBudget();
+                    if (Boolean.TRUE.equals(result.get("ran"))) emit("experiment", experimentCard(result));
                 }
                 if (tool.equals("prove_fix")) {
                     proofs.add(result);
                     saveBudget();
+                    emit("proof", proofCard(result));
                 }
             }
         };
@@ -494,6 +508,71 @@ public final class ChatSession {
             if (c.getCause() == c) break;
         }
         return null;
+    }
+
+    /** What the page's Experiment card shows: DevBuddy's own lines and the two runs' slowest 5% at the compared level. */
+    private Map<String, Object> experimentCard(Map<String, Object> r) {
+        Map<String, Object> c = map("page", r.get("page"), "setting", r.get("setting"), "value", r.get("value"), "current",
+                r.get("current"), "classification", r.get("classification"), "summary", r.get("summary"),
+                "comparedAtUsers", r.get("comparedAtUsers"), "targetP95Ms", target.p95Ms());
+        if (r.get("perLevel") instanceof List<?> per) {
+            for (Object o : per) {
+                if (o instanceof Map<?, ?> l && l.get("users") != null && l.get("users").equals(r.get("comparedAtUsers"))) {
+                    if (l.get("baseline") instanceof Map<?, ?> b) c.put("beforeP95Ms", b.get("p95Ms"));
+                    if (l.get("experiment") instanceof Map<?, ?> x) c.put("withP95Ms", x.get("p95Ms"));
+                }
+            }
+        }
+        return c;
+    }
+
+    /** What the page's Proof card shows: DevBuddy's result, its lines and (when the speed was compared) the two p95s. */
+    private Map<String, Object> proofCard(Map<String, Object> r) {
+        Map<String, Object> c = map("page", r.get("page"), "what", r.get("what") != null ? r.get("what") : r.get("ref"),
+                "before", r.get("before"), "after", r.get("after"), "targetP95Ms", target.p95Ms());
+        if (r.get("summary") instanceof String headline && r.get("lines") instanceof List<?> lines) {
+            c.put("result", r.get("result"));
+            c.put("headline", headline);
+            c.put("lines", lines);
+            c.put("comparedAtUsers", r.get("comparedAtUsers"));
+            c.put("beforeP95Ms", r.get("beforeP95Ms"));
+            c.put("afterP95Ms", r.get("afterP95Ms"));
+        } else {
+            c.put("result", "NOT RUN");
+            c.put("why", r.get("refused") != null ? r.get("refused") : r.get("why") != null ? r.get("why")
+                    : r.get("approved") != null ? "you said no to the proof" : r.get("error"));
+        }
+        return c;
+    }
+
+    /** The page this chat last ran a step-up on (the default page of a proof asked from the page), or null. */
+    public String lastStepUpPage() {
+        return lastStepUpPage;
+    }
+
+    /**
+     * A proof asked from the page ("Test a fix"): {@code prove_fix} called directly in code, through the same
+     * approval, saved and logged like a model's call; the model is not asked. {@code page} null: the page of the
+     * latest step-up in this chat.
+     */
+    public void proveFromPage(String ref, String page) {
+        String p = page != null && !page.isBlank() ? page.strip() : lastStepUpPage;
+        if (p == null) {
+            emit("error", map("text", "Run a step-up of a page first (ask about it), or choose the page, then test a fix."));
+            return;
+        }
+        String text = "Test my fix on " + ref + " for " + p + " (from the page)";
+        save("user", map("text", text));
+        ledger.addTyped(text);
+        emit("user", map("text", text));
+        Map<String, Object> r = proveTool.invoke(map("page", p, "ref", ref));
+        String line = r.get("summary") instanceof String s ? s
+                : r.get("refused") != null ? "Not proven: " + r.get("refused")
+                : r.get("why") != null ? "Not proven: " + r.get("why")
+                : r.get("approved") != null ? "Not proven: you said no to the proof."
+                : "Not proven: " + r.get("error");
+        save("notice", map("text", line));
+        emit("notice", map("text", line));
     }
 
     /** The code's verdict line for {@code page} (this chat's latest step-up of it), to the page's verdict strip. */

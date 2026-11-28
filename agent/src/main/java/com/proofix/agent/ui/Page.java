@@ -22,10 +22,18 @@ public final class Page implements AutoCloseable {
     private final UiApprover approver;
     private boolean closed;
 
+    /** The local branch names for "Test a fix" (none until the chat says how to read them). */
+    private volatile java.util.function.Supplier<List<String>> branches = List::of;
+
     private Page(UiServer server, PrintStream terminal, Clock clock) {
         this.server = server;
         this.approver = new UiApprover(events, terminal, clock);
-        Endpoints.register(server, events, input, approver);
+        Endpoints.register(server, events, input, approver, () -> branches.get());
+    }
+
+    /** Where {@code /branches} reads the local branch names from. */
+    public void branches(java.util.function.Supplier<List<String>> source) {
+        this.branches = source == null ? List::of : source;
     }
 
     public static Page start(int port, PrintStream terminal, Clock clock) throws IOException {

@@ -31,6 +31,12 @@
       <textarea id="ask-text" rows="2" maxlength="2000" placeholder="Ask about a page" aria-label="Your question"></textarea>
       <button type="submit" class="btn btn-primary" id="ask-send">Send</button>
     </form>
+    <form class="fix" id="fix-form" autocomplete="off">
+      <span class="fix-label">Test a fix</span>
+      <select id="fix-branch" aria-label="Your branch"><option value="">choose a branch</option></select>
+      <input type="text" id="fix-ref" maxlength="200" placeholder="or a branch or commit" aria-label="Branch or commit">
+      <button type="submit" class="btn" id="fix-send">Prove</button>
+    </form>
   </section>
   <section class="pane results" aria-label="Results">
     <div class="verdict" id="verdict"><span class="verdict-page mono" id="verdict-page"></span><span class="verdict-text" id="verdict-text">No test yet.</span></div>

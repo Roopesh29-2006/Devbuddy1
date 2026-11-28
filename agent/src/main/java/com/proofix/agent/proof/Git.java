@@ -18,7 +18,8 @@ import java.util.regex.Pattern;
 /**
  * The only git commands DevBuddy runs, preset in this class: {@code rev-parse}, {@code status --porcelain},
  * {@code diff --stat}, {@code diff --name-status}, {@code worktree add --detach}, {@code worktree remove
- * --force} and {@code worktree prune}. Never a command that switches, resets, commits, merges or pushes, or
+ * --force}, {@code worktree prune} and {@code for-each-ref --format=%(refname:short) refs/heads} (the local
+ * branch names, for the page). Never a command that switches, resets, commits, merges or pushes, or
  * anything else that changes a branch of the person's folder. Every command runs as {@code git -C <folder> -c core.hooksPath=<an empty
  * folder of DevBuddy's> ...}, so the person's git hooks never run, with the filtered environment
  * ({@link AppEnv}: no KEY, SECRET, TOKEN or PASSWORD variables) and no prompts.
@@ -100,6 +101,24 @@ public final class Git {
         } catch (GitException e) {
             return false;
         }
+    }
+
+    /** At most this many branch names are listed. */
+    static final int MAX_BRANCHES = 500;
+
+    /**
+     * The local branches ({@code for-each-ref --format=%(refname:short) refs/heads}), only names that are safe to
+     * hand to git as a ref ({@link #safeRef}); empty outside a repository.
+     */
+    public List<String> branches() throws GitException {
+        Result r = run(List.of("for-each-ref", "--format=%(refname:short)", "refs/heads"));
+        List<String> out = new ArrayList<>();
+        if (r.code() != 0) return out;
+        for (String line : r.out().split("\\R")) {
+            String b = line.strip();
+            if (safeRef(b) && out.size() < MAX_BRANCHES) out.add(b);
+        }
+        return out;
     }
 
     /** {@code worktree prune}: forgets copies whose folder is gone. */

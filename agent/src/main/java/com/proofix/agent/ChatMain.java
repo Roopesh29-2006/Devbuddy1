@@ -220,6 +220,17 @@ public final class ChatMain {
                         + (options.ui().port() == 0 ? "" : ":" + options.ui().port()) + " (" + x.getClass().getSimpleName() + ")");
                 return USAGE_ERROR;
             }
+            if (options.app() != null) { // "Test a fix": the proof's preset git commands, its folder and its safety
+                com.proofix.agent.proof.Git git = new com.proofix.agent.proof.Git(e.folder(),
+                        e.paths().root().resolve("worktrees").resolve(".no-hooks"), e.app().environment().get());
+                page.branches(() -> {
+                    try {
+                        return git.branches();
+                    } catch (com.proofix.agent.proof.Git.GitException x) {
+                        return java.util.List.of();
+                    }
+                });
+            }
             // the one line that carries the token: printed here only, never saved or logged
             out.println("DevBuddy page: " + page.server().link() + " (opened in your browser)");
             out.flush();
@@ -307,8 +318,17 @@ public final class ChatMain {
             if (page != null) {
                 out.println("Ask your questions in the page. End the chat there, or press Ctrl+C here.");
                 while (true) {
-                    String q = page.input().take();
-                    if (q == null) break;
+                    com.proofix.agent.ui.UiInput.Input in = page.input().take();
+                    if (in == null) break;
+                    if (in.isProof()) {
+                        out.println("Testing a fix from the page...");
+                        out.flush();
+                        session.proveFromPage(in.proveRef(), in.provePage());
+                        out.println("Done in the page.");
+                        out.flush();
+                        continue;
+                    }
+                    String q = in.question();
                     out.println("Working on your question...");
                     out.flush();
                     ChatSession.Outcome outcome = session.ask(q);

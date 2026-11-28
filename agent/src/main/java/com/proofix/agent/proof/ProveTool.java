@@ -69,6 +69,12 @@ public final class ProveTool extends AgentTool {
     private final PrintStream out;
     private final Setup setup;
     private boolean restoreFailed;
+    private volatile com.proofix.agent.ui.UiEvents events;
+
+    /** The DevBuddy page (or null): told when a proof's copies exist, so it can name the two flows. */
+    public void events(com.proofix.agent.ui.UiEvents e) {
+        this.events = e;
+    }
 
     /** {@code app}, {@code pool} and {@code setup} are null when DevBuddy did not start the app. */
     public ProveTool(StepUps stepUps, Budget budget, Approver approver, StepUpTool stepUp, AppController app, Settings.Pool pool,
@@ -195,6 +201,14 @@ public final class ProveTool extends AgentTool {
             setup.addHook().accept(hook);
             out.println(PREFIX + "made two copies of your code (" + Path.of("worktrees", setup.chatId() + "-before") + " and -after in "
                     + "the DevBuddy data folder).");
+            if (events != null) {
+                Map<String, Object> start = new LinkedHashMap<>();
+                start.put("page", page.toString());
+                start.put("what", what);
+                start.put("before", plan.beforeShort());
+                start.put("after", plan.afterShort());
+                events.emit("proofStart", start);
+            }
 
             if (setup.tests() != null) {
                 Duration limit = setup.tests().limit();

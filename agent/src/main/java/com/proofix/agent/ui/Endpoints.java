@@ -15,7 +15,10 @@ import java.util.Map;
  * <ul>
  *   <li>{@code GET /events?after=<seq>}: Server-Sent Events, every event after that sequence number (0 or
  *       none: all of them, so a reload or reconnect loses nothing), then new ones as they come;</li>
- *   <li>{@code POST /ask {text}}, {@code POST /approve {id, yes}}, {@code POST /exit}.</li>
+ *   <li>{@code POST /ask {text}}, {@code POST /approve {id, yes}}, {@code POST /exit};</li>
+ *   <li>{@code POST /prove {ref, page?}}: a proof of a branch or commit, run by the chat through prove_fix's own
+ *       approval (only a plain branch or commit name is taken);</li>
+ *   <li>{@code GET /branches}: the local branch names (one preset git command, the proof's safety).</li>
  * </ul>
  */
 public final class Endpoints {
@@ -24,7 +27,38 @@ public final class Endpoints {
     static final long KEEP_ALIVE_MS = 15_000;
     private static final ObjectMapper JSON = new ObjectMapper();
 
-    public static void register(UiServer server, Events events, UiInput input, UiApprover approver) {
+    public static void register(UiServer server, Events events, UiInput input, UiApprover approver,
+                                java.util.function.Supplier<List<String>> branches) {
+        server.endpoint("/branches", x -> {
+            if (!x.getRequestMethod().equals("GET")) {
+                UiServer.send(x, 405, "text/plain; charset=utf-8", "method not allowed");
+                return;
+            }
+            List<String> b;
+            try {
+                b = branches.get();
+            } catch (RuntimeException e) {
+                b = List.of();
+            }
+            UiServer.json(x, 200, Map.of("branches", b));
+        });
+        server.endpoint("/prove", x -> {
+            JsonNode b = post(x);
+            if (b == null) return;
+            String ref = b.path("ref").isTextual() ? b.path("ref").asText().strip() : null;
+            String page = b.path("page").isTextual() ? b.path("page").asText() : null;
+            if (input.ended()) {
+                UiServer.json(x, 409, Map.of("accepted", false, "why", "the chat has ended"));
+            } else if (!com.proofix.agent.proof.Git.safeRef(ref)) {
+                UiServer.json(x, 400, Map.of("accepted", false, "why", "give a branch or commit name, like fix/my-change"));
+            } else if (page != null && page.length() > 200) {
+                UiServer.json(x, 400, Map.of("accepted", false, "why", "the page is too long"));
+            } else if (!input.prove(ref, page)) {
+                UiServer.json(x, 409, Map.of("accepted", false, "why", "the chat has ended"));
+            } else {
+                UiServer.json(x, 202, Map.of("accepted", true));
+            }
+        });
         server.endpoint("/events", x -> {
             if (!x.getRequestMethod().equals("GET")) {
                 UiServer.send(x, 405, "text/plain; charset=utf-8", "method not allowed");

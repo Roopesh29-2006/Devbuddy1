@@ -43,9 +43,45 @@
     const empty = $("chat-empty");
     if (empty) empty.textContent = "Ask about a page, for example: Can " + example + " handle 100 users?";
     $("ask-text").placeholder = "Ask about a page, for example: Can " + example + " handle 100 users?";
+    if (e.appStarted) {
+      fixEnabled(true, "");
+      loadBranches();
+    } else {
+      fixEnabled(false, "Proving a fix needs --app-start: DevBuddy starts each copy of your app itself.");
+    }
   });
 
   DB.on("budget", e => setBudget(e.testsLeft, e.tests));
+
+  async function loadBranches() {
+    const select = $("fix-branch");
+    try {
+      const r = await DB.get("/branches");
+      for (const b of r.branches || []) {
+        const o = document.createElement("option");
+        o.value = b;
+        o.textContent = b;
+        select.appendChild(o);
+      }
+    } catch (err) {
+      // no list: the text field still works
+    }
+  }
+
+  function fixEnabled(on, why) {
+    for (const id of ["fix-branch", "fix-ref", "fix-send"]) $(id).disabled = !on;
+    $("fix-form").title = on ? "" : why;
+  }
+
+  async function prove() {
+    const ref = $("fix-ref").value.trim() || $("fix-branch").value;
+    if (!ref || DB.isEnded()) return;
+    $("fix-send").disabled = true;
+    const r = await DB.post("/prove", { ref: ref });
+    $("fix-send").disabled = DB.isEnded();
+    if (r.status === 202) $("fix-ref").value = "";
+    else add(el("div", "error", (r.json && r.json.why) || "The proof was not started."));
+  }
 
   DB.on("connection", e => {
     const dot = $("conn-dot");
@@ -106,6 +142,7 @@
     add(el("div", "notice", e.text || "The chat has ended."));
     $("ask-text").disabled = true;
     $("ask-send").disabled = true;
+    fixEnabled(false, "The chat has ended.");
     $("end-chat").disabled = true;
   });
 
@@ -132,6 +169,8 @@
   document.addEventListener("DOMContentLoaded", () => {
     log = $("chat-log");
     $("ask-form").addEventListener("submit", ev => { ev.preventDefault(); send(); });
+    $("fix-form").addEventListener("submit", ev => { ev.preventDefault(); prove(); });
+    fixEnabled(false, "");
     $("ask-text").addEventListener("keydown", ev => {
       if (ev.key === "Enter" && !ev.shiftKey) { ev.preventDefault(); send(); }
     });

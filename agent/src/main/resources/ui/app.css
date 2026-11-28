@@ -199,3 +199,32 @@ a { color: var(--accent); }
 .flow-num { font: 11px var(--mono); font-variant-numeric: tabular-nums; }
 .flow-note { margin-top: var(--s1); }
 .flow-sub { font: 11px var(--font); }
+
+/* "Test a fix" */
+.fix { display: flex; gap: var(--s2); padding: 0 var(--s4) var(--s3); }
+.fix > * { align-self: center; }
+.fix-label { font-size: 12px; font-weight: 600; color: var(--text-2); white-space: nowrap; }
+.fix select, .fix input {
+  font: 13px var(--font);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--panel);
+  padding: var(--s1) var(--s2);
+  min-width: 0;
+  flex: 1;
+}
+
+/* experiment and proof cards */
+.card .panel-body { display: flex; flex-direction: column; gap: var(--s1); }
+.card-result { font-weight: 600; }
+.card-result-row { display: flex; gap: var(--s3); }
+.card-result-row > * { align-self: baseline; }
+.card-what { font-weight: 600; }
+.card-badge { font-size: 12px; font-weight: 600; padding: 0 var(--s2); border: 1px solid var(--border); color: var(--text); }
+.card-badge.good { background: var(--good-bg); border-color: var(--good); }
+.card-badge.bad { background: var(--bad-bg); border-color: var(--bad); }
+.card-badge.warn { background: var(--warn-bg); border-color: var(--warn); }
+.card-warning { color: var(--bad); }
+.card-bar-label { font: 12px var(--font); }
+.card-bar-num { font: 12px var(--mono); font-variant-numeric: tabular-nums; }
