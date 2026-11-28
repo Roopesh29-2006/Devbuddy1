@@ -97,7 +97,7 @@ class ProveToolTest {
         out = new ByteArrayOutputStream();
         ps = new PrintStream(out, true, StandardCharsets.UTF_8);
         app = new AppController(new AppController.Config(List.of("run-app", "-PoolSize", "{pool_size}", "-Db", "h2"),
-                fake.baseUrl() + "/", null, Duration.ofSeconds(60), tmp.resolve("data").resolve("apps").resolve("c-app.log")),
+                fake.baseUrl() + "/", "demo data:", Duration.ofSeconds(60), tmp.resolve("data").resolve("apps").resolve("c-app.log")),
                 Map.of("PATH", "/bin"), fake, clock, clock::advance, ps);
         executor = new ScriptedExecutor(clock, users -> {
             boolean before = (executor.calls() - firstProofCall) % 2 == 0;
@@ -312,5 +312,16 @@ class ProveToolTest {
         String id = repo.git("rev-parse", "fix/faster").strip();
         Map<String, Object> r = prove(tool(true, false, true), id.substring(0, 9));
         assertEquals("commit " + id.substring(0, 7), r.get("what"));
+    }
+
+    @Test
+    void copiesThatAnswerBeforeTheyAreReadyAreStillProven() {
+        // the 28 Nov real run: each copy answers HTTP (404, empty) while it seeds, then prints its ready line;
+        // the shared app log already holds the earlier start's ready line
+        fake.seedsLate = n -> n == 3; // "after": the earlier start's ready line is already in the log
+        Map<String, Object> r = prove(tool(true, false, true), "fix/faster");
+        assertEquals("PROVEN", r.get("result"), r.toString());
+        assertEquals(true, r.get("answersSame"), r.toString());
+        assertEquals("2xx", ((Map<?, ?>) r.get("answersAfter")).get("status"), "no answer from the seeding window");
     }
 }

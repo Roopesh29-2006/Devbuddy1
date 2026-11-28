@@ -45,6 +45,16 @@ public final class FakeApp implements AppProcess.Launcher {
     public IntPredicate stopFails = n -> false;
     /** Start number -> what every request answers (200), for example JSON for the answer check. */
     public java.util.function.IntFunction<String> answer = n -> "ok";
+    /**
+     * Start number -> the app answers HTTP before it is ready, like an app that seeds its data after its
+     * server is up: its first {@link #SEEDING_ANSWERS} requests get 404 with an empty body, and its ready line
+     * is printed only after them.
+     */
+    public IntPredicate seedsLate = n -> false;
+    public static final int SEEDING_ANSWERS = 2;
+    /** Start number -> the app answers this status instead of 200 (with an empty body for 4xx and 5xx). */
+    public java.util.function.IntUnaryOperator status = n -> 200;
+
     /** Start number -> the launch itself throws. */
     public IntPredicate launchFails = n -> false;
     private Running current;
@@ -83,15 +93,26 @@ public final class FakeApp implements AppProcess.Launcher {
         Running r = new Running(n);
         if (!exitsAtStart.test(n)) {
             r.server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), port), 0);
+            java.util.concurrent.atomic.AtomicInteger seen = new java.util.concurrent.atomic.AtomicInteger();
             r.server.createContext("/", x -> {
                 x.getRequestBody().readAllBytes();
-                byte[] b = answer.apply(n).getBytes(StandardCharsets.UTF_8);
-                x.sendResponseHeaders(200, b.length);
-                x.getResponseBody().write(b);
+                int k = seen.incrementAndGet();
+                if (seedsLate.test(n) && k <= SEEDING_ANSWERS) { // still seeding: nothing there yet
+                    if (k == SEEDING_ANSWERS && !neverPrintsReady.test(n)) {
+                        Files.writeString(log, readyLine + "\n", StandardCharsets.UTF_8, StandardOpenOption.APPEND);
+                    }
+                    x.sendResponseHeaders(404, -1);
+                    x.close();
+                    return;
+                }
+                int st = status.applyAsInt(n);
+                byte[] b = st >= 400 ? new byte[0] : answer.apply(n).getBytes(StandardCharsets.UTF_8);
+                x.sendResponseHeaders(st, b.length == 0 ? -1 : b.length);
+                if (b.length > 0) x.getResponseBody().write(b);
                 x.close();
             });
             r.server.start();
-            if (!neverPrintsReady.test(n)) {
+            if (!neverPrintsReady.test(n) && !seedsLate.test(n)) {
                 Files.writeString(log, readyLine + "\n", StandardCharsets.UTF_8, StandardOpenOption.APPEND);
             }
         }
