@@ -304,7 +304,7 @@ class ProveToolTest {
         afterErrors = 7;
         Map<String, Object> r = prove(tool(false, false, true), "fix/faster");
         assertEquals("BROKE SOMETHING", r.get("result"));
-        assertTrue(r.get("broke").toString().contains("after had 7 errors at 10 users, where before had none"), r.toString());
+        assertTrue(r.get("broke").toString().contains("after had 7 errors (5xx 7) at 10 users, where before had none"), r.toString());
     }
 
     @Test

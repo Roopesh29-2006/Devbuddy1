@@ -200,6 +200,7 @@ public final class StepUpTool extends AgentTool {
             m.put("avgMs", ms(l.load().latency().avgNanos()));
             m.put("p95Ms", ms(l.load().latency().p95Nanos()));
             m.put("errors", l.load().errors());
+            if (l.load().errors() > 0) m.put("errorsByClass", errorClasses(l.load().errorsByKind()));
             m.put("errorShare", Math.round(l.errorShare() * 10_000) / 10_000.0);
             m.put("rateLimited", l.load().rateLimited());
             m.put("runId", r.runIds().get(i));
@@ -296,13 +297,44 @@ public final class StepUpTool extends AgentTool {
         }
     }
 
-    /** "done: avg 305 ms, 0 errors" (+ ", 812 rate-limited"). */
+    /**
+     * The runner's error kinds ("404", "500", "timeout", "io-error") by class: "4xx", "5xx", "timeout",
+     * "io-error". Every answer that is not 2xx is an error (the runner's rule), except 429 and a 503 with
+     * Retry-After, which are rate-limited and never in here.
+     */
+    public static Map<String, Long> errorClasses(Map<String, Long> byKind) {
+        Map<String, Long> out = new java.util.TreeMap<>();
+        if (byKind == null) return out;
+        for (Map.Entry<String, Long> e : byKind.entrySet()) {
+            String k = e.getKey();
+            String c = k != null && k.matches("[1-5]\\d\\d") ? k.charAt(0) + "xx" : String.valueOf(k);
+            out.merge(c, e.getValue() == null ? 0L : e.getValue(), Long::sum);
+        }
+        return out;
+    }
+
+    /** "4xx 250, 5xx 3" (empty when there is nothing to split). */
+    public static String errorSplit(Map<?, ?> byClass) {
+        if (byClass == null || byClass.isEmpty()) return "";
+        StringBuilder s = new StringBuilder();
+        for (Map.Entry<?, ?> e : byClass.entrySet()) {
+            if (s.length() > 0) s.append(", ");
+            s.append(e.getKey()).append(' ').append(e.getValue());
+        }
+        return s.toString();
+    }
+
+    /** "done: avg 305 ms, 0 errors", "done: avg 12 ms, 250 errors (4xx 250)" (+ ", 812 rate-limited"). */
     static String line(StepUp.Level l) {
         if (l.load().requests() == 0) return "done: no request finished";
         if (l.allRateLimited()) return "done: every request was rate-limited (" + l.load().rateLimited() + ")";
         LatencyStats lat = l.load().latency();
         StringBuilder s = new StringBuilder("done: avg ").append(PlainSummary.time(lat.avgNanos())).append(", ")
                 .append(l.load().errors()).append(l.load().errors() == 1 ? " error" : " errors");
+        if (l.load().errors() > 0) {
+            String split = errorSplit(errorClasses(l.load().errorsByKind()));
+            if (!split.isEmpty()) s.append(" (").append(split).append(')');
+        }
         if (l.load().rateLimited() > 0) s.append(", ").append(l.load().rateLimited()).append(" rate-limited");
         return s.toString();
     }

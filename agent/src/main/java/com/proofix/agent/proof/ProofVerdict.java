@@ -1,6 +1,7 @@
 package com.proofix.agent.proof;
 
 import com.proofix.agent.Thresholds;
+import com.proofix.agent.tools.StepUpTool;
 import com.proofix.agent.verdict.Verdict;
 
 import java.time.Duration;
@@ -87,7 +88,9 @@ public final class ProofVerdict {
             long be = num(b.get(u).get("errors"));
             long ae = num(a.get(u).get("errors"));
             if (be == 0 && ae > 0) {
-                broke.add("after had " + ae + (ae == 1 ? " error" : " errors") + " at " + u + " users, where before had none");
+                String split = a.get(u).get("errorsByClass") instanceof Map<?, ?> m ? StepUpTool.errorSplit(m) : "";
+                broke.add("after had " + ae + (ae == 1 ? " error" : " errors") + (split.isEmpty() ? "" : " (" + split + ")") + " at "
+                        + u + " users, where before had none");
             }
             if (Verdict.meets(b.get(u), in.targetP95Ms()) != null && Verdict.meets(a.get(u), in.targetP95Ms()) != null) users = u;
         }
