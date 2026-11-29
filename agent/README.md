@@ -1,4 +1,4 @@
-# DevBuddy agent — `chat` (Builds 2B-2a, 2B-2b-1, 2B-2b-2, 2B-2b-3, 2B-3, 2B-4)
+# DevBuddy agent — `chat` (Builds 2B-2a, 2B-2b-1, 2B-2b-2, 2B-2b-3, 2B-3, 2B-4, 2B-4b)
 
 Ask a question about your app in plain words ("Can checkout handle 100 shoppers?") and DevBuddy
 answers with measured numbers. It reads the code map and saved test runs freely, asks you before
@@ -266,7 +266,7 @@ line; no branch yet: commit the fix on a branch first.
 PROVEN, 7 any other result (also a refusal or a stop), 6 when the current code's copy does not start,
 and the usual codes for usage, map and store errors.
 
-## The DevBuddy page (`chat --ui`) (2B-4)
+## The DevBuddy page (`chat --ui`) (2B-4, 2B-4b)
 
 The same chat, in your browser, on your own machine: add `--ui` to any chat command (with every chat
 option; not with `--prove`, `--list` or `--check`). The page only **shows** what DevBuddy's code
@@ -296,7 +296,9 @@ tab gets the whole chat again.
 **Events** (`GET /events`, Server-Sent Events read with `fetch` so the token can go in a header; kept in
 memory for the chat, so `?after=<seq>` replays what a page missed): `config`, `user`, `agent` (as shown
 after the reply guard, with `notChecked`), `approval` (id, kind test / experiment / proof, the exact
-question), `answered`, `line` (the tools' progress lines), `progress` (a level warming up or running),
+question), `answered`, `line` (the tools' progress lines; during a run with its `group`, and a running
+level's line with a `key` and `live`), `steps` (a run's summary line), `busy` (working or idle, and the
+status line), `progress` (a level warming up or running),
 `level` (a finished level's numbers), `flow`, `verdict`, `target`, `budget`, `report` (the same sections
 and lines the console prints, built from one structure), `experiment`, `proof`, `proofStart`, `notice`,
 `error` (a plain line, never a stack trace), `ended`.
@@ -305,12 +307,27 @@ and lines the console prints, built from one structure), `experiment`, `proof`, 
 counts, a second is ignored; in page mode approvals come only from the page, the console is never
 asked); `/prove {ref}` ("Test a fix": `prove_fix` called in code, through the same approval, saved and
 logged like a model's call, on the page of the chat's latest step-up); `/exit`. `GET /branches` lists
-your local branches with one more preset git command (`for-each-ref --format=%(refname:short)
-refs/heads`), with the proof's safety (hooks off, filtered environment, only names the ref check takes).
+your local branches, newest commit first, without the current one (the proof's before), at most 10,
+with one more preset git command (`for-each-ref --sort=-committerdate --format=%(HEAD)
+%(refname:short) refs/heads`) and the proof's safety (hooks off, filtered environment, only names the
+ref check takes).
+
+**One thing at a time.** From an accepted question or "Test a fix" until DevBuddy is done with it (the
+answer is in, the test, experiment or proof has finished, no approval is waiting), it is busy: `/ask`
+and `/prove` answer 409 with a plain reason ("DevBuddy is still working on your last request; wait
+until it is done"), so a second click starts nothing even if the page were wrong. `/approve` and
+`/exit` always work. The page disables the input, Send, the branch list, the branch field and Prove,
+and shows a status line next to them, from the chat's own events: "Thinking...", "Testing 50
+users..." ("Experiment: testing 50 users...", "Proof: testing 50 users..."), "Proving fix/x...",
+"Waiting for your answer above". End chat is never disabled.
 
 **What the page shows.** A header bar (base URL, map, target, model, tests left, a live / reconnecting
 dot, End chat). Left: the chat, approval cards (Yes / No, or the Y / N keys; then "You said yes,
 15:02"), progress lines, the input (Enter sends) and "Test a fix" (a branch list and a free field).
+A run's progress (a test, an experiment, a proof) is grouped: the running level is one line updated in
+place ("Testing 50 users... 12 of 20 s"), then replaced by the console's own finished line; finished
+lines collapse under one summary line written by the code ("Load test of POST /a: 2 levels done (25,
+50 users)", "Proof of fix/x on POST /a: 7 steps, 4 levels done (...)") that opens to show them.
 Right: the verdict strip (the code's verdict line), the flow graph, the response-time chart (slowest 5%
 and average per level, the target as a dashed line, met / missed in green / red, the running level as
 an open point), the Experiment and Proof cards (before / after bars against the target; no bars when a
@@ -322,8 +339,14 @@ a muted monospace line under each claim).
   the traces saw, the connection pool, each observed database; "outside calls" and "not on the map"
   when the run has unmatched time of those kinds. At most 12 steps; the methods with the least time are
   grouped as "other steps".
-- Edges: the map's caller to callee, skipping callers the traces did not see; "x50" when a step is
-  called more than once per request. Methods that use an observed database reach it through the pool.
+- Edges: the map's caller to callee, skipping callers the traces did not see; "x50" (drawn with the
+  times sign) when a step is called more than once per request. Methods that use an observed database
+  reach it through the pool. The edge with the most calls per request (above one; `heaviest`, marked
+  by the code) is thicker, in the bad colour, its label 13 px bold.
+- Layout: columns of fixed-width boxes with a fixed gap, centred (no empty middle). When narrow the
+  gaps shrink, then the boxes, then the graph scrolls sideways: boxes never overlap. A step keeps its
+  place while it stays in its column; one that moves (the database once the pool is measured) takes the
+  lowest free row of its new column.
 - Colour by share of the request time: below 10% neutral, 10-40% amber, above 40% red
   (`Thresholds.FLOW_WARN_SHARE`, `FLOW_BAD_SHARE`); the share is always written in the step.
 - Dots: rate = the level's requests per second x calls per request; slower along longer calls (0.6 to
@@ -332,6 +355,11 @@ a muted monospace line under each claim).
   "waiting for the first level".
 - During a proof: the before and after flows, named by their commits, side by side when each half
   has room for its columns, otherwise one above the other.
+- While a level is being measured the dots stand still, the animation stops and "measuring..." shows
+  on the graph; they move again between levels. Measured on a 12-core laptop (headless Edge, a flow at
+  the 400-dot cap): the moving dots took 24-43% of one core in the browser, 1-2% without them or while
+  paused; next to a CPU-bound loopback load level they cost about 3% of its requests per second and 8%
+  on its slowest 5% (10-18% fewer requests in slower runs). So the page never slows the level it shows.
 - `prefers-reduced-motion`: no moving dots; thicker lines carry more calls.
 - Small print: "Drawn from measured traces (about 10% of requests sampled). Dots show rates, not
   individual users." (the run's real sample ratio).
@@ -340,7 +368,8 @@ a muted monospace line under each claim).
 the chart, bars and flow are drawn by our own SVG and canvas code. The design system lives in
 `app.css` only: the given colours, the system and monospace font stacks, a 4 px grid, 1 px borders,
 a shadow only on approval cards. `--muted` and `--warn` fail WCAG AA as text, so they are used only for
-dots, borders and fills. Below 1100 px wide the panes stack.
+dots, borders and fills. Every text is at least 13 px, the header bar included (`PageFilesTest` checks
+each font size). Below 1100 px wide the panes stack.
 
 **The running level, live.** About once a second while a level runs, the runner's load generator hands
 over its numbers so far (requests, errors, rate-limited answers, the average, and the slowest 5% from a
@@ -725,9 +754,13 @@ and `chat --check` runs the same check before its call.
   (a scripted chat driven over real HTTP by `ui.PageDriver`: the events in order, approvals only from
   the page, a second answer ignored, a reconnect replaying everything, the report event's lines equal to
   the console's), `UiProofChatTest` (Test a fix through the page's approval, the proof's flows and
-  card, the experiment card, `/branches`), `FlowBuilderTest` (nodes, edges, shares, bands, the caps and
-  the dot scale; the map-only flow) and `PageFilesTest` (nothing inline, no outside address, text never
-  becomes markup, the colours only in `app.css`).
+  card, the experiment card, `/branches` newest first without the current branch and at most 10, each
+  run's grouped progress), `FlowBuilderTest` (nodes, edges, shares, bands, the caps and the dot scale;
+  the heaviest edge; the map-only flow), `BusyTest` and `UiBusyChatTest` (409 for `/ask` and `/prove`
+  while thinking, during an approval and during a level; idle again after the answer; End chat while an
+  approval waits and while a test runs), `UiLinesTest` (groups, lines in place, the summary) and
+  `PageFilesTest` (nothing inline, no outside address, text never becomes markup, the colours only in
+  `app.css`, no text below 13 px).
 - `LastTryTest` replays the 27 Nov report sequence with synthetic ids (refused once, then the last
   try, an experiment present) and leaves out every optional field on the last try.
   `ReportFallbackChatTest` covers the nudge, the fallback block and an injected crash in
