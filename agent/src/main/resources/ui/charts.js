@@ -6,7 +6,7 @@
 const DBChart = (() => {
   const NS = "http://www.w3.org/2000/svg";
   const H = 220;
-  const PAD = { l: 52, r: 110, t: 24, b: 34 };
+  const PAD = { l: 56, r: 124, t: 26, b: 38 };
   let target = null;
   let session = null; // the step-up shown: its run session id
   let levels = [];    // finished levels of that session, in order
@@ -44,7 +44,8 @@ const DBChart = (() => {
     if (running && !xs.includes(running.users)) xs.push(running.users);
     const yTop = niceMax(Math.max(target || 0, running && running.p95Ms || 0, ...levels.map(l => l.p95Ms || 0),
       ...levels.map(l => l.avgMs || 0)) * 1.1);
-    const x = i => PAD.l + (xs.length === 1 ? (W - PAD.l - PAD.r) / 2 : i * (W - PAD.l - PAD.r) / (xs.length - 1));
+    const IN = 28; // the first and last points sit inside the plot, clear of the axis numbers and the target's label
+    const x = i => PAD.l + IN + (xs.length === 1 ? (W - PAD.l - PAD.r - 2 * IN) / 2 : i * (W - PAD.l - PAD.r - 2 * IN) / (xs.length - 1));
     const y = v => PAD.t + (H - PAD.t - PAD.b) * (1 - Math.min(v, yTop) / yTop);
     const svg = node("svg", { width: W, height: H, viewBox: "0 0 " + W + " " + H, role: "img",
       "aria-label": "Response time per level" });
@@ -54,9 +55,9 @@ const DBChart = (() => {
       svg.appendChild(node("line", { x1: PAD.l, x2: W - PAD.r, y1: y(v), y2: y(v), stroke: border, "stroke-width": 1 }));
       svg.appendChild(node("text", { x: PAD.l - 6, y: y(v) + 4, "text-anchor": "end", class: "chart-num", fill: text2 }, Math.round(v)));
     }
-    xs.forEach((u, i) => svg.appendChild(node("text", { x: x(i), y: H - PAD.b + 16, "text-anchor": "middle", class: "chart-num",
+    xs.forEach((u, i) => svg.appendChild(node("text", { x: x(i), y: H - PAD.b + 19, "text-anchor": "middle", class: "chart-num",
       fill: text2 }, u)));
-    svg.appendChild(node("text", { x: W - PAD.r + 28, y: H - PAD.b + 16, class: "chart-label", fill: text2 }, "users"));
+    svg.appendChild(node("text", { x: W - PAD.r + 28, y: H - PAD.b + 19, class: "chart-label", fill: text2 }, "users"));
     svg.appendChild(node("text", { x: PAD.l - 6, y: PAD.t - 10, "text-anchor": "end", class: "chart-label", fill: text2 }, "ms"));
     if (target) {
       svg.appendChild(node("line", { x1: PAD.l, x2: W - PAD.r, y1: y(target), y2: y(target), stroke: css("--target"),
