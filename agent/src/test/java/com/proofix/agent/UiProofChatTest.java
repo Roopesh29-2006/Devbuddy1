@@ -24,6 +24,7 @@ import java.util.Map;
 import java.util.TreeMap;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -88,7 +89,7 @@ class UiProofChatTest {
                 .call("submit_report", ProofChatTest.report(false))
                 .reply("The report is above.");
         try (PageDriver page = start(model)) {
-            assertEquals(List.of("fix/faster", "main"), branches(page));
+            assertEquals(List.of("fix/faster"), branches(page), "the current branch is the proof's before: not listed");
             page.ask("Can checkout handle 50 users within 500 ms?");
             page.approve(page.next("approval").get("id"), true);
             page.next("agent");
@@ -155,11 +156,21 @@ class UiProofChatTest {
     @Test
     void branchesUseOnePresetCommandAndTheRefSafety() throws Exception {
         TempRepo r = new TempRepo(tmp.resolve("b"));
-        r.write("a.txt", "a\n").commit("first");
-        r.git("branch", "fix/ok-1");
-        r.git("branch", "fix#odd"); // git allows it; a proof would not take it
+        List<String> commits = new ArrayList<>();
+        for (int day = 1; day <= 12; day++) {
+            r.write("a.txt", "day " + day + "\n");
+            commits.add(r.commitAt("day " + day, String.format("2026-01-%02dT12:00:00Z", day)));
+        }
+        // b/NN at day NN's commit, made in name order: the newest-first order is neither the names' nor the making's
+        for (int day = 1; day <= 11; day++) r.git("branch", String.format("b/%02d", day), commits.get(day - 1));
+        r.git("branch", "fix#odd", commits.get(11)); // git allows it; a proof would not take it
         Git git = new Git(r.dir, tmp.resolve("hooks"), new TreeMap<>(System.getenv()));
-        assertEquals(List.of("fix/ok-1", "main"), git.branches());
+        List<String> expected = new ArrayList<>();
+        for (int day = 11; day >= 2; day--) expected.add(String.format("b/%02d", day));
+        assertEquals(expected, git.branches(), "newest commit first, not main (current), not fix#odd, at most 10 (not b/01)");
+        r.git("checkout", "-q", "b/05");
+        assertFalse(git.branches().contains("b/05"), "whichever branch is current is left out");
+        assertTrue(git.branches().contains("main"));
         assertEquals(List.of(), new Git(java.nio.file.Files.createDirectories(tmp.resolve("plain")), tmp.resolve("hooks"),
                 new TreeMap<>(System.getenv())).branches(), "outside a repository: none");
     }

@@ -38,6 +38,21 @@ public final class TempRepo {
         return out;
     }
 
+    /** Commits everything with author and committer date {@code isoDate}; the new commit id. */
+    public String commitAt(String message, String isoDate) throws IOException, InterruptedException {
+        git("add", "-A");
+        List<String> w = new ArrayList<>(List.of("git", "-C", dir.toString(), "-c", "user.name=Test", "-c",
+                "user.email=test@example.invalid", "-c", "commit.gpgsign=false", "-c", "core.autocrlf=false",
+                "commit", "-q", "-m", message));
+        ProcessBuilder b = new ProcessBuilder(w).redirectErrorStream(true);
+        b.environment().put("GIT_AUTHOR_DATE", isoDate);
+        b.environment().put("GIT_COMMITTER_DATE", isoDate);
+        Process p = b.start();
+        String out = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+        if (p.waitFor() != 0) throw new IOException("git commit failed: " + out);
+        return head();
+    }
+
     public TempRepo write(String path, String text) throws IOException {
         Path f = dir.resolve(path);
         Files.createDirectories(f.getParent());
