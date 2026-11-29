@@ -341,6 +341,7 @@ public final class FlowBuilder {
             e.put("travelSeconds", travel);
             load += rate * travel;
         }
+        markHeaviest(edges);
         int dotScale = (int) Math.max(1, Math.ceil(load / Thresholds.FLOW_MAX_DOTS));
         Map<String, Object> f = new LinkedHashMap<>();
         f.put("page", page);
@@ -358,6 +359,23 @@ public final class FlowBuilder {
         f.put("nodes", nodes);
         f.put("edges", edges);
         return f;
+    }
+
+    /**
+     * The edge with the most calls per request gets {@code heaviest: true} (the page draws it thicker, in the bad
+     * colour, its times label larger): only when that is more than one call per request; the first of equals.
+     */
+    static void markHeaviest(List<Map<String, Object>> edges) {
+        Map<String, Object> top = null;
+        double most = 1;
+        for (Map<String, Object> e : edges) {
+            double c = e.get("callsPerRequest") instanceof Number n ? n.doubleValue() : 0;
+            if (c > most) {
+                most = c;
+                top = e;
+            }
+        }
+        if (top != null) top.put("heaviest", true);
     }
 
     /** The nearest ancestor of {@code m} on the map's call paths that the traces saw; the page when there is none. */
