@@ -18,7 +18,8 @@ public final class Page implements AutoCloseable {
 
     private final UiServer server;
     private final Events events = new Events();
-    private final UiInput input = new UiInput();
+    private final Busy busy = new Busy(events);
+    private final UiInput input = new UiInput(busy);
     private final UiApprover approver;
     private boolean closed;
 

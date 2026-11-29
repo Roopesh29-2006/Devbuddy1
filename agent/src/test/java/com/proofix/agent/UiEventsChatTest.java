@@ -169,6 +169,7 @@ class UiEventsChatTest {
         try (PageDriver page = start(new ScriptedLlm().reply("Hello.").reply("Again."))) {
             page.ask("hi");
             page.next("agent");
+            page.idle(); // the page sends the next question once DevBuddy is done with this one
             List<Map<String, Object>> firstTime = new ArrayList<>(page.seen);
             long lastSeen = ((Number) firstTime.get(firstTime.size() - 1).get("seq")).longValue();
             // a reloaded page and a reconnecting one, both connected while the chat still runs

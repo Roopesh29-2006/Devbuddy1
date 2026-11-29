@@ -122,6 +122,13 @@ public final class PageDriver implements AutoCloseable {
         throw new AssertionError("no " + type + " event; seen: " + types());
     }
 
+    /** Waits until DevBuddy is idle again (its busy event with busy false), as the page does before sending more. */
+    public void idle() throws Exception {
+        while (!Boolean.FALSE.equals(next("busy").get("busy"))) {
+            // a status line while it works
+        }
+    }
+
     /** Reads the rest of the stream (until the chat ended). */
     public void drain() throws Exception {
         next("ended");

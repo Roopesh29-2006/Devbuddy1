@@ -320,25 +320,29 @@ public final class ChatMain {
                 while (true) {
                     com.proofix.agent.ui.UiInput.Input in = page.input().take();
                     if (in == null) break;
-                    if (in.isProof()) {
-                        out.println("Testing a fix from the page...");
+                    try { // the page may send the next question or proof once this one is done
+                        if (in.isProof()) {
+                            out.println("Testing a fix from the page...");
+                            out.flush();
+                            session.proveFromPage(in.proveRef(), in.provePage());
+                            out.println("Done in the page.");
+                            out.flush();
+                            continue;
+                        }
+                        String q = in.question();
+                        out.println("Working on your question...");
                         out.flush();
-                        session.proveFromPage(in.proveRef(), in.provePage());
-                        out.println("Done in the page.");
+                        ChatSession.Outcome outcome = session.ask(q);
+                        if (outcome == ChatSession.Outcome.FAILED) {
+                            out.println(session.lastFailure().line() + ChatSession.savedSuffix(chat.id()));
+                            page.close(session.lastFailure().line() + ChatSession.savedSuffix(chat.id()));
+                            return session.lastFailure().exitCode();
+                        }
+                        out.println("Answered in the page.");
                         out.flush();
-                        continue;
+                    } finally {
+                        page.input().idle();
                     }
-                    String q = in.question();
-                    out.println("Working on your question...");
-                    out.flush();
-                    ChatSession.Outcome outcome = session.ask(q);
-                    if (outcome == ChatSession.Outcome.FAILED) {
-                        out.println(session.lastFailure().line() + ChatSession.savedSuffix(chat.id()));
-                        page.close(session.lastFailure().line() + ChatSession.savedSuffix(chat.id()));
-                        return session.lastFailure().exitCode();
-                    }
-                    out.println("Answered in the page.");
-                    out.flush();
                 }
                 out.println(saved);
                 page.close(saved);

@@ -113,6 +113,9 @@ body {
 .approval-keys { font-size: 12px; color: var(--text-2); }
 .approval-answer { font-size: 12px; color: var(--text-2); }
 
+.busy-status { display: none; padding: var(--s1) var(--s4) var(--s2); color: var(--text-2); }
+.busy-status.on { display: block; }
+.busy-status.on::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); margin-right: var(--s2); vertical-align: middle; }
 .ask { display: flex; gap: var(--s2); padding: var(--s3) var(--s4); border-top: 1px solid var(--border); }
 .ask > * { align-self: flex-end; }
 .ask textarea {

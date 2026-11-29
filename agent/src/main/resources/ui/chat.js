@@ -7,6 +7,10 @@
   const el = (tag, cls, text) => DB.el(tag, cls, text);
   let log;
   let open = new Map(); // approval id -> card, while it waits
+  let busy = false; // DevBuddy is working (its busy events): nothing new can be sent
+  let fixAllowed = false;
+  let fixWhy = "";
+  let sending = false;
 
   function scrollDown() {
     log.scrollTop = log.scrollHeight;
@@ -69,16 +73,38 @@
   }
 
   function fixEnabled(on, why) {
-    for (const id of ["fix-branch", "fix-ref", "fix-send"]) $(id).disabled = !on;
-    $("fix-form").title = on ? "" : why;
+    fixAllowed = on;
+    fixWhy = on ? "" : why;
+    controls();
   }
+
+  /** The input and "Test a fix" follow the chat: off while DevBuddy is busy or sending, and once it has ended. End chat stays. */
+  function controls() {
+    const ended = DB.isEnded();
+    const askOff = ended || busy || sending;
+    $("ask-text").disabled = askOff;
+    $("ask-send").disabled = askOff;
+    const fixOff = askOff || !fixAllowed;
+    for (const id of ["fix-branch", "fix-ref", "fix-send"]) $(id).disabled = fixOff;
+    $("fix-form").title = !fixAllowed ? fixWhy : "";
+  }
+
+  DB.on("busy", e => {
+    busy = e.busy === true;
+    const status = $("busy-status");
+    status.textContent = busy ? (e.text || "") : "";
+    status.classList.toggle("on", busy);
+    controls();
+  });
 
   async function prove() {
     const ref = $("fix-ref").value.trim() || $("fix-branch").value;
-    if (!ref || DB.isEnded()) return;
-    $("fix-send").disabled = true;
+    if (!ref || DB.isEnded() || busy || sending) return;
+    sending = true;
+    controls();
     const r = await DB.post("/prove", { ref: ref });
-    $("fix-send").disabled = DB.isEnded();
+    sending = false;
+    controls();
     if (r.status === 202) $("fix-ref").value = "";
     else add(el("div", "error", (r.json && r.json.why) || "The proof was not started."));
   }
@@ -140,8 +166,9 @@
     }
     open.clear();
     add(el("div", "notice", e.text || "The chat has ended."));
-    $("ask-text").disabled = true;
-    $("ask-send").disabled = true;
+    busy = false;
+    $("busy-status").textContent = "";
+    $("busy-status").classList.remove("on");
     fixEnabled(false, "The chat has ended.");
     $("end-chat").disabled = true;
   });
@@ -158,10 +185,12 @@
   async function send() {
     const box = $("ask-text");
     const text = box.value.trim();
-    if (!text || DB.isEnded()) return;
-    $("ask-send").disabled = true;
+    if (!text || DB.isEnded() || busy || sending) return;
+    sending = true;
+    controls();
     const r = await DB.post("/ask", { text: text });
-    $("ask-send").disabled = DB.isEnded();
+    sending = false;
+    controls();
     if (r.status === 202) box.value = "";
     else add(el("div", "error", (r.json && r.json.why) || "The question was not sent."));
   }

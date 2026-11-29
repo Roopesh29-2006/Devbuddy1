@@ -92,6 +92,7 @@ class UiProofChatTest {
             page.ask("Can checkout handle 50 users within 500 ms?");
             page.approve(page.next("approval").get("id"), true);
             page.next("agent");
+            page.idle(); // the page sends a proof only once DevBuddy is done with the question
             assertEquals(202, page.post("/prove", Map.of("ref", "fix/faster")).statusCode());
             assertEquals("Test my fix on fix/faster for POST /checkout (from the page)", page.next("user").get("text"));
             Map<String, Object> approval = page.next("approval");
