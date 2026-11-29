@@ -6,11 +6,17 @@
 
 const DBFlow = (() => {
   const NS = "http://www.w3.org/2000/svg";
-  const BOX_W = 168, BOX_H = 58, ROW_H = 78, PAD = 16;
-  const PAIR_MIN_BOX = 120; // the narrowest readable box when a proof's flows sit side by side
+  const BOX_W = 168, BOX_H = 64, ROW_H = 88, PAD = 16;
+  const GAP = 56, MIN_GAP = 44; // between columns: room for an edge and its times label
+  const MIN_BOX = 100; // the narrowest readable box; below it the graph scrolls sideways instead of overlapping
+  const CHAR_W = 7.6; // about one character at 13px
   const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   const views = new Map(); // "main", "before", "after" -> view
   let mode = "main";
+  // While a level is being measured the dots stand still and the animation loop stops (no CPU taken from the
+  // load test on the same machine); "measuring..." shows on the graph. They move again between levels.
+  let measuring = false;
+  let looping = false;
   let names = { before: "before", after: "after" };
 
   function css(name) {
@@ -31,7 +37,7 @@ const DBFlow = (() => {
   }
 
   function times(calls) {
-    return typeof calls === "number" && calls > 1 ? "x" + (Math.round(calls * 10) / 10) : "";
+    return typeof calls === "number" && calls > 1 ? String.fromCharCode(0xd7) + (Math.round(calls * 10) / 10) : "";
   }
 
   function viewKey(tag) {
@@ -54,19 +60,30 @@ const DBFlow = (() => {
     box.appendChild(head);
     box.appendChild(stage);
     box.appendChild(note);
-    const v = { key, box, title, label, stage, canvas, note, slots: new Map(), rows: new Map(), flow: null, geom: [], dots: [], spawn: new Map(), last: 0 };
+    const v = { key, box, title, label, stage, canvas, note, slots: new Map(), flow: null, geom: [], dots: [], spawn: new Map(), last: 0 };
     views.set(key, v);
     return v;
   }
 
-  function place(v, n) { // the node's slot: given once, kept after
-    if (!v.slots.has(n.id)) {
-      const col = typeof n.col === "number" ? n.col : 1;
-      const used = v.rows.get(col) || 0;
-      v.slots.set(n.id, { col: col, row: used });
-      v.rows.set(col, used + 1);
+  /**
+   * Every node of the flow gets its slot: a node keeps the one it had while it stays in the same column; a node
+   * that is new or changed column takes the lowest free row of its column. Nodes no longer in the flow free theirs,
+   * so two boxes never share a place and no empty row is left behind.
+   */
+  function placeAll(v, nodes) {
+    const ids = new Set(nodes.map(n => n.id));
+    for (const id of Array.from(v.slots.keys())) if (!ids.has(id)) v.slots.delete(id);
+    const want = n => (typeof n.col === "number" ? n.col : 1);
+    for (const n of nodes) if (v.slots.has(n.id) && v.slots.get(n.id).col !== want(n)) v.slots.delete(n.id);
+    const taken = new Set(Array.from(v.slots.values()).map(s => s.col + ":" + s.row));
+    for (const n of nodes) {
+      if (v.slots.has(n.id)) continue;
+      const col = want(n);
+      let row = 0;
+      while (taken.has(col + ":" + row)) row++;
+      taken.add(col + ":" + row);
+      v.slots.set(n.id, { col: col, row: row });
     }
-    return v.slots.get(n.id);
   }
 
   function layoutRoot() {
@@ -102,7 +119,7 @@ const DBFlow = (() => {
       if (v && v.flow) cols = Math.max(cols, ...v.flow.nodes.map(n => (typeof n.col === "number" ? n.col : 1) + 1));
     }
     const half = (root.clientWidth - 12) / 2;
-    return half >= 2 * PAD + cols * (PAIR_MIN_BOX + 30) - 30;
+    return half >= 2 * PAD + cols * (MIN_BOX + MIN_GAP) - MIN_GAP;
   }
 
   function drawShown() {
@@ -117,20 +134,27 @@ const DBFlow = (() => {
     v.label.textContent = f.label || "";
     const stage = v.stage;
     stage.textContent = "";
-    const width = Math.max(360, stage.clientWidth || (v.box.clientWidth - 2) || 640);
-    const cols = Math.max(1, ...f.nodes.map(n => place(v, n).col + 1));
-    const GAP = 30; // room between columns for the edges and their labels
-    const colW = (width - 2 * PAD + GAP) / cols;
-    const boxW = Math.max(84, Math.min(BOX_W, colW - GAP));
-    const chars = Math.max(6, Math.floor((boxW - 14) / 6.6)); // what fits of a name at 12px
-    const rowsUsed = Math.max(1, ...Array.from(v.rows.values()));
+    const avail = Math.max(320, stage.clientWidth || (v.box.clientWidth - 2) || 640);
+    placeAll(v, f.nodes);
+    const cols = Math.max(1, ...f.nodes.map(n => v.slots.get(n.id).col + 1));
+    // packed: fixed gaps, boxes no wider than BOX_W, the whole graph centred; never narrower than MIN_BOX
+    // narrow: the gaps shrink first (to MIN_GAP), then the boxes (to MIN_BOX), then the graph scrolls
+    const fit = gap => Math.floor((avail - 2 * PAD - (cols - 1) * gap) / cols);
+    const gap = fit(GAP) >= BOX_W ? GAP : Math.max(MIN_GAP, Math.min(GAP, Math.floor((avail - 2 * PAD - cols * BOX_W) / Math.max(1, cols - 1))));
+    const boxW = Math.max(MIN_BOX, Math.min(BOX_W, fit(gap)));
+    const colW = boxW + gap;
+    const graphW = 2 * PAD + cols * boxW + (cols - 1) * gap;
+    const width = Math.max(avail, graphW);
+    const left = Math.floor((width - graphW) / 2);
+    const chars = Math.max(6, Math.floor((boxW - 16) / CHAR_W)); // what fits of a name at 13px
+    const rowsUsed = Math.max(1, ...Array.from(v.slots.values()).map(sl => sl.row + 1));
     const height = PAD * 2 + rowsUsed * ROW_H - (ROW_H - BOX_H);
     const svg = svgNode("svg", { width: width, height: height, viewBox: "0 0 " + width + " " + height, role: "img",
       "aria-label": "Request flow of " + f.page });
     const pos = new Map();
     for (const n of f.nodes) {
-      const s = place(v, n);
-      pos.set(n.id, { x: PAD + s.col * colW, y: PAD + s.row * ROW_H, w: boxW, h: BOX_H });
+      const s = v.slots.get(n.id);
+      pos.set(n.id, { x: left + PAD + s.col * colW, y: PAD + s.row * ROW_H, w: boxW, h: BOX_H });
     }
     const text = css("--text"), text2 = css("--text-2"), border = css("--border");
     const maxRate = Math.max(1, ...f.edges.map(e => e.rate || 0));
@@ -141,12 +165,14 @@ const DBFlow = (() => {
       const x1 = a.x + a.w, y1 = a.y + a.h / 2, x2 = b.x, y2 = b.y + b.h / 2;
       const dx = Math.max(24, (x2 - x1) / 2);
       const d = "M" + x1 + " " + y1 + " C" + (x1 + dx) + " " + y1 + " " + (x2 - dx) + " " + y2 + " " + x2 + " " + y2;
-      const thick = f.measured && reduced ? 1 + 6 * (e.rate || 0) / maxRate : 1.25;
-      svg.appendChild(svgNode("path", { d: d, fill: "none", stroke: f.measured ? text2 : border, "stroke-width": thick,
+      const heavy = f.measured && e.heaviest === true; // DevBuddy's mark: the most calls per request
+      const thick = (f.measured && reduced ? 1 + 6 * (e.rate || 0) / maxRate : 1.25) + (heavy ? 2.5 : 0);
+      svg.appendChild(svgNode("path", { d: d, fill: "none", stroke: heavy ? css("--bad") : f.measured ? text2 : border, "stroke-width": thick,
         "stroke-dasharray": f.measured ? "" : "4 3" }));
       const label = times(e.callsPerRequest);
       if (label) {
-        svg.appendChild(svgNode("text", { x: x2 - 4, y: y2 - 6, "text-anchor": "end", class: "flow-num", fill: text }, label));
+        svg.appendChild(svgNode("text", { x: x2 - 6, y: y2 - 8, "text-anchor": "end", class: heavy ? "flow-num flow-heavy" : "flow-num",
+          fill: heavy ? css("--bad") : text }, label));
       }
       v.geom.push({ edge: e, p: [x1, y1, x1 + dx, y1, x2 - dx, y2, x2, y2] });
     }
@@ -165,13 +191,13 @@ const DBFlow = (() => {
       const first = dot > 0 ? n.name.substring(dot + 1) : n.kind === "pool" ? "pool" : n.name;
       const second = dot > 0 ? n.name.substring(0, dot) : n.kind === "pool" && n.size ? n.size + " connections"
         : n.kind === "page" ? "the page" : "";
-      g.appendChild(svgNode("text", { x: p.x + 8, y: p.y + 17, class: "flow-name", fill: f.measured ? text : text2 }, fit(first, chars)));
-      if (second) g.appendChild(svgNode("text", { x: p.x + 8, y: p.y + 32, class: "flow-sub", fill: text2 }, fit(second, chars + 2)));
+      g.appendChild(svgNode("text", { x: p.x + 8, y: p.y + 19, class: "flow-name", fill: f.measured ? text : text2 }, fit(first, chars)));
+      if (second) g.appendChild(svgNode("text", { x: p.x + 8, y: p.y + 37, class: "flow-sub", fill: text2 }, fit(second, chars + 1)));
       if (f.measured) {
         let line = n.kind === "pool" ? "wait " + pct(n.waitShare) : pct(n.share);
         if (n.kind === "database" && typeof n.callsPerRequest === "number") line = Math.round(n.callsPerRequest) + " calls, " + line;
         if (line.length > chars) line = line.replace(" of time", "");
-        g.appendChild(svgNode("text", { x: p.x + 8, y: p.y + 49, class: "flow-num", fill: band === "bad" ? css("--bad") : text2 }, line));
+        g.appendChild(svgNode("text", { x: p.x + 8, y: p.y + 56, class: "flow-num", fill: band === "bad" ? css("--bad") : text2 }, line));
         if (n.kind === "pool") { // a queue that fills by the wait share, under the box's text
           const slots = 10, filled = Math.round(Math.min(1, n.waitShare || 0) * slots);
           for (let i = 0; i < slots; i++) {
@@ -186,6 +212,11 @@ const DBFlow = (() => {
     v.canvas.width = width;
     v.canvas.height = height;
     stage.appendChild(v.canvas);
+    if (f.measured && !reduced) {
+      const m = DB.el("span", "flow-measuring", "measuring...");
+      m.hidden = !measuring;
+      stage.appendChild(m);
+    }
     if (f.measured) {
       const sample = typeof f.sampleRatio === "number" ? Math.round(f.sampleRatio * 100) + "%" : "a share";
       v.note.textContent = "Drawn from measured traces (about " + sample + " of requests sampled). Dots show rates, not individual users."
@@ -228,8 +259,25 @@ const DBFlow = (() => {
         ctx.fill();
       }
     }
+    if (measuring) { looping = false; return; } // the last frame stays; nothing runs until the level is done
     requestAnimationFrame(tick);
   }
+
+  function setMeasuring(on) {
+    if (reduced || on === measuring) return;
+    measuring = on;
+    for (const v of views.values()) {
+      v.last = 0; // no jump when the dots move again
+      const m = v.stage.querySelector(".flow-measuring");
+      if (m) m.hidden = !on;
+    }
+    if (!on && !looping) { looping = true; requestAnimationFrame(tick); }
+  }
+
+  DB.on("progress", e => { if (e.state === "running" || e.state === "live") setMeasuring(true); });
+  DB.on("level", () => setMeasuring(false));
+  DB.on("steps", e => { if (e.done) setMeasuring(false); }); // a run that stopped before its level ended
+  DB.on("busy", e => { if (!e.busy) setMeasuring(false); });
 
   DB.on("flow", e => {
     const key = viewKey(e.tag);
@@ -248,6 +296,6 @@ const DBFlow = (() => {
   });
 
   window.addEventListener("resize", () => drawShown());
-  if (!reduced) requestAnimationFrame(tick);
+  if (!reduced) { looping = true; requestAnimationFrame(tick); }
   return {};
 })();

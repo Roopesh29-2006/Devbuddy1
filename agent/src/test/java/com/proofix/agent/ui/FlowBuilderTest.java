@@ -28,6 +28,24 @@ class FlowBuilderTest {
         return null;
     }
 
+    static Map<String, Object> e(String from, Object calls) {
+        Map<String, Object> m = new java.util.LinkedHashMap<>();
+        m.put("from", from);
+        if (calls != null) m.put("callsPerRequest", calls);
+        return m;
+    }
+
+    @Test
+    void theHeaviestEdgeIsTheOneWithTheMostCallsPerRequestAboveOne() {
+        List<Map<String, Object>> edges = List.of(e("a", 1.0), e("b", 50.0), e("c", null), e("d", 50.0), e("f", 12.0));
+        FlowBuilder.markHeaviest(edges);
+        assertEquals(List.of("b"), edges.stream().filter(x -> Boolean.TRUE.equals(x.get("heaviest"))).map(x -> x.get("from")).toList(),
+                "the first of equals");
+        List<Map<String, Object>> once = List.of(e("a", 1.0), e("b", 1.0), e("c", null));
+        FlowBuilder.markHeaviest(once);
+        assertTrue(once.stream().noneMatch(x -> x.containsKey("heaviest")), "one call per request is nobody's heaviest");
+    }
+
     static List<String> edges(Map<String, Object> flow) {
         List<String> out = new ArrayList<>();
         for (Object o : (List<?>) flow.get("edges")) {
@@ -56,6 +74,9 @@ class FlowBuilderTest {
         assertEquals(List.of("page -> " + TestMap.SERVICE + " x1.0", TestMap.SERVICE + " -> " + TestMap.REPO + " x50.0",
                 TestMap.REPO + " -> " + TestMap.POOL + " x50.0", TestMap.POOL + " -> " + TestMap.POSTGRES + " x53.0"), edges(f),
                 "no edge to time not on the map: no caller or rate is measured for it");
+        assertEquals(List.of(TestMap.POOL + " -> " + TestMap.POSTGRES), ((List<?>) f.get("edges")).stream().map(o -> (Map<?, ?>) o)
+                .filter(e -> Boolean.TRUE.equals(e.get("heaviest"))).map(e -> e.get("from") + " -> " + e.get("to")).toList(),
+                "the one edge with the most calls per request");
         Map<?, ?> repo = nodeOf(f, TestMap.REPO);
         assertEquals("CartItemRepository.findById", repo.get("name"));
         assertEquals("shop.CartItemRepository.findById", repo.get("full"));

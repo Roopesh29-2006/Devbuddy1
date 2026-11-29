@@ -85,4 +85,28 @@ class PageFilesTest {
         }
         assertTrue(!css.contains("gradient") && !css.contains("backdrop-filter") && !css.contains("@font-face"), "no gradients, glass or web fonts");
     }
+
+    @Test
+    void noTextIsSmallerThan13px() throws IOException {
+        Pattern decl = Pattern.compile("font(?:-size)?\\s*:\\s*([^;}]*)");
+        Pattern px = Pattern.compile("(\\d+(?:\\.\\d+)?)px");
+        List<String> small = new ArrayList<>();
+        int sizes = 0;
+        for (String f : shipped()) {
+            if (f.endsWith(".html")) continue;
+            for (String line : file(f).split("\\R")) {
+                if (f.endsWith(".js") && !line.contains("font")) continue;
+                Matcher d = decl.matcher(line);
+                while (d.find()) {
+                    Matcher m = px.matcher(d.group(1));
+                    while (m.find()) {
+                        sizes++;
+                        if (Double.parseDouble(m.group(1)) < 13) small.add(f + ": " + line.strip());
+                    }
+                }
+            }
+        }
+        assertTrue(sizes > 10, "the stylesheet's font sizes were read: " + sizes);
+        assertEquals(List.of(), small, "every text at least 13px");
+    }
 }

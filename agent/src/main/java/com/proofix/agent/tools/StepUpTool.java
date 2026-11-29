@@ -334,6 +334,9 @@ public final class StepUpTool extends AgentTool {
         private final String prefix;
         private final String tag;
         private final int seconds;
+        /** In page mode: the running level and the warm-up are lines the page updates in place. */
+        private final com.proofix.agent.ui.UiLines lines = progress instanceof com.proofix.agent.ui.UiLines u ? u : null;
+        private String warming;
 
         Progress(Names.Page page, List<Integer> skippedForBudget, String prefix, String tag, int seconds) {
             this.page = page;
@@ -341,6 +344,15 @@ public final class StepUpTool extends AgentTool {
             this.prefix = prefix;
             this.tag = tag;
             this.seconds = seconds;
+        }
+
+        /** "Testing 50 users..." with the run's prefix: the console's text before the level's result. */
+        private String testing(int users) {
+            return prefix + "Testing " + users(users) + "...";
+        }
+
+        private String key(int users) {
+            return tag + "-" + users;
         }
 
         private Map<String, Object> base(String state, int users) {
@@ -355,7 +367,13 @@ public final class StepUpTool extends AgentTool {
 
         @Override
         public void warmup(int users, Duration d) {
-            progress.println(prefix + "Warming up " + page + " with " + users(users) + " for " + PlainSummary.duration(d) + " (not counted)...");
+            String text = prefix + "Warming up " + page + " with " + users(users) + " for " + PlainSummary.duration(d) + " (not counted)...";
+            if (lines != null) {
+                warming = text;
+                lines.live(tag + "-warmup", text);
+            } else {
+                progress.println(text);
+            }
             Map<String, Object> m = base("warmup", users);
             m.put("seconds", d.toSeconds());
             emit("progress", m);
@@ -364,6 +382,10 @@ public final class StepUpTool extends AgentTool {
 
         @Override
         public boolean beforeLevel(int users, Duration d) {
+            if (warming != null) { // the warm-up is over
+                lines.done(tag + "-warmup", warming, null);
+                warming = null;
+            }
             if (!budget.fits(d)) {
                 if (skippedForBudget.isEmpty()) {
                     progress.println(prefix + "Stopping: the " + Budget.MAX_TIME.toMinutes() + "-minute testing budget would run out.");
@@ -371,8 +393,12 @@ public final class StepUpTool extends AgentTool {
                 skippedForBudget.add(users);
                 return false;
             }
-            progress.print(prefix + "Testing " + users(users) + "... ");
-            progress.flush();
+            if (lines != null) {
+                lines.live(key(users), testing(users));
+            } else {
+                progress.print(testing(users) + " ");
+                progress.flush();
+            }
             emit("progress", base("running", users));
             return true;
         }
@@ -381,6 +407,7 @@ public final class StepUpTool extends AgentTool {
         @Override
         public void second(com.proofix.runner.angio.LoadGenerator.Snapshot s) {
             if (events == null) return;
+            if (lines != null) lines.live(key(s.users()), testing(s.users()) + " " + s.elapsedMillis() / 1000 + " of " + seconds + " s");
             Map<String, Object> m = base("live", s.users());
             m.put("elapsedSeconds", s.elapsedMillis() / 1000);
             m.put("requests", s.requests());
@@ -394,7 +421,8 @@ public final class StepUpTool extends AgentTool {
 
         @Override
         public void levelDone(StepUp.Level l, String folder, String runId, String mapReason) {
-            progress.println(line(l));
+            if (lines != null) lines.done(key(l.users()), testing(l.users()) + " " + line(l), l.users());
+            else progress.println(line(l));
             Map<String, Object> m = base("done", l.users());
             m.remove("state");
             m.put("requests", l.load().requests());

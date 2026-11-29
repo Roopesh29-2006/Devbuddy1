@@ -113,7 +113,9 @@ class LoadGeneratorTest {
     @Test
     void connectionFailuresAreIoErrors() throws Exception {
         server.stop(0);
-        LoadGenerator.Result r = new LoadGenerator().run(spec("/slow", 1, 200));
+        // 1 s, not 200 ms: in a cold JVM, building the HTTP client and the first virtual threads can take longer than
+        // 200 ms of the run's time, and then no request starts at all (refused connects themselves take a few ms)
+        LoadGenerator.Result r = new LoadGenerator().run(spec("/slow", 1, 1000));
         assertTrue(r.requests() > 0);
         assertEquals(r.requests(), r.errorsByKind().get("io-error"));
     }

@@ -15,7 +15,9 @@ import java.util.Map;
  * <ul>
  *   <li>{@code GET /events?after=<seq>}: Server-Sent Events, every event after that sequence number (0 or
  *       none: all of them, so a reload or reconnect loses nothing), then new ones as they come;</li>
- *   <li>{@code POST /ask {text}}, {@code POST /approve {id, yes}}, {@code POST /exit};</li>
+ *   <li>{@code POST /ask {text}}, {@code POST /approve {id, yes}}, {@code POST /exit}; while DevBuddy is busy
+ *       ({@link Busy}) {@code /ask} and {@code /prove} answer 409 with a plain reason, {@code /approve} and
+ *       {@code /exit} always work;</li>
  *   <li>{@code POST /prove {ref, page?}}: a proof of a branch or commit, run by the chat through prove_fix's own
  *       approval (only a plain branch or commit name is taken);</li>
  *   <li>{@code GET /branches}: the local branch names (one preset git command, the proof's safety).</li>
@@ -53,10 +55,8 @@ public final class Endpoints {
                 UiServer.json(x, 400, Map.of("accepted", false, "why", "give a branch or commit name, like fix/my-change"));
             } else if (page != null && page.length() > 200) {
                 UiServer.json(x, 400, Map.of("accepted", false, "why", "the page is too long"));
-            } else if (!input.prove(ref, page)) {
-                UiServer.json(x, 409, Map.of("accepted", false, "why", "the chat has ended"));
             } else {
-                UiServer.json(x, 202, Map.of("accepted", true));
+                taken(x, input.prove(ref, page), "give a branch or commit name, like fix/my-change");
             }
         });
         server.endpoint("/events", x -> {
@@ -70,13 +70,7 @@ public final class Endpoints {
             JsonNode b = post(x);
             if (b == null) return;
             String text = b.path("text").isTextual() ? b.path("text").asText() : null;
-            if (input.ended()) {
-                UiServer.json(x, 409, Map.of("accepted", false, "why", "the chat has ended"));
-            } else if (!input.ask(text)) {
-                UiServer.json(x, 400, Map.of("accepted", false, "why", "a question needs 1 to " + UiInput.MAX_QUESTION + " characters"));
-            } else {
-                UiServer.json(x, 202, Map.of("accepted", true));
-            }
+            taken(x, input.ask(text), "a question needs 1 to " + UiInput.MAX_QUESTION + " characters");
         });
         server.endpoint("/approve", x -> {
             JsonNode b = post(x);
@@ -94,6 +88,16 @@ public final class Endpoints {
             input.end();
             UiServer.json(x, 202, Map.of("accepted", true));
         });
+    }
+
+    /** 202 when taken; 409 when the chat has ended or DevBuddy is busy (a plain reason); 400 with {@code invalid}. */
+    private static void taken(HttpExchange x, UiInput.Taken t, String invalid) throws IOException {
+        switch (t) {
+            case ACCEPTED -> UiServer.json(x, 202, Map.of("accepted", true));
+            case ENDED -> UiServer.json(x, 409, Map.of("accepted", false, "why", "the chat has ended"));
+            case BUSY -> UiServer.json(x, 409, Map.of("accepted", false, "why", UiInput.BUSY_WHY));
+            case INVALID -> UiServer.json(x, 400, Map.of("accepted", false, "why", invalid));
+        }
     }
 
     /** The JSON object of a POST (an empty body is {}), or null after answering 405 or 400. */

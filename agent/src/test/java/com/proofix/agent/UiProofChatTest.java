@@ -24,6 +24,7 @@ import java.util.Map;
 import java.util.TreeMap;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -88,10 +89,11 @@ class UiProofChatTest {
                 .call("submit_report", ProofChatTest.report(false))
                 .reply("The report is above.");
         try (PageDriver page = start(model)) {
-            assertEquals(List.of("fix/faster", "main"), branches(page));
+            assertEquals(List.of("fix/faster"), branches(page), "the current branch is the proof's before: not listed");
             page.ask("Can checkout handle 50 users within 500 ms?");
             page.approve(page.next("approval").get("id"), true);
             page.next("agent");
+            page.idle(); // the page sends a proof only once DevBuddy is done with the question
             assertEquals(202, page.post("/prove", Map.of("ref", "fix/faster")).statusCode());
             assertEquals("Test my fix on fix/faster for POST /checkout (from the page)", page.next("user").get("text"));
             Map<String, Object> approval = page.next("approval");
@@ -115,6 +117,12 @@ class UiProofChatTest {
             assertEquals("Proof (DevBuddy) - branch fix/faster: PROVEN", page.next("notice").get("text"));
             page.exitChat();
             page.drain();
+            List<String> runs = runSummaries(page);
+            assertEquals(2, runs.size(), runs.toString());
+            assertEquals("Load test of POST /checkout: 2 levels done (25, 50 users)", runs.get(0));
+            assertTrue(runs.get(1).matches("Proof of fix/faster on POST /checkout: \\d+ steps, 4 levels done \\(25, 50, 25, 50 users\\)"), runs.get(1));
+            assertInPlace(page, "before-");
+            assertInPlace(page, "after-");
         }
         assertEquals(3, executor.calls(), "the chat's step-up, then before and after");
     }
@@ -154,11 +162,21 @@ class UiProofChatTest {
     @Test
     void branchesUseOnePresetCommandAndTheRefSafety() throws Exception {
         TempRepo r = new TempRepo(tmp.resolve("b"));
-        r.write("a.txt", "a\n").commit("first");
-        r.git("branch", "fix/ok-1");
-        r.git("branch", "fix#odd"); // git allows it; a proof would not take it
+        List<String> commits = new ArrayList<>();
+        for (int day = 1; day <= 12; day++) {
+            r.write("a.txt", "day " + day + "\n");
+            commits.add(r.commitAt("day " + day, String.format("2026-01-%02dT12:00:00Z", day)));
+        }
+        // b/NN at day NN's commit, made in name order: the newest-first order is neither the names' nor the making's
+        for (int day = 1; day <= 11; day++) r.git("branch", String.format("b/%02d", day), commits.get(day - 1));
+        r.git("branch", "fix#odd", commits.get(11)); // git allows it; a proof would not take it
         Git git = new Git(r.dir, tmp.resolve("hooks"), new TreeMap<>(System.getenv()));
-        assertEquals(List.of("fix/ok-1", "main"), git.branches());
+        List<String> expected = new ArrayList<>();
+        for (int day = 11; day >= 2; day--) expected.add(String.format("b/%02d", day));
+        assertEquals(expected, git.branches(), "newest commit first, not main (current), not fix#odd, at most 10 (not b/01)");
+        r.git("checkout", "-q", "b/05");
+        assertFalse(git.branches().contains("b/05"), "whichever branch is current is left out");
+        assertTrue(git.branches().contains("main"));
         assertEquals(List.of(), new Git(java.nio.file.Files.createDirectories(tmp.resolve("plain")), tmp.resolve("hooks"),
                 new TreeMap<>(System.getenv())).branches(), "outside a repository: none");
     }
@@ -182,6 +200,38 @@ class UiProofChatTest {
             assertEquals(500, card.get("targetP95Ms"));
             page.exitChat();
             page.drain();
+            List<String> runs = runSummaries(page);
+            assertEquals(2, runs.size(), runs.toString());
+            assertEquals("Load test of POST /checkout: 2 levels done (25, 50 users)", runs.get(0));
+            assertTrue(runs.get(1).matches("Experiment on POST /checkout: \\d+ steps?, \\d+ levels? done \\([0-9, ]+ users?\\)"), runs.get(1));
+            assertInPlace(page, "experiment-");
+        }
+    }
+
+    /** The summary line of each run, as it was when the run ended. */
+    static List<String> runSummaries(PageDriver page) {
+        return page.seen.stream().filter(e -> "steps".equals(e.get("type")) && Boolean.TRUE.equals(e.get("done")))
+                .map(e -> String.valueOf(e.get("summary"))).toList();
+    }
+
+    /**
+     * Each level whose key starts with {@code prefix}: live lines first (updated in place under one key), then one
+     * finished line with the same key, all in one run's group.
+     */
+    static void assertInPlace(PageDriver page, String prefix) {
+        Map<String, List<Map<String, Object>>> byKey = new java.util.LinkedHashMap<>();
+        for (Map<String, Object> e : page.seen) {
+            if ("line".equals(e.get("type")) && e.get("key") instanceof String k && k.startsWith(prefix) && !k.endsWith("-warmup")) {
+                byKey.computeIfAbsent(k, x -> new ArrayList<>()).add(e);
+            }
+        }
+        assertFalse(byKey.isEmpty(), "levels of " + prefix);
+        for (Map.Entry<String, List<Map<String, Object>>> k : byKey.entrySet()) {
+            List<Map<String, Object>> l = k.getValue();
+            assertTrue(l.size() >= 2, k.toString());
+            for (int i = 0; i < l.size(); i++) assertEquals(i < l.size() - 1, l.get(i).get("live"), k.toString());
+            assertTrue(l.get(l.size() - 1).get("text").toString().contains("users... done") || l.get(l.size() - 1).get("text").toString().contains("user... done"), k.toString());
+            assertEquals(1, l.stream().map(e -> e.get("group")).distinct().count(), "one run: " + k);
         }
     }
 }

@@ -17,6 +17,12 @@ public final class Events implements UiEvents {
 
     private final List<Map<String, Object>> log = new ArrayList<>();
     private boolean ended;
+    private final List<java.util.function.BiConsumer<String, Map<String, Object>>> watchers = new ArrayList<>();
+
+    /** {@code w} sees every event (but {@code busy}) as it is logged, under this log's lock. */
+    synchronized void watch(java.util.function.BiConsumer<String, Map<String, Object>> w) {
+        watchers.add(w);
+    }
 
     @Override
     public synchronized void emit(String type, Map<String, Object> fields) {
@@ -25,8 +31,10 @@ public final class Events implements UiEvents {
         e.put("seq", (long) log.size() + 1);
         e.put("type", type);
         if (fields != null) for (Map.Entry<String, Object> f : fields.entrySet()) if (!f.getKey().equals("seq")) e.put(f.getKey(), f.getValue());
-        log.add(java.util.Collections.unmodifiableMap(e));
+        Map<String, Object> logged = java.util.Collections.unmodifiableMap(e);
+        log.add(logged);
         notifyAll();
+        if (!"busy".equals(type)) for (var w : watchers) w.accept(type, logged);
     }
 
     /** The last event: {@code ended}, with {@code fields}. */
