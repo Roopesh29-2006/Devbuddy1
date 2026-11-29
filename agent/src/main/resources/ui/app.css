@@ -203,6 +203,8 @@ a { color: var(--accent); }
 .flow-stage { position: relative; overflow-x: auto; }
 .flow-stage svg { display: block; }
 .flow-dots { position: absolute; left: 0; top: 0; pointer-events: none; }
+.flow-measuring { position: absolute; right: var(--s2); top: var(--s1); font-size: 13px; color: var(--text-2); background: var(--panel); border: 1px solid var(--border); padding: 0 var(--s2); }
+.flow-measuring[hidden] { display: none; }
 .flow-name { font: 600 13px var(--font); }
 .flow-heavy { font: 700 13px var(--mono); }
 .flow-num { font: 13px var(--mono); font-variant-numeric: tabular-nums; }

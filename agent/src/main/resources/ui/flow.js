@@ -13,6 +13,10 @@ const DBFlow = (() => {
   const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   const views = new Map(); // "main", "before", "after" -> view
   let mode = "main";
+  // While a level is being measured the dots stand still and the animation loop stops (no CPU taken from the
+  // load test on the same machine); "measuring..." shows on the graph. They move again between levels.
+  let measuring = false;
+  let looping = false;
   let names = { before: "before", after: "after" };
 
   function css(name) {
@@ -208,6 +212,11 @@ const DBFlow = (() => {
     v.canvas.width = width;
     v.canvas.height = height;
     stage.appendChild(v.canvas);
+    if (f.measured && !reduced) {
+      const m = DB.el("span", "flow-measuring", "measuring...");
+      m.hidden = !measuring;
+      stage.appendChild(m);
+    }
     if (f.measured) {
       const sample = typeof f.sampleRatio === "number" ? Math.round(f.sampleRatio * 100) + "%" : "a share";
       v.note.textContent = "Drawn from measured traces (about " + sample + " of requests sampled). Dots show rates, not individual users."
@@ -250,8 +259,25 @@ const DBFlow = (() => {
         ctx.fill();
       }
     }
+    if (measuring) { looping = false; return; } // the last frame stays; nothing runs until the level is done
     requestAnimationFrame(tick);
   }
+
+  function setMeasuring(on) {
+    if (reduced || on === measuring) return;
+    measuring = on;
+    for (const v of views.values()) {
+      v.last = 0; // no jump when the dots move again
+      const m = v.stage.querySelector(".flow-measuring");
+      if (m) m.hidden = !on;
+    }
+    if (!on && !looping) { looping = true; requestAnimationFrame(tick); }
+  }
+
+  DB.on("progress", e => { if (e.state === "running" || e.state === "live") setMeasuring(true); });
+  DB.on("level", () => setMeasuring(false));
+  DB.on("steps", e => { if (e.done) setMeasuring(false); }); // a run that stopped before its level ended
+  DB.on("busy", e => { if (!e.busy) setMeasuring(false); });
 
   DB.on("flow", e => {
     const key = viewKey(e.tag);
@@ -270,6 +296,6 @@ const DBFlow = (() => {
   });
 
   window.addEventListener("resize", () => drawShown());
-  if (!reduced) requestAnimationFrame(tick);
+  if (!reduced) { looping = true; requestAnimationFrame(tick); }
   return {};
 })();
