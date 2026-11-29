@@ -117,6 +117,12 @@ class UiProofChatTest {
             assertEquals("Proof (DevBuddy) - branch fix/faster: PROVEN", page.next("notice").get("text"));
             page.exitChat();
             page.drain();
+            List<String> runs = runSummaries(page);
+            assertEquals(2, runs.size(), runs.toString());
+            assertEquals("Load test of POST /checkout: 2 levels done (25, 50 users)", runs.get(0));
+            assertTrue(runs.get(1).matches("Proof of fix/faster on POST /checkout: \\d+ steps, 4 levels done \\(25, 50, 25, 50 users\\)"), runs.get(1));
+            assertInPlace(page, "before-");
+            assertInPlace(page, "after-");
         }
         assertEquals(3, executor.calls(), "the chat's step-up, then before and after");
     }
@@ -194,6 +200,38 @@ class UiProofChatTest {
             assertEquals(500, card.get("targetP95Ms"));
             page.exitChat();
             page.drain();
+            List<String> runs = runSummaries(page);
+            assertEquals(2, runs.size(), runs.toString());
+            assertEquals("Load test of POST /checkout: 2 levels done (25, 50 users)", runs.get(0));
+            assertTrue(runs.get(1).matches("Experiment on POST /checkout: \\d+ steps?, \\d+ levels? done \\([0-9, ]+ users?\\)"), runs.get(1));
+            assertInPlace(page, "experiment-");
+        }
+    }
+
+    /** The summary line of each run, as it was when the run ended. */
+    static List<String> runSummaries(PageDriver page) {
+        return page.seen.stream().filter(e -> "steps".equals(e.get("type")) && Boolean.TRUE.equals(e.get("done")))
+                .map(e -> String.valueOf(e.get("summary"))).toList();
+    }
+
+    /**
+     * Each level whose key starts with {@code prefix}: live lines first (updated in place under one key), then one
+     * finished line with the same key, all in one run's group.
+     */
+    static void assertInPlace(PageDriver page, String prefix) {
+        Map<String, List<Map<String, Object>>> byKey = new java.util.LinkedHashMap<>();
+        for (Map<String, Object> e : page.seen) {
+            if ("line".equals(e.get("type")) && e.get("key") instanceof String k && k.startsWith(prefix) && !k.endsWith("-warmup")) {
+                byKey.computeIfAbsent(k, x -> new ArrayList<>()).add(e);
+            }
+        }
+        assertFalse(byKey.isEmpty(), "levels of " + prefix);
+        for (Map.Entry<String, List<Map<String, Object>>> k : byKey.entrySet()) {
+            List<Map<String, Object>> l = k.getValue();
+            assertTrue(l.size() >= 2, k.toString());
+            for (int i = 0; i < l.size(); i++) assertEquals(i < l.size() - 1, l.get(i).get("live"), k.toString());
+            assertTrue(l.get(l.size() - 1).get("text").toString().contains("users... done") || l.get(l.size() - 1).get("text").toString().contains("user... done"), k.toString());
+            assertEquals(1, l.stream().map(e -> e.get("group")).distinct().count(), "one run: " + k);
         }
     }
 }

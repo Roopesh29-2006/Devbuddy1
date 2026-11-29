@@ -246,11 +246,13 @@ public final class ChatSession {
             public void called(String tool, Map<String, Object> args) {
                 save("tool_call", map("tool", tool, "args", args));
                 if (tool.equals("submit_report")) submitCalled = true;
+                if (MAKES_RUNS.contains(tool) && out instanceof com.proofix.agent.ui.UiLines lines) lines.openRun(runLabel(tool, args));
             }
 
             @Override
             public void returned(String tool, Map<String, Object> result) {
                 save("tool_result", map("tool", tool, "result", result));
+                if (MAKES_RUNS.contains(tool) && out instanceof com.proofix.agent.ui.UiLines lines) lines.endRun();
                 if (MAKES_RUNS.contains(tool)) chatRuns.add(result); // its runs are this chat's
                 if (tool.equals("run_stepup")) noFreshTest = !Boolean.TRUE.equals(result.get("ran"));
                 if (tool.equals("submit_report") && ReportValidator.FRESH_FIRST.equals(result.get("error"))) noFreshTest = true;
@@ -283,6 +285,7 @@ public final class ChatSession {
             }
         };
         CrashReporter crashes = (tool, e) -> {
+            if (MAKES_RUNS.contains(tool) && out instanceof com.proofix.agent.ui.UiLines lines) lines.endRun();
             boolean saved = errorLog != null && errorLog.write(tool, e);
             String line = "DevBuddy hit a bug while " + CrashReporter.doing(tool) + "."
                     + (saved ? " Details saved to " + errorLog.relative() : " The details could not be saved.");
@@ -543,6 +546,16 @@ public final class ChatSession {
                     : r.get("approved") != null ? "you said no to the proof" : r.get("error"));
         }
         return c;
+    }
+
+    /** What the page calls a run's progress group: "Load test of GET /a", "Experiment on GET /a", "Proof of fix/x on GET /a". */
+    static String runLabel(String tool, Map<String, Object> args) {
+        String page = args != null && args.get("page") instanceof String p && !p.isBlank() ? " on " + p.strip() : "";
+        return switch (tool) {
+            case "run_stepup" -> "Load test" + (page.isEmpty() ? "" : " of" + page.substring(3));
+            case "run_experiment" -> "Experiment" + page;
+            default -> "Proof" + (args != null && args.get("ref") instanceof String r && !r.isBlank() ? " of " + r.strip() : "") + page;
+        };
     }
 
     /** The page this chat last ran a step-up on (the default page of a proof asked from the page), or null. */

@@ -125,7 +125,61 @@
     text.textContent = e.text;
   });
 
-  DB.on("line", e => add(el("div", "line", e.text)));
+  // A run's progress (DevBuddy's line and steps events): its finished lines collapse under one summary line, which
+  // opens to show them; the running level is one line below it, updated in place. The run moves to the bottom
+  // of the chat when it gets a new line.
+  const groups = new Map(); // group id -> its box
+  const loose = new Map(); // a keyed line outside a run -> its node
+
+  function group(id) {
+    if (groups.has(id)) return groups.get(id);
+    const box = el("div", "steps");
+    const details = el("details", "steps-done");
+    const summary = el("summary", "steps-summary", "");
+    const body = el("div", "steps-body");
+    details.appendChild(summary);
+    details.appendChild(body);
+    details.hidden = true; // until its first finished line
+    const live = el("div", "steps-live");
+    box.appendChild(details);
+    box.appendChild(live);
+    const g = { box: box, details: details, summary: summary, body: body, live: live, keys: new Map() };
+    groups.set(id, g);
+    return g;
+  }
+
+  DB.on("line", e => {
+    if (!e.group) {
+      if (!e.key) { add(el("div", "line", e.text)); return; }
+      let n = loose.get(e.key);
+      if (!n) { n = add(el("div", "line")); loose.set(e.key, n); }
+      n.textContent = e.text;
+      n.classList.toggle("live", e.live === true);
+      if (!e.live) loose.delete(e.key);
+      return;
+    }
+    const g = group(e.group);
+    if (e.key && e.live) {
+      let n = g.keys.get(e.key);
+      if (!n) { n = el("div", "line live"); g.keys.set(e.key, n); g.live.appendChild(n); }
+      n.textContent = e.text;
+    } else {
+      if (e.key && g.keys.has(e.key)) { g.keys.get(e.key).remove(); g.keys.delete(e.key); }
+      g.body.appendChild(el("div", "line", e.text));
+      g.details.hidden = false;
+    }
+    if (log.lastChild !== g.box) add(g.box);
+  });
+
+  DB.on("steps", e => {
+    const g = group(e.group);
+    g.summary.textContent = e.summary;
+    if (e.done) { // the run is over: a line still running (the run stopped early) is kept as it was, collapsed
+      for (const n of g.keys.values()) { n.classList.remove("live"); g.body.appendChild(n); }
+      g.keys.clear();
+      if (g.body.childNodes.length) g.details.hidden = false;
+    }
+  });
   DB.on("notice", e => add(el("div", "notice" + (e.earlier ? " earlier" : ""), e.text)));
   DB.on("error", e => add(el("div", "error", e.text)));
 

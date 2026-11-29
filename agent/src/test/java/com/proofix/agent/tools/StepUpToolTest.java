@@ -91,6 +91,29 @@ class StepUpToolTest {
     }
 
     @Test
+    void inThePageTheFinishedLinesAreTheConsolesLinesAndTheRunningLevelUpdatesInPlace() {
+        Map<String, Object> console = tool(true).invoke(args("POST /checkout", List.of(10, 25), 30));
+        List<String> consoleLines = List.of(progress().split("\n"));
+        com.proofix.agent.ui.Events events = new com.proofix.agent.ui.Events();
+        executor = ScriptedExecutor.healthy(clock);
+        executor.liveSnapshots = true;
+        budget = new Budget(clock);
+        StepUpTool page = new StepUpTool(graph, "http://127.0.0.1:8080", "{\"cartId\":1}".getBytes(), budget, p -> true, executor,
+                new com.proofix.agent.ui.UiLines(events, new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8)));
+        page.events(events);
+        assertEquals(console.get("levels"), page.invoke(args("POST /checkout", List.of(10, 25), 30)).get("levels"), "the same run");
+        List<String> finished = new ArrayList<>();
+        List<String> live = new ArrayList<>();
+        for (Map<String, Object> e : events.of("line")) {
+            (Boolean.TRUE.equals(e.get("live")) ? live : finished).add(e.get("key") + " " + e.get("text"));
+        }
+        assertEquals(List.of("stepup-warmup " + consoleLines.get(0), "stepup-10 " + consoleLines.get(1), "stepup-25 " + consoleLines.get(2)),
+                finished, "byte for byte the console's lines, each with its key");
+        assertEquals(List.of("stepup-warmup " + consoleLines.get(0), "stepup-10 Testing 10 users...", "stepup-10 Testing 10 users... 15 of 30 s",
+                "stepup-25 Testing 25 users...", "stepup-25 Testing 25 users... 15 of 30 s"), live);
+    }
+
+    @Test
     void noDoesNotRunTheTestAndCostsNothing() {
         Map<String, Object> r = tool(false).invoke(args("POST /checkout", List.of(10, 25), 30));
         assertEquals(0, executor.calls());
