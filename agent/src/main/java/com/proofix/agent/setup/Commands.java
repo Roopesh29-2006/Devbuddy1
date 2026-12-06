@@ -19,6 +19,15 @@ public final class Commands {
         Path cwd = Path.of("").toAbsolutePath();
         return switch (args[0]) {
             case "init" -> InitCommand.run(args, cwd, out, err);
+            case "verify-host" -> {
+                try {
+                    yield VerifyHostCommand.run(args, new com.proofix.runner.angio.RemoteHostCheck(
+                            com.proofix.runner.angio.AngioPaths.fromSystem().hosts()), out, err);
+                } catch (com.proofix.runner.angio.AngioException e) {
+                    err.println("verify-host: " + e.getMessage());
+                    yield 1;
+                }
+            }
             default -> {
                 err.println("devbuddy: unknown command " + args[0]);
                 err.println(USAGE);
