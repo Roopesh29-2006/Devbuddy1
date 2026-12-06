@@ -49,7 +49,7 @@ public record DevBuddyConfig(Target target, Start start, Ready ready, Test test,
      * or {@code command} as written (DevBuddy then adds no flags unless it holds {jvmFlags} / {appFlags}).
      */
     public record Start(String build, String jar, String javaArgs, String appArgs, String command, boolean jfr,
-                        boolean tracing, boolean exposeMetrics) {
+                        boolean tracing, boolean exposeMetrics, List<String> passEnv) {
         @Override
         public String toString() {
             return "Start[set]"; // commands are never printed
@@ -182,9 +182,14 @@ public record DevBuddyConfig(Target target, Start start, Ready ready, Test test,
         if (url != null) url = stripSlash(url);
 
         Node s = n.child("start");
-        s.only("build", "jar", "javaArgs", "appArgs", "command", "jfr", "tracing", "exposeMetrics");
+        s.only("build", "jar", "javaArgs", "appArgs", "command", "jfr", "tracing", "exposeMetrics", "passEnv");
+        List<String> passEnv = s.stringList("passEnv");
+        for (String e : passEnv) {
+            if (!ENV_NAME.matcher(e).matches()) throw new ConfigException("start.passEnv lists environment variable names only");
+        }
         Start start = new Start(s.string("build", null), s.string("jar", null), s.string("javaArgs", ""), s.string("appArgs", ""),
-                s.string("command", null), s.bool("jfr", true), s.bool("tracing", true), s.bool("exposeMetrics", true));
+                s.string("command", null), s.bool("jfr", true), s.bool("tracing", true), s.bool("exposeMetrics", true),
+                List.copyOf(passEnv));
         if (mode == Mode.LOCAL && start.command() == null && start.jar() == null) {
             throw new ConfigException("start.jar (or start.command) is required in local mode");
         }

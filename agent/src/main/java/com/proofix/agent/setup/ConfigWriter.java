@@ -68,6 +68,9 @@ public final class ConfigWriter {
         y.append("  javaArgs: ''\n");
         y.append("  # Your own app arguments, e.g. --spring.profiles.active=").append(firstProfile(d)).append('\n');
         y.append("  appArgs: ''\n");
+        y.append("  # DevBuddy hides environment variables whose names contain KEY, SECRET, TOKEN or PASSWORD from your app.\n");
+        y.append("  # List here the ones your app needs to start (names only), e.g. [DB_PASSWORD].\n");
+        y.append("  passEnv: []\n");
         y.append("  # Instead of build + jar you may give the whole start command; put {jvmFlags} and {appFlags} in it\n");
         y.append("  # where DevBuddy's flags belong, or they are left out.\n");
         y.append("  # command: 'java {jvmFlags} -jar app.jar {appFlags}'\n");

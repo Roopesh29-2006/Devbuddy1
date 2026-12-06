@@ -15,6 +15,12 @@ public final class Commands {
                    devbuddy test --config devbuddy.yml [--i-own-this-host]
                    devbuddy chat ...   (see chat --help)""";
 
+    static TestCommand.Env defaultEnv(Path cwd) throws com.proofix.runner.angio.AngioException {
+        return new TestCommand.Env(cwd, com.proofix.runner.angio.AngioPaths.fromSystem(), com.proofix.agent.app.AppHost.REAL,
+                java.time.Clock.systemDefaultZone(), com.proofix.agent.model.RetryingLlm.Sleeper.REAL, null, java.time.Duration.ofSeconds(10), null,
+                TestCommand.SignalReader.NONE);
+    }
+
     public static int run(String[] args, PrintStream out, PrintStream err) {
         Path cwd = Path.of("").toAbsolutePath();
         return switch (args[0]) {
@@ -25,6 +31,14 @@ public final class Commands {
                             com.proofix.runner.angio.AngioPaths.fromSystem().hosts()), out, err);
                 } catch (com.proofix.runner.angio.AngioException e) {
                     err.println("verify-host: " + e.getMessage());
+                    yield 1;
+                }
+            }
+            case "test" -> {
+                try {
+                    yield TestCommand.run(args, defaultEnv(cwd), out, err);
+                } catch (com.proofix.runner.angio.AngioException e) {
+                    err.println("test: " + e.getMessage());
                     yield 1;
                 }
             }
