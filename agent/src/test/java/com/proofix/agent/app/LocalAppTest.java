@@ -47,7 +47,8 @@ class LocalAppTest {
         assertEquals("-Xmx1g", w.get(2));
         assertEquals("-jar", w.get(3));
         assertEquals(LocalApp.EXPOSE_METRICS, w.get(5));
-        assertEquals("--spring.profiles.active=test", w.get(6));
+        assertEquals(LocalApp.TOMCAT_METRICS, w.get(6));
+        assertEquals("--spring.profiles.active=test", w.get(7));
         assertEquals(2, f.listed().size());
         LocalApp.Flags off = LocalApp.flags(cfg(", jfr: false, tracing: false, exposeMetrics: false"), dir.resolve("rec.jfr"), null, null);
         assertTrue(off.jvm().isEmpty() && off.app().isEmpty() && off.listed().isEmpty());
@@ -57,7 +58,7 @@ class LocalAppTest {
     void aStartCommandGetsTheFlagsWhereItSays() throws Exception {
         DevBuddyConfig c = cfg(", command: 'java {jvmFlags} -jar my.jar {appFlags}', jfr: false");
         List<String> w = LocalApp.words(c, dir, LocalApp.flags(c, null, null, null));
-        assertEquals(List.of("java", "-jar", "my.jar", LocalApp.EXPOSE_METRICS), w);
+        assertEquals(List.of("java", "-jar", "my.jar", LocalApp.EXPOSE_METRICS, LocalApp.TOMCAT_METRICS), w);
         assertFalse(w.contains("{jvmFlags}"));
     }
 }

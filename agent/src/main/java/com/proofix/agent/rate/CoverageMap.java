@@ -80,7 +80,7 @@ public final class CoverageMap {
                     + "that has room.");
         } else if (locks.status() == Status.PROBLEM) {
             b = new Bottleneck("LOCK", LOCKS, "A bigger server will not move this limit much: threads wait for each other on a lock, "
-                    + "so more cores mostly add waiting threads. Shorten or remove the locked section shown above.");
+                    + "so more cores mostly add waiting threads. Shorten or remove the locked section (the most waited-for lock is named in the Locks row of the report's coverage map).");
         } else if (cpu.status() == Status.PROBLEM) {
             b = new Bottleneck("CPU", CPU, "The app is CPU-bound: more CPU (a bigger server, or more instances behind a load balancer) "
                     + "raises the limit, and so does making the hottest methods cheaper.");

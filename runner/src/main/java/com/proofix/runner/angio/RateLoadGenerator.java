@@ -90,6 +90,10 @@ public final class RateLoadGenerator {
         }
     }
 
+    public static final double SENT_SHARE = 0.95;
+    public static final double COLLAPSE_SHARE = 0.5;
+    public static final double COLLAPSE_ERRORS = 0.2;
+
     public record Caps(int maxRate, Duration maxLevel, double stopErrorRate, int stopErrorSeconds) {}
 
     /** {@code pages} non-empty; {@code rate} requests per second; {@code duration} at most the cap. */
@@ -121,9 +125,19 @@ public final class RateLoadGenerator {
         }
 
         /** Errors among the answers the app gave (rate-limited ones left out). */
+        /** Errors (timeouts and failed connections included) as a share of the requests sent, 429s left out. */
         public double errorShare() {
-            long n = answered - rateLimited;
-            return n <= 0 ? 0 : (double) errorCount() / n;
+            long n = sent - rateLimited;
+            return n <= 0 ? 0 : Math.min(1, (double) errorCount() / n);
+        }
+
+        /**
+         * The app clearly fell over: the requests were sent (at least {@value #SENT_SHARE} of the rate) but fewer than
+         * {@value #COLLAPSE_SHARE} of them were answered in time, or more than {@value #COLLAPSE_ERRORS} failed. A late
+         * test machine changes latencies a little; it does not explain this, so such a level counts even when limited.
+         */
+        public boolean collapsed() {
+            return sentRate >= SENT_SHARE * offeredRate && (throughput < COLLAPSE_SHARE * sentRate || errorShare() > COLLAPSE_ERRORS);
         }
     }
 

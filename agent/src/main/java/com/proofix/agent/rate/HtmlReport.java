@@ -62,7 +62,8 @@ public final class HtmlReport {
         boolean limited = o.levels().stream().anyMatch(l -> l.health().limited());
         if (limited) {
             h.append("<p class=\"note\"><b>Limited by the test machine:</b> at some levels this computer could not send requests on time, so "
-                    + "those levels show this machine's limit, not the app's, and were left out of the breaking point and the prediction. "
+                    + "those levels' latencies are less exact and they were left out of the prediction; such a level counts as the breaking point only "
+                    + "when the app clearly fell over (most requests sent but not answered in time). "
                     + "Remote mode (the app on a staging server, DevBuddy on another machine) gives higher, more reliable numbers.</p>");
         }
         h.append("</section>");

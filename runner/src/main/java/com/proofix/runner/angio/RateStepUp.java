@@ -66,7 +66,7 @@ public final class RateStepUp {
         RateLoadGenerator.LevelResult prev = null;
         for (int i = 0; i < levels.size(); i++) {
             RateLoadGenerator.LevelResult l = levels.get(i);
-            if (l.health().limited()) continue;
+            if (l.health().limited() && !l.collapsed()) continue;
             List<String> why = new ArrayList<>();
             if (base == null) {
                 base = l;
@@ -81,7 +81,14 @@ public final class RateStepUp {
             if (l.errorShare() > ERROR_SHARE) {
                 why.add(String.format(Locale.ROOT, "errors reached %.1f%% of answers", 100 * l.errorShare()));
             }
-            if (!why.isEmpty()) return new Knee(i, l.offeredRate(), String.join(" and ", why));
+            if (l.health().limited() && l.collapsed() && why.isEmpty()) {
+                why.add(String.format(Locale.ROOT, "only %.0f of %.0f requests per second were answered in time", l.throughput(), l.sentRate()));
+            }
+            if (!why.isEmpty()) {
+                String text = String.join(" and ", why);
+                if (l.health().limited()) text += " (the test machine was also sending late, so this level's latencies are less exact)";
+                return new Knee(i, l.offeredRate(), text);
+            }
             prev = l;
         }
         return null;
@@ -126,7 +133,7 @@ public final class RateStepUp {
             Knee k = knee(levels);
             if (knee == null && k != null) knee = k;
             boolean atTarget = rate >= plan.targetRate() || i == ladder.size() - 1;
-            if (rate >= plan.targetRate() && !r.health().limited() && r.sentRate() >= REACHED_SHARE * rate) reached = true;
+            if (rate >= plan.targetRate() && (!r.health().limited() || r.collapsed()) && r.sentRate() >= REACHED_SHARE * rate) reached = true;
             if (atTarget) {
                 stopped = rate >= plan.targetRate() ? "the target rate was run"
                         : "the rate cap of " + Math.min(plan.maxRate(), caps.maxRate()) + " per second was reached";

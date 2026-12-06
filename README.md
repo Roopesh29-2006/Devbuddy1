@@ -28,7 +28,7 @@ Why you can trust it
 Evidence guard: every number the AI writes must match a measured run; failing claims are sent back once, then removed. A cause is "measured" only when a code rule supports it; otherwise it is labelled a hypothesis.
 Asks before acting: no load test, experiment or proof runs without the developer's yes.
 The AI never gets a terminal: it can only call DevBuddy's preset tools. Commands come from code or from the developer's own options.
-Only your own app: load is sent to localhost only, with fixed caps (at most 200 virtual users, 10 levels, 5 tests per chat). DevBuddy never tests a site you don't own. Rate-limited answers (429) are counted, never bypassed.
+Only your own app: load is sent to localhost, or to a staging server you proved you own (a token file on it plus --i-own-this-host), with fixed caps (at most 200 virtual users, 10 levels, 5 tests per chat). DevBuddy never tests a site you don't own. Rate-limited answers (429) are counted, never bypassed.
 Code stays local: only page/step names and test numbers go to the AI. Source code, secrets and data never leave the machine; secret-looking environment variables are stripped from the app's environment.
 Fixes are proven on copies: git worktrees; the developer's folder and branches are never changed.
 Architecture
@@ -101,12 +101,35 @@ Proof: fix/batch-cart-items	1082 → 142 ms (−87%), tests 4/4, same answers	PR
 
 Setup: one laptop; demo shop (Spring Boot + PostgreSQL in Docker); POST /checkout; 10/25/50/100 virtual users, 20 s each. Runs of the same code vary by about 10–15% on one machine (and more when the laptop is busy), so DevBuddy only calls a change real at 20% or more, and always measures before and after back to back.
 
+Test any Spring app (devbuddy.yml)
+
+"Can my app handle 10,000 users?" without the AI, deterministic, on any Spring Boot app (Maven or Gradle):
+
+    # 1. detect the app and write a commented devbuddy.yml OUTSIDE the app's repo
+    java -jar agent/target/devbuddy-agent.jar init ../my-app --out devbuddy.yml
+    # 2. read and edit devbuddy.yml: load.targetUsers, load.secondsBetweenClicks, pages (samples for {id}), auth
+    # 3. run the test; the HTML report lands in devbuddy-reports/<time>/report.html
+    java -jar agent/target/devbuddy-agent.jar test --config devbuddy.yml
+
+The target rate is targetUsers / secondsBetweenClicks (10,000 people clicking every 10 s = 1,000 requests per second). DevBuddy sends requests at a fixed rate per level (25, 50, 100 ... per second, doubling up to the target), counts latency from when each request was due (no hidden queueing), finds the breaking point, and when the target was not reached predicts the rest (Universal Scalability Law, with a range and a confidence). Every number in the report is tagged MEASURED or PREDICTED; in a chat, the evidence guard rejects a predicted number written as measured.
+
+Modes (target.mode): local (DevBuddy builds, starts and stops the app, adds a flight recording and metrics for this start only, each listed in the report with an off switch), attach (the app already runs on this machine), remote (a staging server you own: first `devbuddy verify-host https://staging.example.com`, put the token at /.well-known/devbuddy-verify.txt, then run test with --i-own-this-host).
+
+Safety: GET pages only unless a page is listed in pages.allowWrite (run those only against a test database); DevBuddy never creates, migrates or writes to your database itself. Caps: 2,000 requests per second by default, a time limit per level and in all, and an automatic stop when more than 20% of requests fail for 5 s. Logins come from environment variables only (auth.type header or login-request, ${env:NAME} in the login body) and are never printed or written.
+
+The report: a plain-English answer, the breaking point, a coverage map (database pool, threads, CPU, memory and GC, locks, outside services, errors: fine, problem, or not checked, never guessed), the levels as a table and charts, the prediction with its range, pages tested and skipped (with the reason), whether to fix a setting or buy a bigger server, and the safety facts. One HTML file, no internet needed.
+
+In a chat: `chat --config devbuddy.yml` (local or attach) adds the run_rate_test tool, asked first like every test.
+
+Rehearsal on an app DevBuddy has never seen (Spring PetClinic, 10,000 users): `powershell -File tools/rehearsal/petclinic.ps1` or `sh tools/rehearsal/petclinic.sh`.
+
 Honest limits today
 Java / Spring apps only (Python support is next).
 The database connection pool is the only setting it can experiment with so far.
 Proven on a demo app; trials on real apps start with our first outside user.
 A fix must be committed on a git branch to be proven.
-Load is capped at 200 virtual users on one machine; beyond that you would be measuring the laptop, not the app.
+Chat step-ups are capped at 200 virtual users; rate tests at 2,000 requests per second by default. On one laptop the test machine itself may become the limit near 1,000 per second; the report says so and points to remote mode.
+Remote mode runs with `devbuddy test` only, not in a chat.
 Roadmap
 
 Python support → slow outside services, timeouts and thread limits (each with its own experiment) → automatic checks on every pull request, with Jira/Bitbucket integration → predict-then-test interventions and cascading-failure detection.

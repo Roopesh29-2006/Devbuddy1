@@ -37,6 +37,18 @@ class RateStepUpTest {
     }
 
     @Test
+    void aLateTestMachineDoesNotHideACollapse() {
+        // sent at the rate, but only a fifth answered: the app fell over, whatever the test machine's lag
+        RateLoadGenerator.LevelResult fell = lvl(1000, 193, 8773, 0, true);
+        assertTrue(fell.collapsed());
+        RateStepUp.Knee k = RateStepUp.knee(List.of(lvl(200, 200, 18, 0, false), lvl(800, 800, 20, 0, false), fell));
+        assertEquals(2, k.index());
+        assertTrue(k.reason().contains("less exact"), k.reason());
+        // late and merely slower: still the test machine's level, left out
+        assertNull(RateStepUp.knee(List.of(lvl(200, 200, 18, 0, false), lvl(800, 790, 60, 0, true))));
+    }
+
+    @Test
     void kneeOnLatencyThroughputOrErrors() {
         assertNull(RateStepUp.knee(List.of(lvl(25, 25, 10, 0, false), lvl(50, 50, 12, 0, false), lvl(100, 99, 15, 0, false))));
         RateStepUp.Knee k = RateStepUp.knee(List.of(lvl(25, 25, 10, 0, false), lvl(50, 50, 12, 0, false), lvl(100, 99, 25, 0, false)));
@@ -50,8 +62,8 @@ class RateStepUpTest {
     }
 
     @Test
-    void aLevelLimitedByTheTestMachineIsNeverTheKnee() {
-        assertNull(RateStepUp.knee(List.of(lvl(25, 25, 10, 0, false), lvl(50, 30, 90, 0.5, true))));
+    void aLevelLimitedByTheTestMachineIsNeverTheKneeUnlessTheAppFellOver() {
+        assertNull(RateStepUp.knee(List.of(lvl(25, 25, 10, 0, false), lvl(50, 40, 90, 0.05, true))));
     }
 
     HttpServer server;

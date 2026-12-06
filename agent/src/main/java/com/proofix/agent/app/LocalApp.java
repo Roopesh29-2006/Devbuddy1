@@ -31,6 +31,8 @@ public final class LocalApp {
     }
 
     public static final String EXPOSE_METRICS = "--management.endpoints.web.exposure.include=health,metrics";
+    /** Tomcat reports its thread metrics only with its MBean registry on. */
+    public static final String TOMCAT_METRICS = "--server.tomcat.mbeanregistry.enabled=true";
 
     /**
      * DevBuddy's flags for one start. {@code jfrFile}: where the flight recording goes (null: none);
@@ -51,7 +53,8 @@ public final class LocalApp {
         }
         if (c.start().exposeMetrics()) {
             app.add(EXPOSE_METRICS);
-            listed.add("Actuator health and metrics endpoints exposed for this start (" + EXPOSE_METRICS + ")");
+            app.add(TOMCAT_METRICS);
+            listed.add("Actuator health and metrics endpoints exposed for this start (" + EXPOSE_METRICS + ", " + TOMCAT_METRICS + ")");
         }
         return new Flags(List.copyOf(jvm), List.copyOf(app), List.copyOf(listed));
     }
