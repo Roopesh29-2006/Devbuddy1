@@ -119,6 +119,97 @@ public final class TraceFile {
         return new Measure(n, n == 0 ? 0 : (double) sum / n, n == 0 ? 0 : min, max, LatencyStats.of(lat), bad, untracked);
     }
 
+    /**
+     * One page's database use over its traced requests: {@code page} is "METHOD route"; averages per request of the
+     * database calls (CLIENT spans with a db system) and of the time in them, and of the server time.
+     */
+    public record PageDb(String page, long traced, double dbCallsAvg, double dbMsAvg, double serverMsAvg) {}
+
+    /**
+     * Every page's database use from the SERVER spans that started at or after {@code sinceEpochNanos}, most calls
+     * per request first. Reads only kinds, ids, times, the method and the route; never SQL text or concrete paths.
+     */
+    public static List<PageDb> perPage(Path file, long sinceEpochNanos) throws AngioException {
+        try {
+            if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) throw new AngioException("trace file not found");
+            if (Files.size(file) > MAX_FILE_BYTES) throw new AngioException("trace file is larger than 8 GB");
+        } catch (IOException e) {
+            throw new AngioException("trace file could not be read");
+        }
+        Map<String, long[]> db = new HashMap<>(); // trace -> {calls, nanos}
+        Map<String, String> pageOf = new HashMap<>();
+        Map<String, Long> serverOf = new HashMap<>();
+        try (BufferedReader r = Files.newBufferedReader(file, StandardCharsets.UTF_8)) {
+            String line;
+            while ((line = r.readLine()) != null) {
+                if (line.isBlank()) continue;
+                JsonNode root;
+                try {
+                    root = JSON.readTree(line);
+                } catch (IOException e) {
+                    continue;
+                }
+                List<JsonNode> resources = new ArrayList<>();
+                if (root.has("resourceSpans")) root.get("resourceSpans").forEach(resources::add);
+                else if (root.has("scopeSpans")) resources.add(root);
+                for (JsonNode rs : resources) {
+                    for (JsonNode ss : rs.path("scopeSpans")) {
+                        for (JsonNode span : ss.path("spans")) {
+                            String trace = span.path("traceId").asText("");
+                            if (trace.isEmpty()) continue;
+                            int kind = kind(span.path("kind"));
+                            long start = span.path("startTimeUnixNano").asLong(0);
+                            long dur = Math.max(0, span.path("endTimeUnixNano").asLong(0) - start);
+                            if (kind == KIND_CLIENT && isDb(span)) {
+                                if (db.size() < MAX_TRACES || db.containsKey(trace)) {
+                                    long[] c = db.computeIfAbsent(trace, k -> new long[2]);
+                                    c[0]++;
+                                    c[1] += dur;
+                                }
+                            } else if (kind == KIND_SERVER && start >= sinceEpochNanos && pageOf.size() < MAX_TRACES) {
+                                String page = page(span);
+                                if (page != null && pageOf.putIfAbsent(trace, page) == null) serverOf.put(trace, dur);
+                            }
+                        }
+                    }
+                }
+            }
+        } catch (IOException e) {
+            throw new AngioException("trace file could not be read");
+        }
+        Map<String, double[]> sums = new HashMap<>(); // page -> {n, calls, dbNanos, serverNanos}
+        for (Map.Entry<String, String> e : pageOf.entrySet()) {
+            double[] s = sums.computeIfAbsent(e.getValue(), k -> new double[4]);
+            long[] c = db.getOrDefault(e.getKey(), new long[2]);
+            s[0]++;
+            s[1] += c[0];
+            s[2] += c[1];
+            s[3] += serverOf.get(e.getKey());
+        }
+        List<PageDb> out = new ArrayList<>();
+        sums.forEach((p, s) -> out.add(new PageDb(p, (long) s[0], s[1] / s[0], s[2] / s[0] / 1e6, s[3] / s[0] / 1e6)));
+        out.sort((a, b) -> Double.compare(b.dbCallsAvg(), a.dbCallsAvg()));
+        return out;
+    }
+
+    /**
+     * "METHOD route" of a SERVER span; null without a method or a route. The concrete path is never used: it may hold
+     * ids from the person's data.
+     */
+    private static String page(JsonNode span) {
+        String m = null;
+        String route = null;
+        for (JsonNode a : span.path("attributes")) {
+            switch (a.path("key").asText("")) {
+                case "http.request.method", "http.method" -> m = a.path("value").path("stringValue").asText(null);
+                case "http.route" -> route = a.path("value").path("stringValue").asText(null);
+                default -> { }
+            }
+        }
+        if (m == null || route == null) return null;
+        return m.toUpperCase(Locale.ROOT) + " " + route;
+    }
+
     /** OTLP JSON uses the enum number; protobuf JSON may use the name. */
     static int kind(JsonNode k) {
         if (k.isNumber()) return k.asInt();

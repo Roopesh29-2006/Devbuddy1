@@ -77,7 +77,8 @@ public final class ConfigWriter {
         y.append("  # Added to this start only (local mode); your files are never changed. Each is listed in the report.\n");
         y.append("  #   jfr: a Java Flight Recording of the test (CPU, GC, locks, hot methods).\n");
         y.append("  jfr: true\n");
-        y.append("  #   tracing: the OpenTelemetry Java agent (database calls per request), if it was downloaded.\n");
+        y.append("  #   tracing: the OpenTelemetry Java agent from the DevBuddy package's lib folder (database calls per request,\n");
+        y.append("  #            a 2% sample, traces to a local file only).\n");
         y.append("  tracing: true\n");
         y.append("  #   exposeMetrics: --management.endpoints.web.exposure.include=health,metrics (needs Actuator).\n");
         y.append("  exposeMetrics: ").append(d.actuator()).append("\n\n");

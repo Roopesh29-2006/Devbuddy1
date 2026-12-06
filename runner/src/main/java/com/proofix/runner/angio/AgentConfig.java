@@ -39,6 +39,30 @@ public final class AgentConfig {
     /** Path characters that need no escaping in a file URI or in YAML. */
     private static final Pattern SAFE_PATH = Pattern.compile("[A-Za-z0-9:/._-]+");
 
+    /**
+     * For a rate test: traces of a share of requests to {@code traceFile} only (nothing is sent anywhere), no method
+     * instrumentation, Hibernate off as above.
+     */
+    public static String rateYaml(Path traceFile, double sampleRatio) throws AngioException {
+        checkSample(sampleRatio);
+        String uri = fileUri(traceFile);
+        StringBuilder y = new StringBuilder();
+        y.append("# Written by DevBuddy for one rate test. Traces go to a local file only.\n");
+        y.append("file_format: \"").append(FILE_FORMAT).append("\"\n");
+        y.append("resource:\n  attributes:\n    - name: service.name\n      value: devbuddy-target\n");
+        y.append("tracer_provider:\n");
+        y.append("  sampler:\n    parent_based:\n      root:\n        trace_id_ratio_based:\n          ratio: ")
+                .append(sampleRatio).append('\n');
+        y.append("  processors:\n    - batch:\n");
+        y.append("        schedule_delay: ").append(SCHEDULE_DELAY_MS).append('\n');
+        y.append("        max_queue_size: ").append(MAX_QUEUE).append('\n');
+        y.append("        max_export_batch_size: ").append(MAX_BATCH).append('\n');
+        y.append("        exporter:\n          otlp_file/development:\n");
+        y.append("            output_stream: \"").append(uri).append("\"\n");
+        y.append("distribution:\n  javaagent:\n    instrumentation:\n      disabled:\n        - hibernate\n");
+        return y.toString();
+    }
+
     public static String yaml(DyeAim.Aim aim, Path traceFile) throws AngioException {
         return yaml(aim, traceFile, SAMPLE_RATIO);
     }

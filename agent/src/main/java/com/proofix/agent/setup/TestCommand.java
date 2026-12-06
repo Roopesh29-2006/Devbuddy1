@@ -13,7 +13,9 @@ import com.proofix.agent.rate.HtmlReport;
 import com.proofix.agent.rate.RateJson;
 import com.proofix.agent.rate.RateTest;
 import com.proofix.agent.rate.Signals;
+import com.proofix.runner.angio.AgentConfig;
 import com.proofix.runner.angio.AngioException;
+import com.proofix.runner.angio.TraceFile;
 import com.proofix.runner.angio.AngioPaths;
 import com.proofix.runner.angio.RateLoadGenerator;
 import com.proofix.runner.angio.RateStepUp;
@@ -157,6 +159,9 @@ public final class TestCommand {
         Path workDir = env.paths().root().resolve("tests").resolve(stamp);
         Path jfr = workDir.resolve("recording.jfr");
         LocalApp.Flags flags = LocalApp.Flags.NONE;
+        Path agent = null;
+        Path otelYaml = null;
+        Path traces = workDir.resolve("traces.jsonl");
         AppController app = null;
         Thread hook = null;
         try {
@@ -182,7 +187,23 @@ public final class TestCommand {
                         return APP_ERROR;
                     }
                 }
-                flags = LocalApp.flags(c, jfr, env.paths().agentJar(), null);
+                if (c.start().tracing()) {
+                    agent = com.proofix.agent.app.TracingAgent.find(env.paths());
+                    if (agent == null) {
+                        sout.println("Tracing: the OpenTelemetry agent was not found (or failed its check), so database calls are not counted.");
+                    } else {
+                        try {
+                            Files.createDirectories(workDir);
+                            otelYaml = workDir.resolve("otel.yaml");
+                            Files.writeString(otelYaml, AgentConfig.rateYaml(traces, AgentConfig.SAMPLE_RATIO), StandardCharsets.UTF_8);
+                        } catch (AngioException e) {
+                            sout.println("Tracing off: " + e.getMessage() + ".");
+                            agent = null;
+                            otelYaml = null;
+                        }
+                    }
+                }
+                flags = LocalApp.flags(c, jfr, agent, otelYaml);
                 List<String> words;
                 try {
                     words = LocalApp.words(c, appDir, flags);
@@ -262,6 +283,7 @@ public final class TestCommand {
             };
             sout.println("Testing (it stops at the target, one level past the breaking point, or a cap)...");
             RateTest.Result r;
+            long testStartNanos = env.clock().millis() * 1_000_000L;
             try {
                 r = RateTest.run(in, gen, both);
             } catch (AngioException e) {
@@ -276,6 +298,14 @@ public final class TestCommand {
                 app = null;
             }
             Signals signals = sig.finish(r.outcome());
+            if (otelYaml != null) {
+                try {
+                    signals = signals.withDb(new Signals.Db(TraceFile.perPage(traces, testStartNanos), AgentConfig.SAMPLE_RATIO, null));
+                } catch (AngioException e) {
+                    signals = signals.withDb(new Signals.Db(List.of(), AgentConfig.SAMPLE_RATIO, "the tracing agent ran, but its trace file "
+                            + "could not be read (" + e.getMessage() + ")"));
+                }
+            }
             CoverageMap.Result cov = CoverageMap.build(r.outcome(), signals, false, r.verdict().answer() == RateTest.Answer.YES);
             List<String> writes = new ArrayList<>();
             for (PagePlan.Planned p : plan.pages()) if (p.writes()) writes.add(p.page());

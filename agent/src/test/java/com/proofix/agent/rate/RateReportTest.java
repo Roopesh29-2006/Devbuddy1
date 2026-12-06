@@ -135,6 +135,25 @@ class RateReportTest {
         assertTrue(html(result(levels(), null), cov).contains("&#x26A0;&#xFE0F; near the limit"));
     }
 
+    @Test
+    void theDatabaseRowReadsTheTraces() throws Exception {
+        CoverageMap.Area none = CoverageMap.db(Signals.none(null, null));
+        assertEquals(CoverageMap.Status.NOT_CHECKED, none.status());
+        assertTrue(none.evidence().contains("ships in the DevBuddy package"), none.evidence());
+        Signals fine = Signals.none(null, null).withDb(new Signals.Db(List.of(
+                new com.proofix.runner.angio.TraceFile.PageDb("GET /accounts/{id}", 40, 2, 1.5, 9),
+                new com.proofix.runner.angio.TraceFile.PageDb("GET /accounts", 60, 1, 0.5, 4)), 0.02, null));
+        CoverageMap.Area ok = CoverageMap.db(fine);
+        assertEquals(CoverageMap.Status.FINE, ok.status(), ok.evidence());
+        assertTrue(ok.evidence().startsWith("During the test (100 traced requests, 2% of all) a request made 1.4 database calls"), ok.evidence());
+        Signals many = Signals.none(null, null).withDb(new Signals.Db(List.of(
+                new com.proofix.runner.angio.TraceFile.PageDb("GET /accounts", 50, 31, 12, 30)), 0.02, null));
+        CoverageMap.Area bad = CoverageMap.db(many);
+        assertEquals(CoverageMap.Status.PROBLEM, bad.status());
+        assertTrue(bad.evidence().contains("one query per row"), bad.evidence());
+        assertEquals("DB", CoverageMap.build(result(levels(), null).outcome(), many, true).bottleneck().kind());
+    }
+
     static Signals locks(long waits, double waitMs, long parks, double parkMs) {
         return new Signals(Map.of(), null, new Signals.Jfr(0.3, 0.4, 0.5, 0, 0, 0, waits, waitMs,
                 List.of(new Signals.Named("com.example.Cache", waitMs, waits)), parks, parkMs, List.of(), List.of(), 300), null);

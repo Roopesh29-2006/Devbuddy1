@@ -55,6 +55,28 @@ class LocalAppTest {
     }
 
     @Test
+    void theTracingAgentRunsOnlyWithDevBuddysFileOnlyConfig() throws Exception {
+        Path agent = Files.writeString(dir.resolve("opentelemetry-javaagent.jar"), "x");
+        Path yaml = Files.writeString(dir.resolve("otel.yaml"), "x");
+        DevBuddyConfig on = cfg("");
+        LocalApp.Flags without = LocalApp.flags(on, null, agent, null);
+        assertTrue(without.jvm().stream().noneMatch(w -> w.startsWith("-javaagent")), "the agent's defaults would send to a collector");
+        LocalApp.Flags with = LocalApp.flags(on, null, agent, yaml);
+        assertTrue(with.jvm().contains("-javaagent:" + agent.toAbsolutePath()), with.jvm().toString());
+        assertTrue(with.jvm().contains("-Dotel.config.file=" + yaml.toAbsolutePath()));
+        assertTrue(with.listed().stream().anyMatch(l -> l.contains("nothing sent out")));
+        assertTrue(LocalApp.flags(cfg(", tracing: false"), null, agent, yaml).jvm().isEmpty());
+    }
+
+    @Test
+    void onlyAVerifiedAgentJarIsEverUsed() throws Exception {
+        Path fake = Files.writeString(dir.resolve("opentelemetry-javaagent.jar"), "not the pinned agent");
+        assertFalse(TracingAgent.verified(fake));
+        assertFalse(TracingAgent.verified(dir.resolve("missing.jar")));
+        assertEquals(null, TracingAgent.packaged(), "run from classes, not from a packaged jar");
+    }
+
+    @Test
     void aStartCommandGetsTheFlagsWhereItSays() throws Exception {
         DevBuddyConfig c = cfg(", command: 'java {jvmFlags} -jar my.jar {appFlags}', jfr: false");
         List<String> w = LocalApp.words(c, dir, LocalApp.flags(c, null, null, null));

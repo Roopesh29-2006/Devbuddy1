@@ -8,11 +8,25 @@ import java.util.Map;
  * every second (when exposed) and the Java Flight Recording summary (local mode). Anything not read is absent
  * here, with the reason; it is never guessed.
  */
-public record Signals(Map<String, Series> metrics, String metricsWhyMissing, Jfr jfr, String jfrWhyMissing) {
+public record Signals(Map<String, Series> metrics, String metricsWhyMissing, Jfr jfr, String jfrWhyMissing, Db db) {
+
+    public Signals(Map<String, Series> metrics, String metricsWhyMissing, Jfr jfr, String jfrWhyMissing) {
+        this(metrics, metricsWhyMissing, jfr, jfrWhyMissing, null);
+    }
 
     public static Signals none(String metricsWhy, String jfrWhy) {
         return new Signals(Map.of(), metricsWhy, null, jfrWhy);
     }
+
+    public Signals withDb(Db d) {
+        return new Signals(metrics, metricsWhyMissing, jfr, jfrWhyMissing, d);
+    }
+
+    /**
+     * Database use per page from the tracing agent's traces (a sample of requests over the whole test), most calls per
+     * request first; {@code whyMissing} when there are none.
+     */
+    public record Db(List<com.proofix.runner.angio.TraceFile.PageDb> pages, double sampleRatio, String whyMissing) {}
 
     /** One metric over the test: one sample per second, {@code level} = the level index it fell in (-1: between). */
     public record Series(String name, List<Sample> samples) {

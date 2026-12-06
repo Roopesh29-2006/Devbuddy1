@@ -68,9 +68,8 @@ public final class CoverageMap {
         Area cpu = cpu(s, li, at);
         Area locks = locks(s);
         areas.add(pool);
-        areas.add(new Area(DB_TIME, Status.NOT_CHECKED, tracing
-                ? "the tracing agent ran, but database calls per request are not read in a rate test yet"
-                : "needs the OpenTelemetry tracing agent (start.tracing with the agent downloaded); without it database calls are not counted"));
+        Area dbArea = db(s);
+        areas.add(dbArea);
         areas.add(threads);
         areas.add(cpu);
         areas.add(memory(s, li, at));
@@ -79,7 +78,7 @@ public final class CoverageMap {
         areas.add(errors(o, li, at));
 
         Bottleneck b;
-        Area closest = Stream.of(pool, threads, locks, cpu).filter(a -> a.status() == Status.PROBLEM || a.status() == Status.NEAR_LIMIT).findFirst().orElse(null);
+        Area closest = Stream.of(pool, dbArea, threads, locks, cpu).filter(a -> a.status() == Status.PROBLEM || a.status() == Status.NEAR_LIMIT).findFirst().orElse(null);
         if (o.inconclusive()) {
             b = new Bottleneck("NONE", null, "The test was inconclusive, so DevBuddy names no bottleneck and cannot say whether a bigger "
                     + "server would help. " + RateTest.WHAT_TO_DO);
@@ -91,6 +90,9 @@ public final class CoverageMap {
             b = new Bottleneck("SETTING", POOL, "A bigger server will not move this limit much: requests wait for one of a fixed number of "
                     + "database connections, and more CPU or memory does not add connections. Raise the pool size (if the database can "
                     + "take more connections) or make each request hold a connection for less time (fewer or faster queries).");
+        } else if (dbArea.status() == Status.PROBLEM) {
+            b = new Bottleneck("DB", DB_TIME, "A bigger server will not move this limit much: the time goes to the database calls each "
+                    + "request makes. Fewer calls per request (fetch together what is now fetched one by one) or faster queries help most.");
         } else if (threads.status() == Status.PROBLEM) {
             b = new Bottleneck("SETTING", THREADS, "A bigger server will not move this limit much: every web thread was busy, and the "
                     + "number of threads is a setting (server.tomcat.threads.max), not the size of the machine. Find what the threads "
@@ -182,6 +184,43 @@ public final class CoverageMap {
         text += String.format(Locale.ROOT, " Below the marks of %.0f%% for the app and %.0f%% for the whole machine.", 100 * CPU_NEAR_APP,
                 100 * CPU_NEAR_MACHINE);
         return new Area(CPU, Status.FINE, text);
+    }
+
+    /** A page with this many database calls per request or more: likely one query per row (the "N+1" pattern). */
+    public static final double DB_CALLS_HIGH = 10;
+    /** The database's share of the server time per request above which it is where the time goes. */
+    public static final double DB_SHARE_HIGH = 0.5;
+
+    static Area db(Signals s) {
+        Signals.Db d = s.db();
+        if (d == null) {
+            return new Area(DB_TIME, Status.NOT_CHECKED, "needs the OpenTelemetry tracing agent: it ships in the DevBuddy package "
+                    + "(lib folder) and runs in local mode with start.tracing on; without it database calls are not counted");
+        }
+        if (d.pages().isEmpty()) {
+            return new Area(DB_TIME, Status.NOT_CHECKED, d.whyMissing() == null ? "the tracing agent ran, but no traced request arrived" : d.whyMissing());
+        }
+        long traced = 0;
+        double calls = 0, dbMs = 0, serverMs = 0;
+        for (var p : d.pages()) {
+            traced += p.traced();
+            calls += p.dbCallsAvg() * p.traced();
+            dbMs += p.dbMsAvg() * p.traced();
+            serverMs += p.serverMsAvg() * p.traced();
+        }
+        var top = d.pages().get(0);
+        String text = String.format(Locale.ROOT, "During the test (%,d traced requests, %.0f%% of all) a request made %.1f database calls and "
+                        + "spent %.1f ms in the database on average. Most calls per request: %s, %.1f calls (%.1f ms).",
+                traced, 100 * d.sampleRatio(), calls / traced, dbMs / traced, top.page(), top.dbCallsAvg(), top.dbMsAvg());
+        if (top.dbCallsAvg() >= DB_CALLS_HIGH) {
+            return new Area(DB_TIME, Status.PROBLEM, text + " That many calls per request usually means one query per row "
+                    + "(the \"N+1\" pattern); fetching them together usually helps more than a bigger server.");
+        }
+        if (serverMs > 0 && dbMs / serverMs >= DB_SHARE_HIGH) {
+            return new Area(DB_TIME, Status.PROBLEM, text + String.format(Locale.ROOT, " The database took %.0f%% of the server time.",
+                    100 * dbMs / serverMs));
+        }
+        return new Area(DB_TIME, Status.FINE, text);
     }
 
     static Area memory(Signals s, int li, String at) {

@@ -46,9 +46,10 @@ public final class LocalApp {
             jvm.add("-XX:StartFlightRecording=filename=" + jfrFile.toAbsolutePath() + ",settings=profile,dumponexit=true");
             listed.add("Java Flight Recorder on (-XX:StartFlightRecording, profile settings), written to DevBuddy's data folder");
         }
-        if (c.start().tracing() && otelAgent != null && Files.isRegularFile(otelAgent)) {
+        // never without DevBuddy's config: the agent's defaults would try to send traces to a collector
+        if (c.start().tracing() && otelAgent != null && otelConfig != null && Files.isRegularFile(otelAgent)) {
             jvm.add("-javaagent:" + otelAgent.toAbsolutePath());
-            if (otelConfig != null) jvm.add("-Dotel.config.file=" + otelConfig.toAbsolutePath());
+            jvm.add("-Dotel.config.file=" + otelConfig.toAbsolutePath());
             listed.add("OpenTelemetry Java agent (tracing to a local file, nothing sent out)");
         }
         if (c.start().exposeMetrics()) {
