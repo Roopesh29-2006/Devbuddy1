@@ -3,6 +3,7 @@ package com.proofix.agent.rate;
 import com.proofix.agent.setup.PagePlan;
 import com.proofix.runner.angio.Capacity;
 import com.proofix.runner.angio.RateLoadGenerator;
+import com.proofix.runner.angio.RateStepUp;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -40,6 +41,17 @@ public final class RateJson {
                     "reason", r.outcome().knee().reason()));
         } else {
             measured.put("knee", "none found in the measured levels");
+        }
+        RateStepUp.Recheck c = r.outcome().recheck();
+        if (c != null) {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("level", c.index() + 1);
+            m.put("atPerSecond", c.rate());
+            m.put("result", c.confirmed() ? "CONFIRMED" : c.machine() ? "TEST_MACHINE_OVERLOADED" : "RUNS_DISAGREE");
+            m.put("why", c.why());
+            if (c.again() != null) m.put("rerun", level(c.again()));
+            if (!c.confirmed()) m.put("whatToDo", RateTest.WHAT_TO_DO);
+            measured.put("recheck", m);
         }
         measured.put("stoppedBecause", r.outcome().stoppedBecause() == null ? "all planned levels ran" : r.outcome().stoppedBecause());
         measured.put("notRunPerSecond", r.outcome().notRun());

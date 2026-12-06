@@ -39,33 +39,67 @@ class RateVerdictTest {
                 new Capacity.Range(800, 500, 1500), false, Capacity.Confidence.MEDIUM), 1000).answer());
     }
 
-    @Test
-    void aCollapseAtTheTargetIsAMeasuredNoEvenOnALateTestMachine() {
-        // the PetClinic rehearsal: 998 sent per second, 193 answered, the test machine late
-        var ok = RateReportTest.level(800, 800, 12, 20, 0, false);
-        var fell = RateReportTest.level(1000, 193, 5735, 8773, 0.68, true);
-        RateStepUp.Outcome o = new RateStepUp.Outcome(List.of(ok, fell), RateStepUp.knee(List.of(ok, fell)), "x", true, List.of(), Duration.ZERO);
-        Capacity.Prediction p = Capacity.predict(o.levels(), 1000, true);
-        RateTest.Verdict v = RateTest.verdict(o, p, 1000);
-        assertEquals(RateTest.Answer.NO, v.answer());
-        assertEquals(Capacity.Label.MEASURED, v.label());
-        assertTrue(v.text().contains("68.0%"), v.text());
-        assertEquals(1, o.knee().index());
+    /** A step-up whose generator returns these results in turn (levels, then the re-run). */
+    static RateStepUp.Outcome run(int start, int target, com.proofix.runner.angio.RateLoadGenerator.LevelResult... results) throws Exception {
+        java.util.Iterator<com.proofix.runner.angio.RateLoadGenerator.LevelResult> it = List.of(results).iterator();
+        return RateStepUp.run((pages, spec, caps, progress) -> it.next(),
+                List.of(com.proofix.runner.angio.RateLoadGenerator.Page.of(com.proofix.runner.angio.VerifiedTarget.loopback("http://127.0.0.1:9"),
+                        "GET /", "GET", "/", null, null)),
+                new RateStepUp.Plan(start, target, 2000, Duration.ofSeconds(30), Duration.ofMinutes(15), Duration.ZERO, Duration.ZERO),
+                new com.proofix.runner.angio.RateLoadGenerator.Caps(2000, Duration.ofSeconds(120), 0.2, 5), null);
+    }
+
+    static RateTest.Verdict verdict(RateStepUp.Outcome o) {
+        return RateTest.verdict(o, Capacity.predict(o.levels(), 1000, o.targetMeasured()), 1000);
     }
 
     @Test
-    void aCollapseBelowTheTargetIsAMeasuredNo() {
-        // the third PetClinic rehearsal: every level late, 800/s collapsed, 1,000/s never run
-        var a = RateReportTest.level(400, 400, 34, 605, 0, true);
+    void theFirstRehearsalIsInconclusiveNotNo() throws Exception {
+        // rehearsal 1, from its saved numbers: 25-800/s fine (p95 about 19 ms); 1,000/s: 998 sent, 193 answered,
+        // 9,259 of about 59,900 failed, the test machine late. The old rules said "No (MEASURED)".
+        var fell = RateReportTest.level(1000, 193, 5735, 8773, 0.155, true);
+        RateStepUp.Outcome o = run(25, 1000, RateReportTest.level(25, 25, 12, 19, 0, false), RateReportTest.level(50, 50, 12, 19, 0, false),
+                RateReportTest.level(100, 100, 12, 19, 0, false), RateReportTest.level(200, 200, 12, 19, 0, false),
+                RateReportTest.level(400, 400, 12, 19, 0, false), RateReportTest.level(800, 800, 12, 20, 0, false), fell, fell);
+        RateTest.Verdict v = verdict(o);
+        assertEquals(RateTest.Answer.INCONCLUSIVE, v.answer(), v.text());
+        assertTrue(v.text().startsWith("Inconclusive: at 1,000 requests per second the test machine was overloaded"), v.text());
+        assertTrue(v.text().contains("close other apps") && v.text().contains("remote mode"), v.text());
+        assertTrue(o.knee() == null);
+    }
+
+    @Test
+    void theThirdRehearsalIsInconclusiveToo() throws Exception {
+        // every level late, 800/s: 799 sent, 140 answered, 60% failed, stopped by the stop rule
+        var late = RateReportTest.level(400, 400, 34, 605, 0, true);
         var fell = RateReportTest.level(800, 140, 5453, 9512, 0.60, true);
-        RateStepUp.Outcome o = new RateStepUp.Outcome(List.of(a, fell), RateStepUp.knee(List.of(a, fell)), "x", false, List.of(1000), Duration.ZERO);
-        Capacity.Prediction p = Capacity.predict(o.levels(), 1000, false);
-        RateTest.Verdict v = RateTest.verdict(o, p, 1000);
-        assertEquals(RateTest.Answer.NO, v.answer());
-        assertEquals(Capacity.Label.MEASURED, v.label());
-        assertTrue(v.text().contains("below the target of 1,000"), v.text());
+        RateTest.Verdict v = verdict(run(400, 1000, late, fell, fell));
+        assertEquals(RateTest.Answer.INCONCLUSIVE, v.answer(), v.text());
     }
 
+    @Test
+    void rerunsThatDisagreeAreInconclusiveWithBothNumbers() throws Exception {
+        var ok = RateReportTest.level(400, 400, 12, 19, 0, false);
+        var fell = RateReportTest.level(800, 300, 5453, 9512, 0.60, false);
+        var fine = RateReportTest.level(800, 800, 12, 20, 0, false);
+        RateTest.Verdict v = verdict(run(400, 1000, ok, fell, fine));
+        assertEquals(RateTest.Answer.INCONCLUSIVE, v.answer(), v.text());
+        assertTrue(v.text().contains("9512 ms then 20.0 ms") && v.text().contains("60.0% then 0.0%"), v.text());
+        assertTrue(v.text().contains("remote mode"), v.text());
+    }
+
+    @Test
+    void aConfirmedCollapseBelowTheTargetIsAMeasuredNo() throws Exception {
+        // the generator kept up and the app's side failed, twice
+        var ok = RateReportTest.level(400, 400, 12, 19, 0, false);
+        var fell = RateReportTest.level(800, 300, 5453, 9512, 0.60, false);
+        var again = RateReportTest.level(800, 290, 5600, 9800, 0.62, false);
+        RateStepUp.Outcome o = run(400, 1000, ok, fell, again, RateReportTest.level(1000, 280, 6000, 11000, 0.7, false));
+        RateTest.Verdict v = verdict(o);
+        assertEquals(RateTest.Answer.NO, v.answer(), v.text());
+        assertEquals(Capacity.Label.MEASURED, v.label());
+        assertTrue(v.text().contains("below the target of 1,000") && v.text().contains("re-run after a cool-down agreed"), v.text());
+    }
     @Test
     @SuppressWarnings("unchecked")
     void thePredictionBlockIsPredictedInTheLedger() {

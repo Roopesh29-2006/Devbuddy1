@@ -15,6 +15,13 @@ import java.util.Locale;
  * the slowest 5% is more than {@value #P95_FACTOR}x the first level's, or throughput rose less than
  * {@value #MIN_GAIN} while the sent rate rose at least {@value #MIN_RATE_RISE}, or more than
  * {@value #ERROR_SHARE} of the answers were errors.
+ *
+ * <p><b>A busy test machine never makes a breaking point.</b> A level that looks like failing counts as the app's
+ * only when the generator kept up (not {@link RateLoadGenerator.Health#limited() limited}) and its failures are on
+ * the app's side (5xx, timeouts after sending) rather than this machine's (connections refused, reset, out of
+ * ports). Otherwise the test machine was overloaded and the run is inconclusive. A level that looks like the
+ * breaking point is re-run once after a cool-down; if the two runs differ by more than {@value #RECHECK_DIFF} in
+ * the slowest 5% or the error share, the run is inconclusive too ({@link Recheck}).
  */
 public final class RateStepUp {
     private RateStepUp() {}
@@ -26,19 +33,48 @@ public final class RateStepUp {
     /** A level counts as having reached the target rate when it sent at least this share of it. */
     public static final double REACHED_SHARE = 0.95;
     public static final Duration DEFAULT_WARMUP = Duration.ofSeconds(10);
+    /** Two runs of a level disagree when the slowest 5% or the error share differ by more than this share. */
+    public static final double RECHECK_DIFF = 0.30;
+    /** Slowest-5% differences below this are timer noise, not disagreement. */
+    public static final double RECHECK_NOISE_MS = 10;
+    public static final Duration DEFAULT_COOL_DOWN = Duration.ofSeconds(10);
 
-    public record Plan(int startRate, int targetRate, int maxRate, Duration perLevel, Duration maxTotal, Duration warmup) {}
+    /** {@code coolDown}: the pause before a level is re-run. */
+    public record Plan(int startRate, int targetRate, int maxRate, Duration perLevel, Duration maxTotal, Duration warmup,
+                       Duration coolDown) {
+        public Plan(int startRate, int targetRate, int maxRate, Duration perLevel, Duration maxTotal, Duration warmup) {
+            this(startRate, targetRate, maxRate, perLevel, maxTotal, warmup, DEFAULT_COOL_DOWN);
+        }
+    }
 
     /** {@code index} into the levels. */
     public record Knee(int index, double rate, String reason) {}
 
     /**
+     * The re-run of the level that looked like the breaking point. {@code again}: the re-run (null when it did not fit
+     * in the time cap). {@code confirmed}: both runs were the app's and agree. {@code machine}: the test machine was
+     * overloaded in either run. {@code why}: plain words, with both runs' numbers.
+     */
+    public record Recheck(int index, double rate, RateLoadGenerator.LevelResult again, boolean confirmed, boolean machine, String why) {}
+
+    /**
      * {@code stoppedBecause}: why no further level ran (plain words). {@code targetMeasured}: a level at the target
      * rate ran and sent at least {@value #REACHED_SHARE} of it without being limited by the test machine.
-     * {@code notRun}: the planned rates that were not run.
+     * {@code notRun}: the planned rates that were not run. {@code recheck}: null when no level looked like the
+     * breaking point.
      */
     public record Outcome(List<RateLoadGenerator.LevelResult> levels, Knee knee, String stoppedBecause, boolean targetMeasured,
-                          List<Integer> notRun, Duration took) {}
+                          List<Integer> notRun, Duration took, Recheck recheck) {
+        public Outcome(List<RateLoadGenerator.LevelResult> levels, Knee knee, String stoppedBecause, boolean targetMeasured,
+                       List<Integer> notRun, Duration took) {
+            this(levels, knee, stoppedBecause, targetMeasured, notRun, took, null);
+        }
+
+        /** Neither a yes nor a no can be given: the test machine was overloaded, or a re-run did not confirm the breaking point. */
+        public boolean inconclusive() {
+            return recheck != null && !recheck.confirmed();
+        }
+    }
 
     public interface Listener {
         default void levelStarts(int index, double rate, Duration duration) {}
@@ -46,6 +82,77 @@ public final class RateStepUp {
         default void second(double rate, long elapsedMillis, long answered, long errors, double p95Ms) {}
 
         default void levelDone(int index, RateLoadGenerator.LevelResult r) {}
+
+        default void rechecking(int index, double rate, Duration coolDown) {}
+
+        default void recheckDone(int index, RateLoadGenerator.LevelResult r) {}
+    }
+
+    /** One level's run; the real one is {@link RateLoadGenerator#run}, tests script it. */
+    public interface Sender {
+        RateLoadGenerator.LevelResult run(List<RateLoadGenerator.Page> pages, RateLoadGenerator.LevelSpec spec,
+                                          RateLoadGenerator.Caps caps, RateLoadGenerator.Progress progress) throws AngioException;
+    }
+
+    /** The level looks like the app failing: it fell over, more than {@value #ERROR_SHARE} failed, or the stop rule ended it. */
+    public static boolean looksFailing(RateLoadGenerator.LevelResult l) {
+        return l.collapsed() || l.errorShare() > ERROR_SHARE || l.stopReason() != null;
+    }
+
+    /** Why this machine, not the app, may explain the level (null: the generator kept up and the app's side failed). */
+    public static String machineWhy(RateLoadGenerator.LevelResult l) {
+        if (l.health().limited()) return l.health().why();
+        long machine = l.machineSideErrors();
+        if (machine > 0 && machine >= l.serverSideErrors()) {
+            return machine + " requests failed to connect on this machine (refused, reset or out of ports), against "
+                    + l.serverSideErrors() + " failures on the app's side";
+        }
+        return null;
+    }
+
+    /** A failing-looking level that this machine may explain: inconclusive, never the app's breaking point. */
+    public static String machineOverloaded(RateLoadGenerator.LevelResult l) {
+        String why = looksFailing(l) ? machineWhy(l) : null;
+        return why == null ? null : "the test machine was overloaded (" + why + ")";
+    }
+
+    /** The two runs' differences above {@value #RECHECK_DIFF} (null: they agree). */
+    static String disagreement(RateLoadGenerator.LevelResult a, RateLoadGenerator.LevelResult b) {
+        List<String> d = new ArrayList<>();
+        double pa = a.p95Nanos() / 1e6;
+        double pb = b.p95Nanos() / 1e6;
+        if (Math.abs(pa - pb) >= RECHECK_NOISE_MS && apart(pa, pb)) d.add("the slowest 5% took " + ms(a.p95Nanos()) + " then " + ms(b.p95Nanos()));
+        if (Math.max(a.errorShare(), b.errorShare()) > ERROR_SHARE && apart(a.errorShare(), b.errorShare())) {
+            d.add(String.format(Locale.ROOT, "errors were %.1f%% then %.1f%%", 100 * a.errorShare(), 100 * b.errorShare()));
+        }
+        return d.isEmpty() ? null : String.join(" and ", d);
+    }
+
+    static boolean apart(double x, double y) {
+        double m = Math.max(Math.abs(x), Math.abs(y));
+        return m > 0 && Math.abs(x - y) / m > RECHECK_DIFF;
+    }
+
+    static String both(RateLoadGenerator.LevelResult a, RateLoadGenerator.LevelResult b) {
+        return String.format(Locale.ROOT, "the slowest 5%% took %s then %s, errors %.1f%% then %.1f%%",
+                ms(a.p95Nanos()), ms(b.p95Nanos()), 100 * a.errorShare(), 100 * b.errorShare());
+    }
+
+    /** Judges a level and its re-run. */
+    public static Recheck recheck(int index, double rate, RateLoadGenerator.LevelResult first, RateLoadGenerator.LevelResult again) {
+        String m1 = machineWhy(first);
+        String m2 = machineWhy(again);
+        if (m1 != null || m2 != null) {
+            List<String> w = new ArrayList<>();
+            if (m1 != null) w.add("first run: " + m1);
+            if (m2 != null) w.add("re-run: " + m2);
+            return new Recheck(index, rate, again, false, true, "the test machine was overloaded (" + String.join("; ", w) + "); "
+                    + both(first, again));
+        }
+        String d = disagreement(first, again);
+        if (d != null) return new Recheck(index, rate, again, false, false, "two runs of this level disagree by more than "
+                + Math.round(RECHECK_DIFF * 100) + "%: " + d);
+        return new Recheck(index, rate, again, true, false, "a re-run after a cool-down agreed: " + both(first, again));
     }
 
     /** The planned rates: start, doubling, with the target rate (capped) as a level and as the last one. */
@@ -66,7 +173,7 @@ public final class RateStepUp {
         RateLoadGenerator.LevelResult prev = null;
         for (int i = 0; i < levels.size(); i++) {
             RateLoadGenerator.LevelResult l = levels.get(i);
-            if (l.health().limited() && !l.collapsed()) continue;
+            if (l.health().limited() || machineWhy(l) != null) continue;
             List<String> why = new ArrayList<>();
             if (base == null) {
                 base = l;
@@ -81,14 +188,10 @@ public final class RateStepUp {
             if (l.errorShare() > ERROR_SHARE) {
                 why.add(String.format(Locale.ROOT, "errors reached %.1f%% of answers", 100 * l.errorShare()));
             }
-            if (l.health().limited() && l.collapsed() && why.isEmpty()) {
+            if (l.collapsed() && why.isEmpty()) {
                 why.add(String.format(Locale.ROOT, "only %.0f of %.0f requests per second were answered in time", l.throughput(), l.sentRate()));
             }
-            if (!why.isEmpty()) {
-                String text = String.join(" and ", why);
-                if (l.health().limited()) text += " (the test machine was also sending late, so this level's latencies are less exact)";
-                return new Knee(i, l.offeredRate(), text);
-            }
+            if (!why.isEmpty()) return new Knee(i, l.offeredRate(), String.join(" and ", why));
             prev = l;
         }
         return null;
@@ -101,6 +204,11 @@ public final class RateStepUp {
 
     public static Outcome run(RateLoadGenerator gen, List<RateLoadGenerator.Page> pages, Plan plan, RateLoadGenerator.Caps caps,
                               Listener listener) throws AngioException {
+        return run((Sender) gen::run, pages, plan, caps, listener);
+    }
+
+    public static Outcome run(Sender gen, List<RateLoadGenerator.Page> pages, Plan plan, RateLoadGenerator.Caps caps,
+                              Listener listener) throws AngioException {
         Listener l = listener == null ? new Listener() {} : listener;
         long t0 = System.nanoTime();
         List<Integer> ladder = ladder(plan.startRate(), plan.targetRate(), Math.min(plan.maxRate(), caps.maxRate()));
@@ -111,6 +219,7 @@ public final class RateStepUp {
         }
         List<RateLoadGenerator.LevelResult> levels = new ArrayList<>();
         Knee knee = null;
+        Recheck recheck = null;
         String stopped = null;
         boolean reached = false;
         int i = 0;
@@ -126,6 +235,28 @@ public final class RateStepUp {
             levels.add(r);
             l.levelDone(i, r);
             Knee k = knee(levels);
+            String machine = machineOverloaded(r);
+            if (recheck == null && (knee == null && k != null || machine != null)) {
+                // looks like the breaking point: run it once more before believing it
+                Duration need = plan.coolDown().plus(cost(plan.perLevel()));
+                if (used.plus(need).compareTo(plan.maxTotal()) > 0) {
+                    recheck = new Recheck(i, rate, null, false, machine != null, (machine != null ? machine + "; " : "")
+                            + "no time was left within the time cap to re-run this level and confirm it");
+                } else {
+                    l.rechecking(i, rate, plan.coolDown());
+                    pause(plan.coolDown());
+                    RateLoadGenerator.LevelResult again = gen.run(pages, new RateLoadGenerator.LevelSpec(rate, plan.perLevel()), caps, null);
+                    used = used.plus(need);
+                    l.recheckDone(i, again);
+                    recheck = recheck(i, rate, r, again);
+                }
+                if (!recheck.confirmed()) {
+                    stopped = recheck.machine() ? "the test machine was overloaded, so this level is inconclusive"
+                            : "a re-run did not confirm the breaking point, so this level is inconclusive";
+                    i++;
+                    break;
+                }
+            }
             if (knee == null && k != null) knee = k;
             if (r.stopReason() != null) {
                 stopped = "the stop rule: " + r.stopReason();
@@ -133,7 +264,7 @@ public final class RateStepUp {
                 break;
             }
             boolean atTarget = rate >= plan.targetRate() || i == ladder.size() - 1;
-            if (rate >= plan.targetRate() && (!r.health().limited() || r.collapsed()) && r.sentRate() >= REACHED_SHARE * rate) reached = true;
+            if (rate >= plan.targetRate() && !r.health().limited() && machine == null && r.sentRate() >= REACHED_SHARE * rate) reached = true;
             if (atTarget) {
                 stopped = rate >= plan.targetRate() ? "the target rate was run"
                         : "the rate cap of " + Math.min(plan.maxRate(), caps.maxRate()) + " per second was reached";
@@ -148,7 +279,17 @@ public final class RateStepUp {
         }
         List<Integer> notRun = new ArrayList<>(ladder.subList(Math.min(i, ladder.size()), ladder.size()));
         return new Outcome(List.copyOf(levels), knee, stopped, reached, List.copyOf(notRun),
-                Duration.ofNanos(System.nanoTime() - t0));
+                Duration.ofNanos(System.nanoTime() - t0), recheck);
+    }
+
+    private static void pause(Duration d) throws AngioException {
+        if (d.isZero() || d.isNegative()) return;
+        try {
+            Thread.sleep(d.toMillis());
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new AngioException("the test was interrupted");
+        }
     }
 
     static String ms(long nanos) {

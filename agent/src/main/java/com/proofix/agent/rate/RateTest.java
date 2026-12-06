@@ -32,7 +32,11 @@ public final class RateTest {
     /** DevBuddy's answer to "can the app handle the target?", computed from the numbers. */
     public record Verdict(Answer answer, Capacity.Label label, String text) {}
 
-    public enum Answer { YES, NO, PROBABLY_YES, PROBABLY_NOT, UNCLEAR, UNKNOWN }
+    public enum Answer { YES, NO, PROBABLY_YES, PROBABLY_NOT, UNCLEAR, UNKNOWN, INCONCLUSIVE }
+
+    /** What to do after an inconclusive run (verdict, console and report). */
+    public static final String WHAT_TO_DO = "To get an answer: close other apps on this computer and run the test again, or use "
+            + "remote mode (the app on another machine, such as a staging server, and DevBuddy on this one).";
 
     /** Requests per second the pages are sent, step by step, and the caps. */
     public static RateStepUp.Plan plan(DevBuddyConfig c, Duration warmup) {
@@ -47,11 +51,11 @@ public final class RateTest {
                 l.stopErrorSeconds());
     }
 
-    /** The longest it can take: warm-up plus every planned level (it usually stops earlier). */
+    /** The longest it can take: warm-up, every planned level and one re-run after a cool-down (it usually stops earlier). */
     public static Duration estimate(DevBuddyConfig c, Duration warmup) {
         RateStepUp.Plan p = plan(c, warmup);
         int levels = RateStepUp.ladder(p.startRate(), p.targetRate(), p.maxRate()).size();
-        Duration all = warmup.plus(p.perLevel().plusSeconds(2).multipliedBy(levels));
+        Duration all = warmup.plus(p.perLevel().plusSeconds(2).multipliedBy(levels + 1)).plus(p.coolDown());
         return all.compareTo(p.maxTotal()) > 0 ? p.maxTotal() : all;
     }
 
@@ -78,6 +82,20 @@ public final class RateTest {
      * handled = errors at most 1% and the slowest 5% within the goal.
      */
     public static Verdict verdict(RateStepUp.Outcome o, Capacity.Prediction p, int goalMs) {
+        if (o.inconclusive()) {
+            RateStepUp.Recheck c = o.recheck();
+            return new Verdict(Answer.INCONCLUSIVE, Capacity.Label.MEASURED, String.format(java.util.Locale.ROOT,
+                    "Inconclusive: at %s requests per second %s. This is not a measured breaking point of the app. %s",
+                    Fmt.rate(c.rate()), c.why(), WHAT_TO_DO));
+        }
+        if (o.knee() != null && o.recheck() != null && o.recheck().confirmed()) {
+            RateLoadGenerator.LevelResult l = o.levels().get(o.knee().index());
+            if (l.collapsed() && l.offeredRate() < p.targetRate()) {
+                return new Verdict(Answer.NO, Capacity.Label.MEASURED, String.format(java.util.Locale.ROOT,
+                        "No (MEASURED): at %s requests per second, below the target of %s, only %s per second were answered, with %s errors (%s).",
+                        Fmt.rate(l.offeredRate()), Fmt.rate(p.targetRate()), Fmt.rate(l.throughput()), Fmt.pct(l.errorShare()), o.recheck().why()));
+            }
+        }
         if (p.label() == Capacity.Label.MEASURED && p.measuredLevel() != null) {
             RateLoadGenerator.LevelResult l = o.levels().get(p.measuredLevel());
             double p95 = l.p95Nanos() / 1e6;
@@ -86,13 +104,6 @@ public final class RateTest {
                     "%s (MEASURED): at %s requests per second the slowest 5%% took %s with %s errors (goal: %s).",
                     ok ? "Yes" : "No", Fmt.rate(l.offeredRate()), Fmt.ms(p95), Fmt.pct(l.errorShare()), Fmt.ms(goalMs));
             return new Verdict(ok ? Answer.YES : Answer.NO, Capacity.Label.MEASURED, text);
-        }
-        for (RateLoadGenerator.LevelResult l : o.levels()) {
-            if (l.collapsed() && l.offeredRate() <= p.targetRate()) {
-                return new Verdict(Answer.NO, Capacity.Label.MEASURED, String.format(java.util.Locale.ROOT,
-                        "No (MEASURED): at %s requests per second, below the target of %s, only %s per second were answered, with %s errors.",
-                        Fmt.rate(l.offeredRate()), Fmt.rate(p.targetRate()), Fmt.rate(l.throughput()), Fmt.pct(l.errorShare())));
-            }
         }
         if (p.fit() == null) {
             return new Verdict(Answer.UNKNOWN, Capacity.Label.PREDICTED,

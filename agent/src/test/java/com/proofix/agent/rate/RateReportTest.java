@@ -94,6 +94,35 @@ class RateReportTest {
     }
 
     @Test
+    @SuppressWarnings("unchecked")
+    void anInconclusiveRunSaysWhatToDoAndShowsBothRuns() throws Exception {
+        List<RateLoadGenerator.LevelResult> ls = new ArrayList<>(levels().subList(0, 3));
+        RateLoadGenerator.LevelResult fell = level(200, 60, 3000, 9000, 0.4, true);
+        ls.add(fell);
+        DevBuddyConfig c = DevBuddyConfig.parse("target: {mode: attach, port: 8080}\nready: {healthUrl: /health}\n"
+                + "load: {targetUsers: 10000, secondsBetweenClicks: 10, startRate: 25}\n");
+        RateStepUp.Outcome o = new RateStepUp.Outcome(ls, null, "the test machine was overloaded, so this level is inconclusive", false,
+                List.of(400, 800, 1000), Duration.ofMinutes(5), RateStepUp.recheck(3, 200, fell, fell));
+        Capacity.Prediction p = Capacity.predict(ls, 1000, false);
+        RateTest.Inputs in = new RateTest.Inputs(c, VerifiedTarget.loopback("http://127.0.0.1:8080"), RequestAuth.none(),
+                new PagePlan.Plan(List.of(new PagePlan.Planned("GET /accounts", "GET", "/accounts", null, false)), List.of(), List.of()), Duration.ZERO);
+        RateTest.Result r = new RateTest.Result(in, RateTest.plan(c, Duration.ZERO), RateTest.caps(c), o, p, RateTest.verdict(o, p, 1000),
+                Instant.parse("2026-12-06T10:00:00Z"));
+        assertEquals(RateTest.Answer.INCONCLUSIVE, r.verdict().answer());
+        CoverageMap.Result cov = CoverageMap.build(o, Signals.none(null, null), false);
+        assertTrue(cov.bottleneck().advice().contains("inconclusive") && cov.bottleneck().advice().contains(RateTest.WHAT_TO_DO));
+        String html = HtmlReport.render(r, cov, new HtmlReport.Safety("local", null, List.of(), "none", List.of()), ZoneOffset.UTC);
+        assertTrue(html.contains("Inconclusive, what to do:"), html);
+        assertTrue(html.contains("4 again"), "the re-run row");
+        assertTrue(html.contains("Not measured: at 200 requests per second the test machine was overloaded"), html);
+        Map<String, Object> json = RateJson.of(r);
+        Map<String, Object> recheck = (Map<String, Object>) ((Map<String, Object>) json.get("measured")).get("recheck");
+        assertEquals("TEST_MACHINE_OVERLOADED", recheck.get("result"));
+        assertEquals(RateTest.WHAT_TO_DO, recheck.get("whatToDo"));
+        assertTrue(recheck.containsKey("rerun"));
+    }
+
+    @Test
     void aMachineLimitedLevelPointsToRemoteMode() throws Exception {
         List<RateLoadGenerator.LevelResult> ls = new ArrayList<>(levels().subList(0, 3));
         ls.add(level(200, 150, 30, 60, 0, true));

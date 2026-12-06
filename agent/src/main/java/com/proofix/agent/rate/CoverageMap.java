@@ -69,7 +69,10 @@ public final class CoverageMap {
         areas.add(errors(o, li, at));
 
         Bottleneck b;
-        if (pool.status() == Status.PROBLEM) {
+        if (o.inconclusive()) {
+            b = new Bottleneck("NONE", null, "The test was inconclusive, so DevBuddy names no bottleneck and cannot say whether a bigger "
+                    + "server would help. " + RateTest.WHAT_TO_DO);
+        } else if (pool.status() == Status.PROBLEM) {
             b = new Bottleneck("SETTING", POOL, "A bigger server will not move this limit much: requests wait for one of a fixed number of "
                     + "database connections, and more CPU or memory does not add connections. Raise the pool size (if the database can "
                     + "take more connections) or make each request hold a connection for less time (fewer or faster queries).");

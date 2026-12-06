@@ -236,6 +236,16 @@ public final class TestCommand {
                     sig.levelDone(index, lr);
                     progress.levelDone(index, lr);
                 }
+
+                @Override
+                public void rechecking(int index, double rate, Duration coolDown) {
+                    progress.rechecking(index, rate, coolDown);
+                }
+
+                @Override
+                public void recheckDone(int index, RateLoadGenerator.LevelResult lr) {
+                    progress.recheckDone(index, lr);
+                }
             };
             sout.println("Testing (it stops at the target, one level past the breaking point, or a cap)...");
             RateTest.Result r;

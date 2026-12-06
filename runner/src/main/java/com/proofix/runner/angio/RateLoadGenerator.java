@@ -139,6 +139,16 @@ public final class RateLoadGenerator {
         public boolean collapsed() {
             return sentRate >= SENT_SHARE * offeredRate && (throughput < COLLAPSE_SHARE * sentRate || errorShare() > COLLAPSE_ERRORS);
         }
+
+        /** Failures on the app's side: 5xx answers, and requests that were sent but not answered in time. */
+        public long serverSideErrors() {
+            return errors.getOrDefault("5xx", 0L) + errors.getOrDefault("timeout", 0L);
+        }
+
+        /** Failures on this machine's side: connections refused, reset or not made (socket or port exhaustion here). */
+        public long machineSideErrors() {
+            return errors.getOrDefault("connection", 0L);
+        }
     }
 
     /** About once a second while a level runs. */
@@ -307,6 +317,8 @@ public final class RateLoadGenerator {
             HttpResponse<Void> r = client.send(b.build(), HttpResponse.BodyHandlers.discarding());
             int st = r.statusCode();
             return st == 503 && r.headers().firstValue("Retry-After").isPresent() ? RATE_LIMITED_503 : st;
+        } catch (java.net.http.HttpConnectTimeoutException e) {
+            return CONNECTION; // never connected: nothing was sent, so not the app's timeout
         } catch (HttpTimeoutException e) {
             return TIMEOUT;
         } catch (IOException e) {

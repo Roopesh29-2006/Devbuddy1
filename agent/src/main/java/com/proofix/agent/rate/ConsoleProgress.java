@@ -27,4 +27,17 @@ public final class ConsoleProgress implements RateStepUp.Listener {
                 + (r.health().limited() ? "  [limited by the test machine: " + r.health().why() + "]" : "")
                 + (r.stopReason() != null ? "  [stopped: " + r.stopReason() + "]" : ""));
     }
+
+    @Override
+    public void rechecking(int index, double rate, Duration coolDown) {
+        out.println("  level " + (index + 1) + " looks like the breaking point: re-running it once after a " + coolDown.toSeconds()
+                + " s cool-down to confirm ...");
+    }
+
+    @Override
+    public void recheckDone(int index, RateLoadGenerator.LevelResult r) {
+        out.println("  level " + (index + 1) + " re-run: sent " + Fmt.rate(r.sentRate()) + "/s, answered " + Fmt.rate(r.throughput())
+                + "/s, p95 " + Fmt.ms(r.p95Nanos() / 1e6) + ", errors " + Fmt.pct(r.errorShare())
+                + (r.health().limited() ? "  [limited by the test machine: " + r.health().why() + "]" : ""));
+    }
 }

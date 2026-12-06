@@ -44,9 +44,13 @@ public final class HtmlReport {
         h.append("<p class=\"verdict ").append(r.verdict().answer().name().toLowerCase(Locale.ROOT)).append("\"><b>Can the app handle the target?</b> ")
                 .append(esc(r.verdict().text())).append(' ').append(tag(r.verdict().label())).append("</p>");
         h.append("<p><b>Where does it break?</b> ");
-        if (o.knee() != null) {
+        if (o.inconclusive()) {
+            h.append("Not measured: at ").append(Fmt.rate(o.recheck().rate())).append(" requests per second ")
+                    .append(esc(o.recheck().why())).append('.');
+        } else if (o.knee() != null) {
             h.append("At about ").append(Fmt.rate(o.knee().rate())).append(" requests per second ").append(tag(Capacity.Label.MEASURED))
                     .append(": ").append(esc(o.knee().reason())).append('.');
+            if (o.recheck() != null && o.recheck().confirmed()) h.append(' ').append(esc(cap(o.recheck().why()))).append('.');
         } else {
             h.append("No breaking point was found in the measured levels ").append(tag(Capacity.Label.MEASURED)).append('.');
         }
@@ -59,11 +63,14 @@ public final class HtmlReport {
         for (CoverageMap.Area a : cov.areas()) if (a.status() == CoverageMap.Status.PROBLEM) problems.add(a.name() + ": " + a.evidence());
         h.append(problems.isEmpty() ? "No checked area shows a problem. " : esc(String.join(" ", problems)) + " ");
         h.append(esc(cov.bottleneck().advice())).append("</p>");
+        if (o.inconclusive()) {
+            h.append("<p class=\"note\"><b>Inconclusive, what to do:</b> ").append(esc(RateTest.WHAT_TO_DO)).append("</p>");
+        }
         boolean limited = o.levels().stream().anyMatch(l -> l.health().limited());
         if (limited) {
             h.append("<p class=\"note\"><b>Limited by the test machine:</b> at some levels this computer could not send requests on time, so "
-                    + "those levels' latencies are less exact and they were left out of the prediction; such a level counts as the breaking point only "
-                    + "when the app clearly fell over (most requests sent but not answered in time). "
+                    + "those levels' latencies are less exact and they were left out of the prediction; such a level is never counted as the "
+                    + "app's breaking point. "
                     + "Remote mode (the app on a staging server, DevBuddy on another machine) gives higher, more reliable numbers.</p>");
         }
         h.append("</section>");
@@ -102,6 +109,18 @@ public final class HtmlReport {
                     .append("</td><td>").append(l.errors().get("4xx")).append("</td><td>").append(l.errors().get("5xx"))
                     .append("</td><td>").append(l.errors().get("connection")).append("</td><td>").append(esc(String.join("; ", notes)))
                     .append("</td></tr>");
+            if (o.recheck() != null && o.recheck().index() == i && o.recheck().again() != null) {
+                RateLoadGenerator.LevelResult a = o.recheck().again();
+                String note = o.recheck().confirmed() ? "re-run: agreed" : o.recheck().machine() ? "re-run: test machine overloaded" : "re-run: disagreed";
+                if (a.health().limited()) note += "; limited by the test machine: " + a.health().why();
+                h.append("<tr class=\"lim\"><td>").append(i + 1).append(" again</td><td>").append(Fmt.rate(a.offeredRate()))
+                        .append("</td><td>").append(Fmt.rate(a.sentRate())).append("</td><td>").append(Fmt.rate(a.throughput()))
+                        .append("</td><td>").append(Fmt.ms(a.p50Nanos() / 1e6)).append("</td><td>").append(Fmt.ms(a.p95Nanos() / 1e6))
+                        .append("</td><td>").append(Fmt.ms(a.p99Nanos() / 1e6)).append("</td><td>").append(Fmt.pct(a.errorShare()))
+                        .append("</td><td>").append(a.errors().get("timeout")).append("</td><td>").append(a.errors().get("4xx"))
+                        .append("</td><td>").append(a.errors().get("5xx")).append("</td><td>").append(a.errors().get("connection"))
+                        .append("</td><td>").append(esc(note)).append("</td></tr>");
+            }
         }
         h.append("</table><p class=\"sub\">Latency counts from when each request was due to be sent, so a slow app is never under-reported. "
                 + "Stopped because: ").append(esc(o.stoppedBecause() == null ? "all planned levels ran" : o.stoppedBecause())).append('.');
@@ -182,6 +201,10 @@ public final class HtmlReport {
 
     static String conf(Capacity.Prediction p) {
         return p.confidence().name().toLowerCase(Locale.ROOT) + " confidence";
+    }
+
+    static String cap(String s) {
+        return s.isEmpty() ? s : Character.toUpperCase(s.charAt(0)) + s.substring(1);
     }
 
     static String tag(Capacity.Label l) {
