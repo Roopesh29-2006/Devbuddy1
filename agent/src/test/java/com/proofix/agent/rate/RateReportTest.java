@@ -93,6 +93,68 @@ class RateReportTest {
         assertFalse(html.contains("Limited by the test machine"));
     }
 
+    @Test
+    void aPerfectRunSitsOnTheIdealLine() throws Exception {
+        List<RateLoadGenerator.LevelResult> ls = List.of(level(25, 25, 10, 20, 0, false), level(50, 50, 10, 20, 0, false),
+                level(100, 100, 10, 20, 0, false), level(200, 200, 10, 20, 0, false), level(400, 400, 10, 20, 0, false));
+        String chart = HtmlReport.throughputChart(result(ls, null));
+        java.util.regex.Matcher d = java.util.regex.Pattern.compile("class=\"ideal\" d=\"([^\"]+)\"").matcher(chart);
+        assertTrue(d.find(), chart);
+        String ideal = d.group(1);
+        java.util.regex.Matcher c = java.util.regex.Pattern.compile("<circle cx=\"([0-9.]+)\" cy=\"([0-9.]+)\" r=\"4\"[^>]*><title>MEASURED").matcher(chart);
+        int points = 0;
+        while (c.find()) {
+            points++;
+            assertTrue(ideal.contains(c.group(1) + "," + c.group(2)), "point " + c.group() + " off the ideal " + ideal);
+        }
+        assertEquals(5, points);
+        assertTrue(ideal.split(" L").length >= 5, "the ideal bends through every level on the log x-axis: " + ideal);
+    }
+
+    static Signals cpu(double app, Double machine) {
+        Map<String, Signals.Series> m = new java.util.HashMap<>();
+        m.put("process.cpu.usage", flat("c", 5, app));
+        if (machine != null) m.put("system.cpu.usage", flat("s", 5, machine));
+        return new Signals(m, null, null, null);
+    }
+
+    @Test
+    void cpuIsNearTheLimitFrom70PercentForTheAppOr85ForTheMachine() throws Exception {
+        RateStepUp.Outcome o = result(levels(), null).outcome();
+        CoverageMap.Area app = CoverageMap.cpu(cpu(0.72, 0.75), 2, "at 100 requests per second");
+        assertEquals(CoverageMap.Status.NEAR_LIMIT, app.status(), app.evidence());
+        assertTrue(app.evidence().contains("the most likely limit above this rate") && app.evidence().contains("DevBuddy's load shares this machine"),
+                app.evidence());
+        assertEquals(CoverageMap.Status.NEAR_LIMIT, CoverageMap.cpu(cpu(0.50, 0.86), 2, "at").status());
+        CoverageMap.Area fine = CoverageMap.cpu(cpu(0.50, 0.60), 2, "at");
+        assertEquals(CoverageMap.Status.FINE, fine.status(), fine.evidence());
+        assertEquals(CoverageMap.Status.FINE, CoverageMap.cpu(cpu(0.69, null), 2, "at").status());
+        // the report shows it as a warning, and it is the likely limit
+        CoverageMap.Result cov = CoverageMap.build(o, cpu(0.75, 0.9), false);
+        assertEquals("CPU", cov.bottleneck().kind());
+        assertTrue(html(result(levels(), null), cov).contains("&#x26A0;&#xFE0F; near the limit"));
+    }
+
+    static Signals locks(long waits, double waitMs, long parks, double parkMs) {
+        return new Signals(Map.of(), null, new Signals.Jfr(0.3, 0.4, 0.5, 0, 0, 0, waits, waitMs,
+                List.of(new Signals.Named("com.example.Cache", waitMs, waits)), parks, parkMs, List.of(), List.of(), 300), null);
+    }
+
+    @Test
+    void theLocksRowCountsRealLockWaitsOnlyWithoutRawTotals() {
+        // the PetClinic shape: a few short lock waits, a great many thread parks (idle pool threads)
+        CoverageMap.Area fine = CoverageMap.locks(locks(12, 340, 250_000, 9_800_000));
+        assertEquals(CoverageMap.Status.FINE, fine.status());
+        assertTrue(fine.evidence().contains("Thread parks (normal idle waiting, not a problem) are left out"), fine.evidence());
+        assertFalse(fine.evidence().contains("9800000") || fine.evidence().contains("340 ms") || fine.evidence().contains("ms in all"), fine.evidence());
+        assertFalse(fine.evidence().contains("250000"), "park counts are not shown");
+        assertEquals(CoverageMap.Status.FINE, CoverageMap.locks(locks(0, 0, 9, 1000)).status());
+        // real contention: more than 100 ms blocked per second of test
+        CoverageMap.Area bad = CoverageMap.locks(locks(9000, 60_000, 10, 10));
+        assertEquals(CoverageMap.Status.PROBLEM, bad.status());
+        assertTrue(bad.evidence().contains("Most waited-for: com.example.Cache") && !bad.evidence().contains("60000"), bad.evidence());
+    }
+
     static RateTest.Result scripted(String load, RateLoadGenerator.LevelResult... results) throws Exception {
         DevBuddyConfig c = DevBuddyConfig.parse("target: {mode: attach, port: 8080}\nready: {healthUrl: /health}\nload: " + load + "\n");
         RateStepUp.Outcome o = RateVerdictTest.run(c.load().startRate(), c.load().targetRate(), results);

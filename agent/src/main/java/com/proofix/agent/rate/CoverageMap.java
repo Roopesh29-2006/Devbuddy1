@@ -17,7 +17,8 @@ import java.util.stream.Stream;
 public final class CoverageMap {
     private CoverageMap() {}
 
-    public enum Status { FINE, PROBLEM, NOT_CHECKED }
+    /** NEAR_LIMIT: fine at this rate, but the most likely limit above it. */
+    public enum Status { FINE, NEAR_LIMIT, PROBLEM, NOT_CHECKED }
 
     public record Area(String name, Status status, String evidence) {}
 
@@ -26,7 +27,9 @@ public final class CoverageMap {
 
     public record Result(List<Area> areas, Bottleneck bottleneck, int levelIndex, String levelText) {}
 
-    public static final double CPU_HIGH = 0.85;
+    /** CPU is near the limit from these shares: the app's own, or the whole machine's. */
+    public static final double CPU_NEAR_APP = 0.70;
+    public static final double CPU_NEAR_MACHINE = 0.85;
     public static final double THREADS_FULL = 0.95;
     public static final double GC_SHARE_HIGH = 0.05;
     public static final double GC_MAX_PAUSE_MS = 500;
@@ -76,7 +79,7 @@ public final class CoverageMap {
         areas.add(errors(o, li, at));
 
         Bottleneck b;
-        Area closest = Stream.of(pool, threads, locks, cpu).filter(a -> a.status() == Status.PROBLEM).findFirst().orElse(null);
+        Area closest = Stream.of(pool, threads, locks, cpu).filter(a -> a.status() == Status.PROBLEM || a.status() == Status.NEAR_LIMIT).findFirst().orElse(null);
         if (o.inconclusive()) {
             b = new Bottleneck("NONE", null, "The test was inconclusive, so DevBuddy names no bottleneck and cannot say whether a bigger "
                     + "server would help. " + RateTest.WHAT_TO_DO);
@@ -96,9 +99,10 @@ public final class CoverageMap {
         } else if (locks.status() == Status.PROBLEM) {
             b = new Bottleneck("LOCK", LOCKS, "A bigger server will not move this limit much: threads wait for each other on a lock, "
                     + "so more cores mostly add waiting threads. Shorten or remove the locked section (the most waited-for lock is named in the Locks row of the report's coverage map).");
-        } else if (cpu.status() == Status.PROBLEM) {
-            b = new Bottleneck("CPU", CPU, "The app is CPU-bound: more CPU (a bigger server, or more instances behind a load balancer) "
-                    + "raises the limit, and so does making the hottest methods cheaper.");
+        } else if (cpu.status() == Status.PROBLEM || cpu.status() == Status.NEAR_LIMIT) {
+            b = new Bottleneck("CPU", CPU, "CPU is the most likely limit: more CPU (a bigger server, or more instances behind a load "
+                    + "balancer) raises it, and so does making the hottest methods cheaper. In local mode DevBuddy's load shares the "
+                    + "machine, so remote mode shows the app's own share.");
         } else {
             boolean anyChecked = areas.stream().anyMatch(a -> a.status() != Status.NOT_CHECKED && !a.name().equals(ERRORS));
             b = new Bottleneck("NONE", null, anyChecked
@@ -167,10 +171,17 @@ public final class CoverageMap {
             text += String.format(Locale.ROOT, " Busiest code: %s (%.0f%% of CPU samples).", hot.name(), 100 * hot.value());
         }
         Signals.Series sys = series(s, "system.cpu.usage");
-        if (sys != null && sys.maxIn(li) != null && sys.maxIn(li) >= 0.9) {
-            text += String.format(Locale.ROOT, " The whole machine was at %.0f%%: in local mode DevBuddy's load shares it.", 100 * sys.maxIn(li));
+        Double machine = sys == null ? null : sys.maxIn(li);
+        if (machine != null) text += String.format(Locale.ROOT, " The whole machine was at up to %.0f%%.", 100 * machine);
+        boolean near = v >= CPU_NEAR_APP || machine != null && machine >= CPU_NEAR_MACHINE;
+        if (near) {
+            text += " Near the limit: CPU is the most likely limit above this rate. In local mode DevBuddy's load shares this machine, "
+                    + "so part of the machine's CPU was DevBuddy's.";
+            return new Area(CPU, Status.NEAR_LIMIT, text);
         }
-        return new Area(CPU, v >= CPU_HIGH ? Status.PROBLEM : Status.FINE, text);
+        text += String.format(Locale.ROOT, " Below the marks of %.0f%% for the app and %.0f%% for the whole machine.", 100 * CPU_NEAR_APP,
+                100 * CPU_NEAR_MACHINE);
+        return new Area(CPU, Status.FINE, text);
     }
 
     static Area memory(Signals s, int li, String at) {
@@ -195,12 +206,18 @@ public final class CoverageMap {
     static Area locks(Signals s) {
         if (s.jfr() == null) return new Area(LOCKS, Status.NOT_CHECKED, jfrMissing(s));
         Signals.Jfr j = s.jfr();
+        // real contention only: threads blocked entering a synchronized lock. Thread parks are idle threads waiting for
+        // work (pools, queues): normal, so left out.
         double perSecond = j.recordedSeconds() <= 0 ? 0 : j.lockWaitTotalMs() / j.recordedSeconds();
-        String top = j.topLocks().isEmpty() ? "" : " Most waited-for: " + j.topLocks().get(0).name() + " ("
-                + Math.round(j.topLocks().get(0).value()) + " ms).";
-        String text = String.format(Locale.ROOT, "%d lock waits, %.0f ms in all (%.0f ms per second of test); %d thread parks, %.0f ms in all.%s",
-                j.lockWaits(), j.lockWaitTotalMs(), perSecond, j.parks(), j.parkTotalMs(), top);
-        return new Area(LOCKS, perSecond > LOCK_MS_PER_SECOND ? Status.PROBLEM : Status.FINE, text);
+        String parks = " Thread parks (normal idle waiting, not a problem) are left out.";
+        if (j.lockWaits() == 0) return new Area(LOCKS, Status.FINE, "No thread waited for a lock held by another." + parks);
+        if (perSecond > LOCK_MS_PER_SECOND) {
+            String top = j.topLocks().isEmpty() ? "" : " Most waited-for: " + j.topLocks().get(0).name() + ".";
+            return new Area(LOCKS, Status.PROBLEM, String.format(Locale.ROOT, "Threads often waited for each other's locks: %d waits, "
+                    + "blocking requests for about %.0f ms in every second of the test.%s%s", j.lockWaits(), perSecond, top, parks));
+        }
+        return new Area(LOCKS, Status.FINE, String.format(Locale.ROOT,
+                "Threads rarely waited for each other's locks (%d short waits, well within normal).%s", j.lockWaits(), parks));
     }
 
     static Area outside(Signals s) {

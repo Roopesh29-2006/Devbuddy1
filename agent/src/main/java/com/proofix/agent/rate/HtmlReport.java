@@ -82,7 +82,9 @@ public final class HtmlReport {
             }
         } else {
             List<String> problems = new ArrayList<>();
-            for (CoverageMap.Area a : cov.areas()) if (a.status() == CoverageMap.Status.PROBLEM) problems.add(a.name() + ": " + a.evidence());
+            for (CoverageMap.Area a : cov.areas()) {
+                if (a.status() == CoverageMap.Status.PROBLEM || a.status() == CoverageMap.Status.NEAR_LIMIT) problems.add(a.name() + ": " + a.evidence());
+            }
             h.append(problems.isEmpty() ? "No checked area shows a problem. " : esc(String.join(" ", problems)) + " ");
             h.append(esc(cov.bottleneck().advice())).append("</p>");
         }
@@ -105,6 +107,7 @@ public final class HtmlReport {
             String icon = switch (a.status()) {
                 case FINE -> "<span class=\"ok\">&#x2705; fine</span>";
                 case PROBLEM -> "<span class=\"warn\">&#x26A0;&#xFE0F; problem</span>";
+                case NEAR_LIMIT -> "<span class=\"warn\">&#x26A0;&#xFE0F; near the limit</span>";
                 case NOT_CHECKED -> "<span class=\"nc\">&#x2796; not checked</span>";
             };
             h.append("<tr><td>").append(esc(a.name())).append("</td><td>").append(icon).append("</td><td>").append(esc(a.evidence())).append("</td></tr>");
@@ -265,8 +268,9 @@ public final class HtmlReport {
         if (p.capacity() != null && Double.isFinite(p.capacity().high())) max = Math.max(max, p.capacity().high());
         max = nice(max);
         StringBuilder s = frame("Answered per second vs requests sent per second", "requests per second (log scale)", max, lo, hi, "/s");
-        // ideal: answered = sent
-        s.append(line(xPos(lo, lo, hi), yPos(lo, max), xPos(hi, lo, hi), yPos(hi, max), REF, true))
+        // ideal: answered = sent, through the same x positions as the levels (on a log x-axis y = x is a curve, not a straight line)
+        s.append("<path class=\"ideal\" d=\"").append(idealPath(o.levels(), target, lo, hi, max)).append("\" fill=\"none\" stroke=\"")
+                .append(REF).append("\" stroke-width=\"1.5\" stroke-dasharray=\"4 3\"/>")
                 .append(label(xPos(hi, lo, hi) - 14, yPos(hi, max) + 4, "ideal", REF, "end"));
         s.append(series(o.levels(), lo, hi, max, l -> l.throughput(), "answered", "/s"));
         if (p.label() == Capacity.Label.PREDICTED && p.capacity() != null) {
@@ -274,6 +278,16 @@ public final class HtmlReport {
             s.append(line(L, y, W - R, y, ORANGE, true)).append(label(L + 4, y - 5, "predicted capacity " + Fmt.rate(p.capacity().value()) + "/s", ORANGE, "start"));
         }
         return s.append(legend(p.label() == Capacity.Label.PREDICTED && p.capacity() != null)).append("</svg>").toString();
+    }
+
+    /** The ideal (answered = the rate sent at) as a path through every level's x position and the target's. */
+    static String idealPath(List<RateLoadGenerator.LevelResult> levels, double target, double lo, double hi, double max) {
+        java.util.TreeSet<Double> rates = new java.util.TreeSet<>();
+        for (var l : levels) rates.add(l.offeredRate());
+        rates.add(target);
+        StringBuilder d = new StringBuilder();
+        for (double x : rates) d.append(d.length() == 0 ? "M" : " L").append(f(xPos(x, lo, hi))).append(',').append(f(yPos(x, max)));
+        return d.toString();
     }
 
     static String latencyChart(RateTest.Result r, int goalMs) {
