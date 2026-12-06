@@ -54,7 +54,8 @@ public final class RateTest {
     /** The longest it can take: warm-up, every planned level and one re-run after a cool-down (it usually stops earlier). */
     public static Duration estimate(DevBuddyConfig c, Duration warmup) {
         RateStepUp.Plan p = plan(c, warmup);
-        int levels = RateStepUp.ladder(p.startRate(), p.targetRate(), p.maxRate()).size();
+        int levels = RateStepUp.ladder(p.startRate(), p.targetRate(), p.maxRate()).size()
+                + RateStepUp.headroomRates(p.targetRate(), p.headroom(), p.maxRate()).size();
         Duration all = warmup.plus(p.perLevel().plusSeconds(2).multipliedBy(levels + 1)).plus(p.coolDown());
         return all.compareTo(p.maxTotal()) > 0 ? p.maxTotal() : all;
     }
@@ -74,7 +75,7 @@ public final class RateTest {
         RateLoadGenerator.Caps caps = caps(in.config());
         RateStepUp.Outcome o = RateStepUp.run(gen, pages(in), plan, caps, listener);
         Capacity.Prediction p = Capacity.predict(o.levels(), in.config().load().targetRate(), o.targetMeasured());
-        return new Result(in, plan, caps, o, p, verdict(o, p, in.config().load().targetP95Ms()), started);
+        return new Result(in, plan, caps, o, p, verdict(o, p, in.config().load().targetP95Ms(), in.config().load().goalSource()), started);
     }
 
     /**
@@ -82,6 +83,12 @@ public final class RateTest {
      * handled = errors at most 1% and the slowest 5% within the goal.
      */
     public static Verdict verdict(RateStepUp.Outcome o, Capacity.Prediction p, int goalMs) {
+        return verdict(o, p, goalMs, null);
+    }
+
+    /** {@code goalSource}: where the goal came from (null: not said), shown next to it. */
+    public static Verdict verdict(RateStepUp.Outcome o, Capacity.Prediction p, int goalMs, String goalSource) {
+        String goal = Fmt.ms(goalMs) + (goalSource == null ? "" : " (" + goalSource + ")");
         if (o.inconclusive()) {
             RateStepUp.Recheck c = o.recheck();
             return new Verdict(Answer.INCONCLUSIVE, Capacity.Label.MEASURED, String.format(java.util.Locale.ROOT,
@@ -101,8 +108,8 @@ public final class RateTest {
             double p95 = l.p95Nanos() / 1e6;
             boolean ok = l.errorShare() <= RateStepUp.ERROR_SHARE && p95 <= goalMs;
             String text = String.format(java.util.Locale.ROOT,
-                    "%s (MEASURED): at %s requests per second the slowest 5%% took %s with %s errors (goal: %s).",
-                    ok ? "Yes" : "No", Fmt.rate(l.offeredRate()), Fmt.ms(p95), Fmt.pct(l.errorShare()), Fmt.ms(goalMs));
+                    "%s (MEASURED): at %s requests per second the slowest 5%% took %s with %s errors; goal: %s.",
+                    ok ? "Yes" : "No", Fmt.rate(l.offeredRate()), Fmt.ms(p95), Fmt.pct(l.errorShare()), goal);
             return new Verdict(ok ? Answer.YES : Answer.NO, Capacity.Label.MEASURED, text);
         }
         if (p.fit() == null) {
@@ -120,15 +127,15 @@ public final class RateTest {
         if (r.high() <= goalMs && err <= RateStepUp.ERROR_SHARE) {
             return new Verdict(Answer.PROBABLY_YES, Capacity.Label.PREDICTED, String.format(java.util.Locale.ROOT,
                     "Probably yes (PREDICTED, %s): at %s requests per second the slowest 5%% is predicted at %s (range %s), within the goal of %s.",
-                    conf, Fmt.rate(p.targetRate()), Fmt.ms(r.value()), Fmt.msRange(r), Fmt.ms(goalMs)));
+                    conf, Fmt.rate(p.targetRate()), Fmt.ms(r.value()), Fmt.msRange(r), goal));
         }
         if (r.low() > goalMs || err > RateStepUp.ERROR_SHARE) {
             return new Verdict(Answer.PROBABLY_NOT, Capacity.Label.PREDICTED, String.format(java.util.Locale.ROOT,
                     "Probably not (PREDICTED, %s): at %s requests per second the slowest 5%% is predicted at %s (range %s), over the goal of %s.",
-                    conf, Fmt.rate(p.targetRate()), Fmt.ms(r.value()), Fmt.msRange(r), Fmt.ms(goalMs)));
+                    conf, Fmt.rate(p.targetRate()), Fmt.ms(r.value()), Fmt.msRange(r), goal));
         }
         return new Verdict(Answer.UNCLEAR, Capacity.Label.PREDICTED, String.format(java.util.Locale.ROOT,
                 "Unclear (PREDICTED, %s): the predicted slowest 5%% at %s requests per second is %s, a range that spans the goal of %s.",
-                conf, Fmt.rate(p.targetRate()), Fmt.msRange(r), Fmt.ms(goalMs)));
+                conf, Fmt.rate(p.targetRate()), Fmt.msRange(r), goal));
     }
 }

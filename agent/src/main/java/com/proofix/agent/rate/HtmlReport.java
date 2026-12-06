@@ -3,6 +3,7 @@ package com.proofix.agent.rate;
 import com.proofix.agent.setup.PagePlan;
 import com.proofix.runner.angio.Capacity;
 import com.proofix.runner.angio.RateLoadGenerator;
+import com.proofix.runner.angio.RateStepUp;
 
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
@@ -37,10 +38,15 @@ public final class HtmlReport {
                 .append(CSS).append("</style></head><body><main>");
         h.append("<h1>DevBuddy load test report</h1><p class=\"sub\">")
                 .append(esc(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm z").format(r.startedAt().atZone(zone))))
-                .append(" &middot; ").append(esc(load.explain())).append("</p>");
+                .append(" &middot; ").append(esc(load.explain())).append(' ').append(ASSUMPTION)
+                .append(" (change load.targetUsers and load.secondsBetweenClicks in devbuddy.yml)</p>");
 
         // 1. summary
         h.append("<section class=\"summary\"><h2>Summary</h2>");
+        int nTested = r.inputs().plan().pages().size();
+        int nSkipped = r.inputs().plan().skipped().size();
+        h.append("<p class=\"basis\">Based on ").append(nTested).append(nTested == 1 ? " page" : " pages").append(" tested (")
+                .append(nSkipped).append(" skipped, see below).</p>");
         h.append("<p class=\"verdict ").append(r.verdict().answer().name().toLowerCase(Locale.ROOT)).append("\"><b>Can the app handle the target?</b> ")
                 .append(esc(r.verdict().text())).append(' ').append(tag(r.verdict().label())).append("</p>");
         h.append("<p><b>Where does it break?</b> ");
@@ -54,15 +60,32 @@ public final class HtmlReport {
         } else {
             h.append("No breaking point was found in the measured levels ").append(tag(Capacity.Label.MEASURED)).append('.');
         }
+        if (o.headroom() != null) {
+            h.append(" Headroom past the target: ").append(esc(o.headroom().text())).append('.');
+            if (o.headroom().kind() != RateStepUp.HeadroomKind.NOT_RUN) h.append(' ').append(tag(Capacity.Label.MEASURED));
+        }
         if (r.atTarget().label() == Capacity.Label.PREDICTED && r.atTarget().capacity() != null) {
             h.append(" Predicted capacity: ").append(esc(Fmt.range(r.atTarget().capacity()))).append(" requests per second ")
                     .append(tag(Capacity.Label.PREDICTED)).append(" (").append(conf(r.atTarget())).append(").");
         }
         h.append("</p><p><b>Why?</b> ");
-        List<String> problems = new ArrayList<>();
-        for (CoverageMap.Area a : cov.areas()) if (a.status() == CoverageMap.Status.PROBLEM) problems.add(a.name() + ": " + a.evidence());
-        h.append(problems.isEmpty() ? "No checked area shows a problem. " : esc(String.join(" ", problems)) + " ");
-        h.append(esc(cov.bottleneck().advice())).append("</p>");
+        if (r.verdict().answer() == RateTest.Answer.YES && r.atTarget().measuredLevel() != null) {
+            RateLoadGenerator.LevelResult t = o.levels().get(r.atTarget().measuredLevel());
+            h.append("The app handled the target with room to spare: at ").append(Fmt.rate(t.offeredRate()))
+                    .append(" requests per second the slowest 5% took ").append(Fmt.ms(t.p95Nanos() / 1e6)).append(" against a goal of ")
+                    .append(Fmt.ms(load.targetP95Ms())).append(", with ").append(Fmt.pct(t.errorShare())).append(" errors. ")
+                    .append(esc(cov.bottleneck().advice())).append("</p>");
+            List<String> unchecked = new ArrayList<>();
+            for (CoverageMap.Area a : cov.areas()) if (a.status() == CoverageMap.Status.NOT_CHECKED) unchecked.add(a.name());
+            if (!unchecked.isEmpty()) {
+                h.append("<p class=\"sub\">Not checked: ").append(esc(String.join(", ", unchecked))).append(" (see the coverage map).</p>");
+            }
+        } else {
+            List<String> problems = new ArrayList<>();
+            for (CoverageMap.Area a : cov.areas()) if (a.status() == CoverageMap.Status.PROBLEM) problems.add(a.name() + ": " + a.evidence());
+            h.append(problems.isEmpty() ? "No checked area shows a problem. " : esc(String.join(" ", problems)) + " ");
+            h.append(esc(cov.bottleneck().advice())).append("</p>");
+        }
         if (o.inconclusive()) {
             h.append("<p class=\"note\"><b>Inconclusive, what to do:</b> ").append(esc(RateTest.WHAT_TO_DO)).append("</p>");
         }
@@ -98,6 +121,7 @@ public final class HtmlReport {
             boolean knee = o.knee() != null && o.knee().index() == i;
             List<String> notes = new ArrayList<>();
             if (knee) notes.add("breaking point");
+            if (o.isHeadroom(i)) notes.add("headroom (past the target)");
             if (l.health().limited()) notes.add("limited by the test machine: " + l.health().why());
             if (l.stopReason() != null) notes.add("stopped: " + l.stopReason());
             if (l.rateLimited() > 0) notes.add(l.rateLimited() + " rate-limited (429)");
@@ -206,6 +230,8 @@ public final class HtmlReport {
     static String cap(String s) {
         return s.isEmpty() ? s : Character.toUpperCase(s.charAt(0)) + s.substring(1);
     }
+
+    static final String ASSUMPTION = "<span class=\"tag assumption\">ASSUMPTION</span>";
 
     static String tag(Capacity.Label l) {
         return "<span class=\"tag " + l.name().toLowerCase(Locale.ROOT) + "\">" + l.name() + "</span>";
@@ -387,7 +413,7 @@ public final class HtmlReport {
             table.kv th{width:32%}
             tr.knee td{background:#fff4e5}tr.lim td{color:#666;font-style:italic}
             .tag{display:inline-block;font-size:11px;font-weight:700;letter-spacing:.03em;padding:1px 6px;border-radius:4px;vertical-align:1px}
-            .tag.measured{background:#e3effc;color:#1757ac}.tag.predicted{background:#fde7dc;color:#a8400c}
+            .tag.measured{background:#e3effc;color:#1757ac}.tag.predicted{background:#fde7dc;color:#a8400c}.tag.assumption{background:#ececec;color:#444}
             .verdict{font-size:16px}
             .ok{color:#0a6b1a;white-space:nowrap}.warn{color:#a8400c;white-space:nowrap}.nc{color:#666;white-space:nowrap}
             .note{background:#fff8e6;border-left:3px solid #f2a600;padding:8px 12px}

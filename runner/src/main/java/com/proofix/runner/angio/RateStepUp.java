@@ -39,13 +39,43 @@ public final class RateStepUp {
     public static final double RECHECK_NOISE_MS = 10;
     public static final Duration DEFAULT_COOL_DOWN = Duration.ofSeconds(10);
 
-    /** {@code coolDown}: the pause before a level is re-run. */
+    /** After the target is met with no breaking point, levels go on up to this many times the target (within the caps). */
+    public static final double DEFAULT_HEADROOM = 2.0;
+
+    /**
+     * {@code coolDown}: the pause before a level is re-run. {@code headroom}: how far past the target to step once it is
+     * met with no breaking point (a multiple of the target; 1 or less: not at all).
+     */
     public record Plan(int startRate, int targetRate, int maxRate, Duration perLevel, Duration maxTotal, Duration warmup,
-                       Duration coolDown) {
+                       Duration coolDown, double headroom) {
         public Plan(int startRate, int targetRate, int maxRate, Duration perLevel, Duration maxTotal, Duration warmup) {
-            this(startRate, targetRate, maxRate, perLevel, maxTotal, warmup, DEFAULT_COOL_DOWN);
+            this(startRate, targetRate, maxRate, perLevel, maxTotal, warmup, DEFAULT_COOL_DOWN, DEFAULT_HEADROOM);
+        }
+
+        public Plan(int startRate, int targetRate, int maxRate, Duration perLevel, Duration maxTotal, Duration warmup, Duration coolDown) {
+            this(startRate, targetRate, maxRate, perLevel, maxTotal, warmup, coolDown, DEFAULT_HEADROOM);
         }
     }
+
+    /** The headroom rates past the target: 1.5x and {@code factor}x, within {@code cap}, each above the last. */
+    public static List<Integer> headroomRates(int target, double factor, int cap) {
+        List<Integer> out = new ArrayList<>();
+        if (factor <= 1) return out;
+        for (double f : new double[] {Math.min(1.5, factor), factor}) {
+            int x = (int) Math.min(cap, Math.round(target * f));
+            if (x > target && (out.isEmpty() || x > out.get(out.size() - 1))) out.add(x);
+        }
+        return out;
+    }
+
+    public enum HeadroomKind { FINE, SLOWS, MACHINE, NOT_RUN }
+
+    /**
+     * What happened past the target: {@code fromIndex} is the first headroom level in the levels (MEASURED like the
+     * rest); {@code rate} the last rate it was still fine at (FINE), started slowing at (SLOWS), or the machine
+     * limited (MACHINE); {@code text} in plain words.
+     */
+    public record Headroom(int fromIndex, HeadroomKind kind, double rate, String text) {}
 
     /** {@code index} into the levels. */
     public record Knee(int index, double rate, String reason) {}
@@ -64,10 +94,20 @@ public final class RateStepUp {
      * breaking point.
      */
     public record Outcome(List<RateLoadGenerator.LevelResult> levels, Knee knee, String stoppedBecause, boolean targetMeasured,
-                          List<Integer> notRun, Duration took, Recheck recheck) {
+                          List<Integer> notRun, Duration took, Recheck recheck, Headroom headroom) {
         public Outcome(List<RateLoadGenerator.LevelResult> levels, Knee knee, String stoppedBecause, boolean targetMeasured,
                        List<Integer> notRun, Duration took) {
-            this(levels, knee, stoppedBecause, targetMeasured, notRun, took, null);
+            this(levels, knee, stoppedBecause, targetMeasured, notRun, took, null, null);
+        }
+
+        public Outcome(List<RateLoadGenerator.LevelResult> levels, Knee knee, String stoppedBecause, boolean targetMeasured,
+                       List<Integer> notRun, Duration took, Recheck recheck) {
+            this(levels, knee, stoppedBecause, targetMeasured, notRun, took, recheck, null);
+        }
+
+        /** Whether level {@code i} is a headroom level (past the target). */
+        public boolean isHeadroom(int i) {
+            return headroom != null && headroom.kind() != HeadroomKind.NOT_RUN && i >= headroom.fromIndex();
         }
 
         /** Neither a yes nor a no can be given: the test machine was overloaded, or a re-run did not confirm the breaking point. */
@@ -86,6 +126,8 @@ public final class RateStepUp {
         default void rechecking(int index, double rate, Duration coolDown) {}
 
         default void recheckDone(int index, RateLoadGenerator.LevelResult r) {}
+
+        default void headroomStarts(int targetRate, int upTo) {}
     }
 
     /** One level's run; the real one is {@link RateLoadGenerator#run}, tests script it. */
@@ -278,8 +320,57 @@ public final class RateStepUp {
             }
         }
         List<Integer> notRun = new ArrayList<>(ladder.subList(Math.min(i, ladder.size()), ladder.size()));
+        Headroom headroom = null;
+        if (reached && knee == null && (recheck == null || recheck.confirmed()) && plan.headroom() > 1) {
+            int cap = Math.min(plan.maxRate(), caps.maxRate());
+            List<Integer> rates = headroomRates(plan.targetRate(), plan.headroom(), cap);
+            int from = levels.size();
+            if (rates.isEmpty()) {
+                headroom = new Headroom(from, HeadroomKind.NOT_RUN, plan.targetRate(), String.format(Locale.ROOT,
+                        "not measured: the rate cap of %,d per second leaves no room above the target (load.maxRequestsPerSecond)", cap));
+            } else {
+                l.headroomStarts(plan.targetRate(), rates.get(rates.size() - 1));
+                double fineAt = -1;
+                for (int rate : rates) {
+                    if (used.plus(cost(plan.perLevel())).compareTo(plan.maxTotal()) > 0) {
+                        headroom = fineAt > 0
+                                ? new Headroom(from, HeadroomKind.FINE, fineAt, String.format(Locale.ROOT,
+                                "still fine at %,.0f requests per second (%.1fx the target); the time cap left no room to go higher", fineAt, fineAt / plan.targetRate()))
+                                : new Headroom(from, HeadroomKind.NOT_RUN, plan.targetRate(), "not measured: the time cap left no room past the target");
+                        break;
+                    }
+                    int idx = levels.size();
+                    l.levelStarts(idx, rate, plan.perLevel());
+                    RateLoadGenerator.LevelResult r = gen.run(pages, new RateLoadGenerator.LevelSpec(rate, plan.perLevel()), caps, l::second);
+                    used = used.plus(cost(plan.perLevel()));
+                    levels.add(r);
+                    l.levelDone(idx, r);
+                    String machine = r.health().limited() ? r.health().why() : machineOverloaded(r);
+                    if (machine != null) {
+                        headroom = new Headroom(from, HeadroomKind.MACHINE, rate, String.format(Locale.ROOT,
+                                "not measured above %,.0f requests per second: at %,d per second the test machine could not keep up (%s); "
+                                        + "remote mode (the app on another machine) gives better numbers",
+                                fineAt > 0 ? fineAt : plan.targetRate(), rate, machine));
+                        break;
+                    }
+                    Knee k = knee(levels);
+                    if (k != null) {
+                        headroom = new Headroom(from, HeadroomKind.SLOWS, rate, String.format(Locale.ROOT,
+                                "starts slowing at %,d requests per second (%.1fx the target): %s", rate, (double) rate / plan.targetRate(), k.reason()));
+                        break;
+                    }
+                    fineAt = rate;
+                }
+                if (headroom == null) {
+                    boolean capped = fineAt < Math.round(plan.targetRate() * plan.headroom());
+                    headroom = new Headroom(from, HeadroomKind.FINE, fineAt, String.format(Locale.ROOT,
+                            "still fine at %,.0f requests per second (%.1fx the target)%s", fineAt, fineAt / plan.targetRate(),
+                            capped ? String.format(Locale.ROOT, "; the rate cap of %,d per second stopped it there", cap) : ""));
+                }
+            }
+        }
         return new Outcome(List.copyOf(levels), knee, stopped, reached, List.copyOf(notRun),
-                Duration.ofNanos(System.nanoTime() - t0), recheck);
+                Duration.ofNanos(System.nanoTime() - t0), recheck, headroom);
     }
 
     private static void pause(Duration d) throws AngioException {

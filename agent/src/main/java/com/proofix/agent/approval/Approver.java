@@ -101,12 +101,18 @@ public interface Approver {
      * A rate test: {@code pages} in turn at doubling request rates ({@code rates}) up to the target, {@code secondsPerLevel}
      * each, at most {@code estimate}; {@code warnings} (write pages) are shown first.
      */
-    record RateProposal(List<String> pages, List<Integer> rates, int secondsPerLevel, Duration estimate, List<String> warnings)
-            implements Ask {
+    /** {@code headroom}: the rates past the target, run only if the target is met with no breaking point. */
+    record RateProposal(List<String> pages, List<Integer> rates, int secondsPerLevel, Duration estimate, List<String> warnings,
+                        List<Integer> headroom) implements Ask {
         public RateProposal {
             pages = List.copyOf(pages);
             rates = List.copyOf(rates);
             warnings = List.copyOf(warnings);
+            headroom = List.copyOf(headroom);
+        }
+
+        public RateProposal(List<String> pages, List<Integer> rates, int secondsPerLevel, Duration estimate, List<String> warnings) {
+            this(pages, rates, secondsPerLevel, estimate, warnings, List.of());
         }
 
         /** "Run a rate test on 3 pages (GET /a, ...): 25, 50, 100 requests per second, 30 s each (at most about 2 min)? [y/n] " */
@@ -122,7 +128,12 @@ public interface Approver {
                 if (i > 0) s.append(", ");
                 s.append(rates.get(i));
             }
-            return s.append(" requests per second, ").append(secondsPerLevel).append(" s each, stopping at the breaking point (at most about ")
+            s.append(" requests per second");
+            if (!headroom.isEmpty()) {
+                s.append(", then ").append(headroom.stream().map(String::valueOf).collect(java.util.stream.Collectors.joining(", ")))
+                        .append(" if the target is met (headroom)");
+            }
+            return s.append(", ").append(secondsPerLevel).append(" s each, stopping at the breaking point (at most about ")
                     .append(roughly(estimate)).append(")? [y/n] ").toString();
         }
     }

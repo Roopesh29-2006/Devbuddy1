@@ -93,6 +93,79 @@ class RateReportTest {
         assertFalse(html.contains("Limited by the test machine"));
     }
 
+    static RateTest.Result scripted(String load, RateLoadGenerator.LevelResult... results) throws Exception {
+        DevBuddyConfig c = DevBuddyConfig.parse("target: {mode: attach, port: 8080}\nready: {healthUrl: /health}\nload: " + load + "\n");
+        RateStepUp.Outcome o = RateVerdictTest.run(c.load().startRate(), c.load().targetRate(), results);
+        Capacity.Prediction p = Capacity.predict(o.levels(), c.load().targetRate(), o.targetMeasured());
+        RateTest.Inputs in = new RateTest.Inputs(c, VerifiedTarget.loopback("http://127.0.0.1:8080"), RequestAuth.none(),
+                new PagePlan.Plan(List.of(new PagePlan.Planned("GET /accounts", "GET", "/accounts", null, false)),
+                        List.of(new PagePlan.Skipped("GET /accounts/{id}", "no sample value for {id}")), List.of()), Duration.ZERO);
+        return new RateTest.Result(in, RateTest.plan(c, Duration.ZERO), RateTest.caps(c), o, p,
+                RateTest.verdict(o, p, c.load().targetP95Ms(), c.load().goalSource()), Instant.parse("2026-12-06T10:00:00Z"));
+    }
+
+    static String html(RateTest.Result r, CoverageMap.Result cov) {
+        return HtmlReport.render(r, cov, new HtmlReport.Safety("local", null, List.of(), "none", List.of()), ZoneOffset.UTC);
+    }
+
+    @Test
+    void aYesReportSaysRoomToSpareAndNothingToFix() throws Exception {
+        RateTest.Result r = scripted("{targetUsers: 10000, secondsBetweenClicks: 10, startRate: 400}", level(400, 400, 12, 19, 0, false),
+                level(800, 800, 12, 19, 0, false), level(1000, 1000, 12, 20, 0, false), level(1500, 1500, 12, 21, 0, false),
+                level(2000, 2000, 12, 22, 0, false));
+        assertEquals(RateTest.Answer.YES, r.verdict().answer(), r.verdict().text());
+        CoverageMap.Result cov = CoverageMap.build(r.outcome(), Signals.none(null, null), false, true);
+        assertTrue(cov.levelText().contains("1,000"), "judged at the target level, not the headroom: " + cov.levelText());
+        String html = html(r, cov);
+        assertTrue(html.contains("The app handled the target with room to spare: at 1,000 requests per second the slowest 5% took 20.0 ms"), html);
+        assertTrue(html.contains("Nothing needs fixing at this load"), html);
+        assertTrue(html.contains("<p class=\"sub\">Not checked: "), html);
+        assertFalse(html.contains("the cause may be there"), html);
+    }
+
+    @Test
+    void theHeadroomIsReportedAndItsLevelsTaggedMeasured() throws Exception {
+        RateTest.Result r = scripted("{targetUsers: 10000, secondsBetweenClicks: 10, startRate: 400}", level(400, 400, 12, 19, 0, false),
+                level(800, 800, 12, 19, 0, false), level(1000, 1000, 12, 20, 0, false), level(1500, 1500, 12, 21, 0, false),
+                level(2000, 2000, 12, 22, 0, false));
+        String html = html(r, CoverageMap.build(r.outcome(), Signals.none(null, null), false, true));
+        assertTrue(html.contains("Headroom past the target: still fine at 2,000 requests per second (2.0x the target). "
+                + "<span class=\"tag measured\">MEASURED</span>"), html);
+        assertTrue(html.contains("headroom (past the target)"), html);
+        assertEquals("FINE", ((Map<?, ?>) ((Map<?, ?>) RateJson.of(r).get("measured")).get("headroom")).get("result"));
+        // limited by the test machine past the target: said, and the verdict at the target still stands
+        RateTest.Result lim = scripted("{targetUsers: 10000, secondsBetweenClicks: 10, startRate: 400}", level(400, 400, 12, 19, 0, false),
+                level(800, 800, 12, 19, 0, false), level(1000, 1000, 12, 20, 0, false), level(1500, 1300, 12, 40, 0, true));
+        assertEquals(RateTest.Answer.YES, lim.verdict().answer());
+        assertTrue(html(lim, CoverageMap.build(lim.outcome(), Signals.none(null, null), false, true))
+                .contains("not measured above 1,000 requests per second: at 1,500 per second the test machine could not keep up"));
+    }
+
+    @Test
+    void theSummaryStartsWithThePagesItIsBasedOn() throws Exception {
+        RateTest.Result r = result(levels(), null);
+        String html = html(r, CoverageMap.build(r.outcome(), Signals.none(null, null), false));
+        assertTrue(html.contains("<h2>Summary</h2><p class=\"basis\">Based on 1 page tested (1 skipped, see below).</p>"), html);
+    }
+
+    @Test
+    void theGoalSaysWhereItCameFrom() throws Exception {
+        RateTest.Result def = scripted("{targetUsers: 1000, secondsBetweenClicks: 10, startRate: 50}", level(50, 50, 12, 19, 0, false),
+                level(100, 100, 12, 20, 0, false), level(150, 150, 12, 20, 0, false), level(200, 200, 12, 20, 0, false));
+        assertTrue(def.verdict().text().endsWith("goal: 1000 ms (default; change load.targetP95Ms in devbuddy.yml)."), def.verdict().text());
+        RateTest.Result own = scripted("{targetUsers: 1000, secondsBetweenClicks: 10, startRate: 50, targetP95Ms: 700}", level(50, 50, 12, 19, 0, false),
+                level(100, 100, 12, 20, 0, false), level(150, 150, 12, 20, 0, false), level(200, 200, 12, 20, 0, false));
+        assertTrue(own.verdict().text().endsWith("goal: 700 ms (from devbuddy.yml)."), own.verdict().text());
+    }
+
+    @Test
+    void theUsersAndClickRateAreTaggedAsAnAssumption() throws Exception {
+        RateTest.Result r = result(levels(), null);
+        String html = html(r, CoverageMap.build(r.outcome(), Signals.none(null, null), false));
+        assertTrue(html.contains("(10,000 / 10). <span class=\"tag assumption\">ASSUMPTION</span> (change load.targetUsers and "
+                + "load.secondsBetweenClicks in devbuddy.yml)"), html);
+    }
+
     @Test
     @SuppressWarnings("unchecked")
     void anInconclusiveRunSaysWhatToDoAndShowsBothRuns() throws Exception {

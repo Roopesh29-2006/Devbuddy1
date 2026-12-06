@@ -82,7 +82,8 @@ public final class RateTool extends AgentTool {
         List<Integer> rates = RateStepUp.ladder(plan.startRate(), plan.targetRate(), plan.maxRate());
         List<String> pages = in.plan().pages().stream().map(p -> p.page()).toList();
         if (pages.isEmpty()) throw new ToolException("not run: no page can be tested (see pages.* in devbuddy.yml)");
-        if (!approver.approve(new Approver.RateProposal(pages, rates, config.load().secondsPerLevel(), estimate, in.plan().warnings()))) {
+        List<Integer> headroom = RateStepUp.headroomRates(plan.targetRate(), plan.headroom(), plan.maxRate());
+        if (!approver.approve(new Approver.RateProposal(pages, rates, config.load().secondsPerLevel(), estimate, in.plan().warnings(), headroom))) {
             Map<String, Object> no = new LinkedHashMap<>();
             no.put("ran", false);
             no.put("approved", false);

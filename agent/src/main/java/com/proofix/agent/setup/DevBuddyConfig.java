@@ -79,6 +79,11 @@ public record DevBuddyConfig(Target target, Start start, Ready ready, Test test,
             return d == Math.rint(d) ? Long.toString((long) d) : Double.toString(d);
         }
 
+        /** Where the response-time goal came from, for the report: the default, or the person's own value. */
+        public String goalSource() {
+            return targetP95Ms == DEFAULT_TARGET_P95_MS ? "default; change load.targetP95Ms in devbuddy.yml" : "from devbuddy.yml";
+        }
+
         /** targetUsers / secondsBetweenClicks, rounded up. */
         public int targetRate() {
             return (int) Math.ceil(targetUsers / secondsBetweenClicks);

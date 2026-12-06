@@ -6,6 +6,7 @@ import com.proofix.runner.angio.RateStepUp;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.stream.Stream;
 
 /**
  * For each area (database pool, database time and queries, web threads, CPU, memory and GC, locks, outside services,
@@ -45,11 +46,17 @@ public final class CoverageMap {
     /** The level the map judges: the knee when there is one, else the highest level the app (not the test machine) ran. */
     public static int judgedLevel(RateStepUp.Outcome o) {
         if (o.knee() != null) return o.knee().index();
+        if (o.headroom() != null && o.headroom().kind() != RateStepUp.HeadroomKind.NOT_RUN) return o.headroom().fromIndex() - 1; // the target level
         for (int i = o.levels().size() - 1; i >= 0; i--) if (!o.levels().get(i).health().limited()) return i;
         return o.levels().size() - 1;
     }
 
     public static Result build(RateStepUp.Outcome o, Signals s, boolean tracing) {
+        return build(o, s, tracing, false);
+    }
+
+    /** {@code targetMet}: the verdict is a measured yes; the advice then says nothing needs fixing at this load. */
+    public static Result build(RateStepUp.Outcome o, Signals s, boolean tracing, boolean targetMet) {
         int li = judgedLevel(o);
         String at = li < 0 ? "no level" : "at " + Fmt.rate(o.levels().get(li).offeredRate()) + " requests per second (level " + (li + 1) + ")";
         List<Area> areas = new ArrayList<>();
@@ -69,9 +76,14 @@ public final class CoverageMap {
         areas.add(errors(o, li, at));
 
         Bottleneck b;
+        Area closest = Stream.of(pool, threads, locks, cpu).filter(a -> a.status() == Status.PROBLEM).findFirst().orElse(null);
         if (o.inconclusive()) {
             b = new Bottleneck("NONE", null, "The test was inconclusive, so DevBuddy names no bottleneck and cannot say whether a bigger "
                     + "server would help. " + RateTest.WHAT_TO_DO);
+        } else if (targetMet) {
+            b = new Bottleneck("NONE", closest == null ? null : closest.name(), "Nothing needs fixing at this load: the app met the goal at "
+                    + "the target rate." + (closest == null ? "" : " Closest to its limit there: " + closest.name() + " (" + closest.evidence()
+                    + "); watch it if the load grows."));
         } else if (pool.status() == Status.PROBLEM) {
             b = new Bottleneck("SETTING", POOL, "A bigger server will not move this limit much: requests wait for one of a fixed number of "
                     + "database connections, and more CPU or memory does not add connections. Raise the pool size (if the database can "

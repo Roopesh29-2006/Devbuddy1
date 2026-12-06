@@ -167,7 +167,7 @@ public final class Capacity {
         }
         if (targetMeasured) {
             int idx = -1;
-            for (int i = 0; i < levels.size(); i++) if (levels.get(i).offeredRate() >= targetRate) idx = i;
+            for (int i = 0; i < levels.size() && idx < 0; i++) if (levels.get(i).offeredRate() >= targetRate) idx = i; // the target level, not headroom past it
             return new Prediction(Label.MEASURED, idx < 0 ? null : idx, targetRate, highest, null, null, null, null, false,
                     Confidence.HIGH, List.of("the target rate was measured; nothing is predicted"), 0);
         }

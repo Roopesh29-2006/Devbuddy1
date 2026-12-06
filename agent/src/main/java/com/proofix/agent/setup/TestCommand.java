@@ -16,6 +16,7 @@ import com.proofix.agent.rate.Signals;
 import com.proofix.runner.angio.AngioException;
 import com.proofix.runner.angio.AngioPaths;
 import com.proofix.runner.angio.RateLoadGenerator;
+import com.proofix.runner.angio.RateStepUp;
 import com.proofix.runner.angio.RemoteHostCheck;
 import com.proofix.runner.angio.RequestAuth;
 import com.proofix.runner.angio.Secrets;
@@ -125,7 +126,8 @@ public final class TestCommand {
         String mode = c.target().mode().name().toLowerCase(java.util.Locale.ROOT);
         sout.println("DevBuddy test, " + mode + " mode" + (c.target().mode() == DevBuddyConfig.Mode.REMOTE
                 ? ", verified host " + target.base().getHost() : ""));
-        sout.println(c.load().explain());
+        sout.println(c.load().explain() + " ASSUMPTION: change load.targetUsers and load.secondsBetweenClicks in devbuddy.yml.");
+        sout.println("Goal: the slowest 5% under " + com.proofix.agent.rate.Fmt.ms(c.load().targetP95Ms()) + " (" + c.load().goalSource() + ").");
         sout.println("Caps: at most " + c.load().maxRequestsPerSecond() + " requests per second, " + c.load().maxSecondsPerLevel()
                 + " s per level, " + c.load().maxTotalMinutes() + " minutes in all; stop when more than "
                 + Math.round(c.load().stopErrorRate() * 100) + "% fail for " + c.load().stopErrorSeconds() + " s.");
@@ -238,6 +240,11 @@ public final class TestCommand {
                 }
 
                 @Override
+                public void headroomStarts(int targetRate, int upTo) {
+                    progress.headroomStarts(targetRate, upTo);
+                }
+
+                @Override
                 public void rechecking(int index, double rate, Duration coolDown) {
                     progress.rechecking(index, rate, coolDown);
                 }
@@ -263,7 +270,7 @@ public final class TestCommand {
                 app = null;
             }
             Signals signals = sig.finish(r.outcome());
-            CoverageMap.Result cov = CoverageMap.build(r.outcome(), signals, false);
+            CoverageMap.Result cov = CoverageMap.build(r.outcome(), signals, false, r.verdict().answer() == RateTest.Answer.YES);
             List<String> writes = new ArrayList<>();
             for (PagePlan.Planned p : plan.pages()) if (p.writes()) writes.add(p.page());
             HtmlReport.Safety safety = new HtmlReport.Safety(mode, c.target().mode() == DevBuddyConfig.Mode.REMOTE ? target.base().getHost() : null,
@@ -283,6 +290,10 @@ public final class TestCommand {
             if (r.outcome().knee() != null) {
                 sout.println("Breaking point (MEASURED): about " + com.proofix.agent.rate.Fmt.rate(r.outcome().knee().rate())
                         + " requests per second: " + r.outcome().knee().reason() + ".");
+            }
+            if (r.outcome().headroom() != null) {
+                sout.println("Headroom past the target" + (r.outcome().headroom().kind() == RateStepUp.HeadroomKind.NOT_RUN ? "" : " (MEASURED)")
+                        + ": " + r.outcome().headroom().text() + ".");
             }
             sout.println(cov.bottleneck().advice());
             sout.println("Report: " + env.cwd().relativize(htmlFile.toAbsolutePath()).toString().replace('\\', '/'));

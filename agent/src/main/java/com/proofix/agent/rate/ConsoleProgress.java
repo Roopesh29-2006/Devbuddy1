@@ -29,6 +29,11 @@ public final class ConsoleProgress implements RateStepUp.Listener {
     }
 
     @Override
+    public void headroomStarts(int targetRate, int upTo) {
+        out.println("  the target was met: checking the headroom up to " + Fmt.rate(upTo) + " requests per second ...");
+    }
+
+    @Override
     public void rechecking(int index, double rate, Duration coolDown) {
         out.println("  level " + (index + 1) + " looks like the breaking point: re-running it once after a " + coolDown.toSeconds()
                 + " s cool-down to confirm ...");

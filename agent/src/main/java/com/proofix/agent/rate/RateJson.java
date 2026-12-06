@@ -27,6 +27,8 @@ public final class RateJson {
         target.put("secondsBetweenClicks", l.secondsBetweenClicks());
         target.put("targetPerSecond", l.targetRate());
         target.put("goalP95Ms", l.targetP95Ms());
+        target.put("goalSource", l.goalSource());
+        target.put("usersAndClickRate", "ASSUMPTION: change load.targetUsers and load.secondsBetweenClicks in devbuddy.yml");
         target.put("explained", l.explain());
         out.put("target", target);
         out.put("verdict", Map.of("answer", r.verdict().answer().name(), "label", r.verdict().label().name(), "text", r.verdict().text()));
@@ -41,6 +43,18 @@ public final class RateJson {
                     "reason", r.outcome().knee().reason()));
         } else {
             measured.put("knee", "none found in the measured levels");
+        }
+        RateStepUp.Headroom hr = r.outcome().headroom();
+        if (hr != null) {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("label", hr.kind() == RateStepUp.HeadroomKind.NOT_RUN ? "NOT_MEASURED" : Capacity.Label.MEASURED.name());
+            m.put("result", hr.kind().name());
+            m.put("text", hr.text());
+            if (hr.kind() != RateStepUp.HeadroomKind.NOT_RUN) {
+                m.put("fromLevel", hr.fromIndex() + 1);
+                m.put("atPerSecond", hr.rate());
+            }
+            measured.put("headroom", m);
         }
         RateStepUp.Recheck c = r.outcome().recheck();
         if (c != null) {

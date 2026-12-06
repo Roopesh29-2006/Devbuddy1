@@ -77,7 +77,9 @@ class RateToolTest {
         assertEquals(true, r.get("ran"));
         Map<String, Object> measured = (Map<String, Object>) r.get("measured");
         assertEquals("MEASURED", measured.get("label"));
-        assertEquals(2, ((List<?>) measured.get("levels")).size());
+        assertEquals(4, ((List<?>) measured.get("levels")).size(), "25 and 50 per second, then 75 and 100 for the headroom");
+        assertEquals("MEASURED", ((Map<String, Object>) measured.get("headroom")).get("label"));
+        assertTrue(asked.get(0).contains("25, 50 requests per second, then 75, 100 if the target is met (headroom), 5 s each"), asked.get(0));
         Map<String, Object> at = (Map<String, Object>) r.get("atTarget");
         assertEquals("MEASURED", at.get("label"));
         Map<String, Object> verdict = (Map<String, Object>) r.get("verdict");

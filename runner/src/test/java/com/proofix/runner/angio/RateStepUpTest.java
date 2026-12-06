@@ -96,7 +96,7 @@ class RateStepUpTest {
         VerifiedTarget t = stub(false, 1);
         RateStepUp.Outcome o = RateStepUp.run(new RateLoadGenerator(RequestAuth.none(), Duration.ofSeconds(5), Duration.ofSeconds(2)),
                 List.of(RateLoadGenerator.Page.of(t, "GET /", "GET", "/", null, null)),
-                new RateStepUp.Plan(25, 100, 2000, Duration.ofSeconds(1), Duration.ofMinutes(5), Duration.ZERO), CAPS, null);
+                new RateStepUp.Plan(25, 100, 2000, Duration.ofSeconds(1), Duration.ofMinutes(5), Duration.ZERO, Duration.ZERO, 1.0), CAPS, null);
         assertEquals(3, o.levels().size());
         assertTrue(o.targetMeasured());
         assertEquals("the target rate was run", o.stoppedBecause());
@@ -202,6 +202,55 @@ class RateStepUpTest {
         assertNotNull(o.knee());
         assertEquals(1, o.knee().index());
         assertTrue(o.recheck().confirmed());
+    }
+
+    @Test
+    void headroomRatesStopAtTwiceTheTargetOrTheCap() {
+        assertEquals(List.of(1500, 2000), RateStepUp.headroomRates(1000, 2.0, 2000));
+        assertEquals(List.of(1200), RateStepUp.headroomRates(1000, 2.0, 1200));
+        assertEquals(List.of(), RateStepUp.headroomRates(1000, 2.0, 1000));
+        assertEquals(List.of(), RateStepUp.headroomRates(1000, 1.0, 2000));
+    }
+
+    @Test
+    void afterTheTargetItStepsOnToTwiceTheTargetAndReportsTheHeadroom() throws Exception {
+        RateStepUp.Outcome o = RateStepUp.run(script(fine(400), fine(800), fine(1000), fine(1500), fine(2000)), onePage(), plan(400, 1000), CAPS, null);
+        assertTrue(o.targetMeasured());
+        assertEquals(RateStepUp.HeadroomKind.FINE, o.headroom().kind());
+        assertEquals("still fine at 2,000 requests per second (2.0x the target)", o.headroom().text());
+        assertEquals(3, o.headroom().fromIndex());
+        assertTrue(o.isHeadroom(4) && !o.isHeadroom(2));
+        assertNull(o.knee(), "slowing past the target is headroom, not the breaking point");
+        assertEquals(2, Capacity.predict(o.levels(), 1000, true).measuredLevel(), "the verdict reads the target level");
+    }
+
+    @Test
+    void headroomSaysWhereItStartsSlowing() throws Exception {
+        RateStepUp.Outcome o = RateStepUp.run(script(fine(400), fine(800), fine(1000), lvl(1500, 1500, 1500, 60, 0, 0, 0, false, null)),
+                onePage(), plan(400, 1000), CAPS, null);
+        assertEquals(RateStepUp.HeadroomKind.SLOWS, o.headroom().kind());
+        assertTrue(o.headroom().text().startsWith("starts slowing at 1,500 requests per second (1.5x the target)"), o.headroom().text());
+        assertNull(o.knee());
+        assertEquals(4, o.levels().size());
+    }
+
+    @Test
+    void headroomLimitedByTheTestMachineSaysSo() throws Exception {
+        RateStepUp.Outcome o = RateStepUp.run(script(fine(400), fine(800), fine(1000), lvl(1500, 1400, 1400, 25, 0, 0, 0, true, null)),
+                onePage(), plan(400, 1000), CAPS, null);
+        assertEquals(RateStepUp.HeadroomKind.MACHINE, o.headroom().kind());
+        assertTrue(o.headroom().text().startsWith("not measured above 1,000 requests per second: at 1,500 per second the test machine"), o.headroom().text());
+        assertTrue(o.headroom().text().contains("remote mode"));
+        assertNull(o.recheck(), "headroom levels never make the run inconclusive");
+    }
+
+    @Test
+    void noHeadroomWithinTheRateCap() throws Exception {
+        RateStepUp.Outcome o = RateStepUp.run(script(fine(400), fine(800), fine(1000)), onePage(), plan(400, 1000),
+                new RateLoadGenerator.Caps(1000, Duration.ofSeconds(60), 0.2, 5), null);
+        assertEquals(RateStepUp.HeadroomKind.NOT_RUN, o.headroom().kind());
+        assertTrue(o.headroom().text().contains("rate cap of 1,000"), o.headroom().text());
+        assertFalse(o.isHeadroom(2));
     }
 
     @Test
