@@ -11,6 +11,7 @@ public final class Commands {
 
     public static final String USAGE = """
             usage: devbuddy init <path-to-app-repo> [--out <file>] [--force]
+                   devbuddy doctor [--config devbuddy.yml]
                    devbuddy verify-host <https-url>
                    devbuddy test --config devbuddy.yml [--i-own-this-host]
                    devbuddy chat ...   (see chat --help)""";
@@ -25,6 +26,14 @@ public final class Commands {
         Path cwd = Path.of("").toAbsolutePath();
         return switch (args[0]) {
             case "init" -> InitCommand.run(args, cwd, out, err);
+            case "doctor" -> {
+                try {
+                    yield DoctorCommand.run(args, DoctorCommand.Env.real(cwd, com.proofix.runner.angio.AngioPaths.fromSystem()), out, err);
+                } catch (com.proofix.runner.angio.AngioException e) {
+                    err.println("doctor: " + e.getMessage());
+                    yield 1;
+                }
+            }
             case "verify-host" -> {
                 try {
                     yield VerifyHostCommand.run(args, new com.proofix.runner.angio.RemoteHostCheck(
