@@ -98,6 +98,8 @@ public final class ConfigWriter {
         y.append("  # DevBuddy aims at targetUsers / secondsBetweenClicks requests per second (100 / 10 = 10 per second).\n");
         y.append("  targetUsers: 100\n");
         y.append("  secondsBetweenClicks: 10\n");
+        y.append("  # The response-time goal: the slowest 5% of requests must answer within this many milliseconds.\n");
+        y.append("  targetP95Ms: ").append(DevBuddyConfig.DEFAULT_TARGET_P95_MS).append('\n');
         y.append("  # Levels start here and double (requests per second) until the target, the breaking point or a cap.\n");
         y.append("  startRate: ").append(DevBuddyConfig.DEFAULT_START_RATE).append('\n');
         y.append("  secondsPerLevel: ").append(DevBuddyConfig.DEFAULT_SECONDS_PER_LEVEL).append('\n');

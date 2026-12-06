@@ -68,7 +68,17 @@ public record DevBuddyConfig(Target target, Start start, Ready ready, Test test,
     /** Rate-based load: levels are requests per second; caps bound every run. */
     public record Load(int targetUsers, double secondsBetweenClicks, int startRate, int secondsPerLevel,
                        int maxRequestsPerSecond, int maxSecondsPerLevel, int maxTotalMinutes, double stopErrorRate,
-                       int stopErrorSeconds) {
+                       int stopErrorSeconds, int targetP95Ms) {
+        /** The plain-words explanation of the target rate. */
+        public String explain() {
+            return String.format(java.util.Locale.ROOT, "%,d people, each clicking every %s seconds, send about %,d requests per second "
+                    + "(%,d / %s).", targetUsers, num(secondsBetweenClicks), targetRate(), targetUsers, num(secondsBetweenClicks));
+        }
+
+        private static String num(double d) {
+            return d == Math.rint(d) ? Long.toString((long) d) : Double.toString(d);
+        }
+
         /** targetUsers / secondsBetweenClicks, rounded up. */
         public int targetRate() {
             return (int) Math.ceil(targetUsers / secondsBetweenClicks);
@@ -117,6 +127,7 @@ public record DevBuddyConfig(Target target, Start start, Ready ready, Test test,
     public static final double DEFAULT_STOP_ERROR_RATE = 0.20;
     public static final int DEFAULT_STOP_ERROR_SECONDS = 5;
     public static final int DEFAULT_READY_TIMEOUT_S = 180;
+    public static final int DEFAULT_TARGET_P95_MS = 1000;
     public static final int DEFAULT_TEST_TIMEOUT_S = 600;
     public static final String TOKEN_ENV = "DEVBUDDY_AUTH_TOKEN";
 
@@ -193,13 +204,14 @@ public record DevBuddyConfig(Target target, Start start, Ready ready, Test test,
 
         Node l = n.child("load");
         l.only("targetUsers", "secondsBetweenClicks", "startRate", "secondsPerLevel", "maxRequestsPerSecond",
-                "maxSecondsPerLevel", "maxTotalMinutes", "stopErrorRate", "stopErrorSeconds");
+                "maxSecondsPerLevel", "maxTotalMinutes", "stopErrorRate", "stopErrorSeconds", "targetP95Ms");
         int maxRate = l.integer("maxRequestsPerSecond", DEFAULT_MAX_RATE, 1, HARD_MAX_RATE);
         int maxLevel = l.integer("maxSecondsPerLevel", DEFAULT_MAX_SECONDS_PER_LEVEL, 5, 600);
         Load load = new Load(l.integer("targetUsers", 100, 1, 10_000_000), l.decimal("secondsBetweenClicks", 10, 0.1, 3600),
                 l.integer("startRate", DEFAULT_START_RATE, 1, maxRate), l.integer("secondsPerLevel", DEFAULT_SECONDS_PER_LEVEL, 5, maxLevel),
                 maxRate, maxLevel, l.integer("maxTotalMinutes", DEFAULT_MAX_TOTAL_MINUTES, 1, 120),
-                l.decimal("stopErrorRate", DEFAULT_STOP_ERROR_RATE, 0.01, 1), l.integer("stopErrorSeconds", DEFAULT_STOP_ERROR_SECONDS, 1, 60));
+                l.decimal("stopErrorRate", DEFAULT_STOP_ERROR_RATE, 0.01, 1), l.integer("stopErrorSeconds", DEFAULT_STOP_ERROR_SECONDS, 1, 60),
+                l.integer("targetP95Ms", DEFAULT_TARGET_P95_MS, 50, 60_000));
 
         Auth auth = auth(n.child("auth"));
 

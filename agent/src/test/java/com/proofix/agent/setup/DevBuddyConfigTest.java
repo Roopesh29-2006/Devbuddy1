@@ -34,6 +34,9 @@ class DevBuddyConfigTest {
     void targetRateIsUsersOverThinkTime() throws Exception {
         DevBuddyConfig c = DevBuddyConfig.parse(MIN + "load: {targetUsers: 10000, secondsBetweenClicks: 10}\n");
         assertEquals(1000, c.load().targetRate());
+        assertEquals("10,000 people, each clicking every 10 seconds, send about 1,000 requests per second (10,000 / 10).",
+                c.load().explain());
+        assertEquals(1000, c.load().targetP95Ms());
     }
 
     @Test
