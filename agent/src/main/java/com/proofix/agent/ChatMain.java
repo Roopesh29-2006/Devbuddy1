@@ -116,6 +116,10 @@ public final class ChatMain {
         // Plain ASCII on the console (a PowerShell 5.1 console shows other characters as "?").
         PrintStream out = new AsciiPrintStream(new java.io.FileOutputStream(java.io.FileDescriptor.out));
         PrintStream err = new AsciiPrintStream(new java.io.FileOutputStream(java.io.FileDescriptor.err));
+        if (args.length > 0 && !args[0].equals("chat")) {
+            System.exit(com.proofix.agent.setup.Commands.run(args, out, err));
+            return;
+        }
         AngioPaths paths;
         try {
             paths = AngioPaths.fromSystem();
@@ -276,7 +280,7 @@ public final class ChatMain {
         if (appWords != null) {
             app = new AppController(new AppController.Config(appWords, options.baseUrl().replaceAll("/+$", "")
                     + options.app().readyPath(), options.app().readyLog(), Duration.ofSeconds(options.app().readyTimeoutS()),
-                    e.paths().root().resolve("apps").resolve(chat.id() + "-app.log")), e.app().environment().get(),
+                    e.paths().root().resolve("apps").resolve(chat.id() + "-app.log"), options.app().need2xx()), e.app().environment().get(),
                     e.app().launcher(), e.clock(), e.sleeper(), out);
             AppController owned = app;
             hook = new Thread(owned::shutdown, "devbuddy-stop-app");
@@ -439,7 +443,7 @@ public final class ChatMain {
         out.println("DevBuddy proof " + chat.id() + " (map " + options.graph().getFileName() + ", no AI model)");
         AppController app = new AppController(new AppController.Config(appWords, options.baseUrl().replaceAll("/+$", "")
                 + options.app().readyPath(), options.app().readyLog(), Duration.ofSeconds(options.app().readyTimeoutS()),
-                e.paths().root().resolve("apps").resolve(chat.id() + "-app.log")), e.app().environment().get(),
+                e.paths().root().resolve("apps").resolve(chat.id() + "-app.log"), options.app().need2xx()), e.app().environment().get(),
                 e.app().launcher(), e.clock(), e.sleeper(), out);
         Thread hook = new Thread(app::shutdown, "devbuddy-stop-app");
         e.app().addHook().accept(hook);

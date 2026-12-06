@@ -22,7 +22,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class NoHardcodingTest {
 
-    static final Pattern DEMO = Pattern.compile("(?i)\\b(checkouts?|carts?|items?|quickcart|shoppers?)\\b|(?<![0-9.])53(?![0-9])|89\\.7");
+    static final Pattern DEMO = Pattern.compile("(?i)\\b(checkouts?|carts?|items?|quickcart|shoppers?)\\b|/orders\\b|demo data:|(?<![0-9.])53(?![0-9])|89\\.7");
     /** Gemini's schema keyword, nothing else: .items( , "items" , \"items\" , {@code items} */
     static final Pattern SCHEMA_ITEMS = Pattern.compile("\\.items\\(|\\\\?\"items\\\\?\"|\\{@code items\\}");
 

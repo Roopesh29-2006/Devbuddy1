@@ -35,14 +35,14 @@ import java.util.regex.Pattern;
 /**
  * {@code angio aim|measure|stepup|verify-agent}: the angiogram's measuring step.
  * <ul>
- *   <li>{@code aim --graph g.rl --endpoint "POST /checkout"} writes the agent config (method
+ *   <li>{@code aim --graph g.rl --endpoint "POST /reports"} writes the agent config (method
  *   include list from the graph, traces to the live trace file) into the data folder and prints
  *   the include setting.</li>
- *   <li>{@code measure --graph g.rl --endpoint "POST /checkout" --base-url http://localhost:8080
+ *   <li>{@code measure --graph g.rl --endpoint "POST /reports" --base-url http://localhost:8080
  *   --users 50 --duration 60s [--ramp-up 10s] [--body JSON | --body-file f]} sends the load,
  *   waits for the trace file to settle, and saves {@code load-summary.json} and the new trace
  *   lines in a fresh run folder.</li>
- *   <li>{@code stepup --graph g.rl --endpoint "POST /checkout" --base-url http://localhost:8080
+ *   <li>{@code stepup --graph g.rl --endpoint "POST /reports" --base-url http://localhost:8080
  *   --levels 10,25,50,100,200 --duration 30s [--warmup 10s] [--ramp-up 5s] [--body | --body-file]}
  *   runs a warm-up once, then a measure at each level in order (same rules and caps), saves one
  *   folder per level and {@code stepup-summary.json}, and prints the breaking point.</li>

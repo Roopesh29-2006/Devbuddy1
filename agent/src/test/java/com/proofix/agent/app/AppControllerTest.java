@@ -53,6 +53,30 @@ class AppControllerTest {
                 new PrintStream(out, true, StandardCharsets.UTF_8));
     }
 
+    private AppController healthController(int timeoutS) {
+        return new AppController(new AppController.Config(List.of("run-app"), fake.baseUrl() + "/actuator/health", null,
+                Duration.ofSeconds(timeoutS), tmp.resolve("apps").resolve("chat-app.log"), true), ENV, fake, clock, clock::advance,
+                new PrintStream(out, true, StandardCharsets.UTF_8));
+    }
+
+    @Test
+    void aHealthUrlMustAnswer2xxNotJustAnswer() {
+        fake.seedsLate = n -> true; // first answers are 404: up, but not healthy
+        AppController app = healthController(120);
+        AppController.Started s = app.start(AppController.Start.PLAIN);
+        assertTrue(s.ready(), String.valueOf(s.why()));
+        assertTrue(s.took().toMillis() >= 2 * com.proofix.agent.Thresholds.APP_READY_POLL.toMillis(), "waited past the 404s");
+        app.stop();
+    }
+
+    @Test
+    void aHealthUrlAnswering503IsNeverReady() {
+        fake.status = n -> 503;
+        AppController.Started s = healthController(5).start(AppController.Start.PLAIN);
+        assertFalse(s.ready());
+        assertTrue(s.why().contains("not ready"), s.why());
+    }
+
     @Test
     void startsUntilReadyThenStops() {
         AppController app = controller(List.of("run-app"), "demo data:", 120);

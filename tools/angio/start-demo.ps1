@@ -25,7 +25,7 @@
 # graph keeps describing the code's own config. Without -PoolSize the script reads the size the demo's
 # own config sets (src\main\resources next to it: with -Db postgres application-postgres.properties
 # first, then application.properties; HikariCP's default 10 when neither sets it) and passes that, so
-# demo-start.json and every run record the pool size this start really got. (A DevBuddy fix proof
+# app-start.json and every run record the pool size this start really got. (A DevBuddy fix proof
 # starts each copy without -PoolSize: each copy then runs, and is recorded, with its own setting.)
 # -Sample <ratio> (0.001-1.0): the share of requests
 # traced, passed to "angio aim --sample".
@@ -33,7 +33,7 @@
 # instead of runner\target\devbuddy-runner.jar next to this script, and never build the runner. For a
 # copy of the repo (a DevBuddy fix proof's worktree), so each copy builds only the demo app from its own
 # code. The jar must exist; give an absolute path.
-# Just before the app starts, live\demo-start.json records {db, sampleRatio, poolSizeOverride,
+# Just before the app starts, live\app-start.json records {db, sampleRatio, poolSizeOverride,
 # poolEnvOverride} so "measure"/"stepup" state what the running app really got. It is deleted when
 # the app exits (and a leftover one when this script starts).
 # No [Parameter()] attributes on purpose: they would add PowerShell's common parameters, whose
@@ -110,7 +110,7 @@ if ($busyMessages.Count -gt 0) {
 }
 
 $live = Join-Path $env:LOCALAPPDATA 'DevBuddy\angio\live'
-$demoStart = Join-Path $live 'demo-start.json'
+$demoStart = Join-Path $live 'app-start.json'
 # A leftover from a start that did not clean up must never describe this one.
 Remove-Item -LiteralPath $demoStart -ErrorAction SilentlyContinue
 

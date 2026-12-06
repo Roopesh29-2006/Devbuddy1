@@ -24,7 +24,8 @@ import java.util.regex.Pattern;
  * </pre>
  * {@code --debug} (any mode but --list) prints the redacted cause chain of a model failure to stderr.
  * {@code --app-start "<command>"} (new chat or --resume): DevBuddy starts the person's app with this
- * command, waits until it is ready ({@code --app-ready-path}, default "/": any HTTP answer;
+ * command, waits until it is ready ({@code --app-ready-path}: a health page that must answer 2xx; without it,
+ * any HTTP answer on "/";
  * {@code --app-ready-log "<text>"}: also a line of its output containing the text;
  * {@code --app-ready-timeout-s}, default 120) and stops it when the chat ends. The command's text is
  * never printed or saved.
@@ -63,7 +64,12 @@ public record ChatOptions(Mode mode, Path graph, String baseUrl, byte[] body, St
     }
 
     /** How DevBuddy starts the person's app ({@code --app-start ...}); null without --app-start. */
-    public record App(String command, String readyPath, String readyLog, int readyTimeoutS) {
+    public record App(String command, String readyPath, String readyLog, int readyTimeoutS, boolean need2xx) {
+        /** Without a health path: any HTTP answer on the ready path counts. */
+        public App(String command, String readyPath, String readyLog, int readyTimeoutS) {
+            this(command, readyPath, readyLog, readyTimeoutS, false);
+        }
+
         @Override
         public String toString() {
             return "App[command set, readyPath=" + readyPath + "]"; // never the command's text
@@ -181,7 +187,7 @@ public record ChatOptions(Mode mode, Path graph, String baseUrl, byte[] body, St
         if (app == null) {
             throw new UsageException("--prove needs --app-start: DevBuddy starts each copy of your app itself");
         }
-        if (page == null) throw new UsageException("--prove needs --page, like --page \"POST /orders\"");
+        if (page == null) throw new UsageException("--prove needs --page, like --page \"POST /accounts\"");
         try {
             page = com.proofix.agent.tools.Names.page(page).toString();
         } catch (com.proofix.agent.tools.ToolException e) {
@@ -240,7 +246,8 @@ public record ChatOptions(Mode mode, Path graph, String baseUrl, byte[] body, St
             }
             timeout = Integer.parseInt(v);
         }
-        return new App(cmd, path, log, timeout);
+        // an explicit ready path is a health page: it must answer 2xx; without one, the log line (if any) decides
+        return new App(cmd, path, log, timeout, o.containsKey("app-ready-path"));
     }
 
     private static String model(Map<String, String> o, UnaryOperator<String> env) throws UsageException {

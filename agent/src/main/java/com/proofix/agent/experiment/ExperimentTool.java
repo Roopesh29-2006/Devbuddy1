@@ -80,7 +80,7 @@ public final class ExperimentTool extends AgentTool {
     @Override
     public List<Param> params() {
         return List.of(
-                Param.of("page", Type.Known.STRING, "The page, for example \"POST /orders\". It needs a step-up in this chat.", true),
+                Param.of("page", Type.Known.STRING, "The page, for example \"POST /accounts\". It needs a step-up in this chat.", true),
                 Param.schema("setting", Schema.builder().type(Type.Known.STRING).enum_(Settings.names().toArray(String[]::new)).build(),
                         "The setting to change.", true),
                 Param.of("value", Type.Known.INTEGER, "The value to try, for example about 5 times the current one.", true));

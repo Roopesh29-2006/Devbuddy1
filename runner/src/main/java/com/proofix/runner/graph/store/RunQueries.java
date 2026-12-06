@@ -235,9 +235,9 @@ public final class RunQueries {
     /**
      * The plain-English summary, built only from the stored values passed in, e.g.
      * <pre>
-     * Where checkout time goes (50 users, Postgres, based on 38 sampled checkouts):
-     *   1. Postgres (database calls): 52 calls per checkout, 78% of the time
-     *   2. CartItemRepository.findById: 50 calls per checkout, 9% of the time on its own (6.1 ms per checkout including what it calls) -> Postgres (observed)
+     * Where reports time goes (50 users, Postgres, based on 38 sampled reports):
+     *   1. Postgres (database calls): 41 calls per report, 78% of the time
+     *   2. LineRepository.findById: 40 calls per report, 9% of the time on its own (6.1 ms per report including what it calls) -> Postgres (observed)
      *   3. The request itself, outside every traced call: 4% of the time
      * Unmatched: 6% (INTERNAL 5%, CLIENT 1%).
      * Database: the map said possibly H2 or POSTGRESQL; this run observed POSTGRESQL.
@@ -367,7 +367,7 @@ public final class RunQueries {
         return DISPLAY.getOrDefault(kind, kind);
     }
 
-    /** "53 calls per checkout" (one decimal only when it is not a whole number at that precision). */
+    /** "42 calls per report" (one decimal only when it is not a whole number at that precision). */
     static String calls(Object perRequest, String per) {
         String n = String.format(Locale.ROOT, "%.1f", num(perRequest));
         if (n.endsWith(".0")) n = n.substring(0, n.length() - 2);

@@ -79,7 +79,7 @@ public final class Verdict {
         return "Does not meet " + t + " at the lowest level tested: " + users(first) + " (" + why(first, targetP95Ms) + ").";
     }
 
-    /** "No verdict against the target (...): no step-up test of POST /orders ran in this chat." */
+    /** "No verdict against the target (...): no step-up test of POST /accounts ran in this chat." */
     public static String none(String page, int targetP95Ms) {
         return "No verdict against the target (" + Target.describe(targetP95Ms) + "): no step-up test of " + page
                 + " ran in this chat.";

@@ -49,7 +49,7 @@ public final class ReadTools {
         return new ToolException("the code map could not be read (" + e.getMessage() + ")");
     }
 
-    /** The resolved pages on the map: "POST /orders" -> node key. */
+    /** The resolved pages on the map: "POST /accounts" -> node key. */
     static Map<String, String> pageKeys(Path graph) throws ToolException {
         try {
             Map<String, String> out = new LinkedHashMap<>();
@@ -76,7 +76,7 @@ public final class ReadTools {
 
         ListPages(Path graph) {
             super("list_pages", "Lists the pages (HTTP endpoints) on the code map, each with the step that handles it. "
-                    + "Use the page text exactly as shown (for example \"POST /orders\") in the other tools.");
+                    + "Use the page text exactly as shown (for example \"POST /accounts\") in the other tools.");
             this.graph = graph;
         }
 
@@ -134,7 +134,7 @@ public final class ReadTools {
 
         @Override
         public List<Param> params() {
-            return List.of(Param.of("page", Type.Known.STRING, "The page, for example \"POST /orders\".", true));
+            return List.of(Param.of("page", Type.Known.STRING, "The page, for example \"POST /accounts\".", true));
         }
 
         @Override
@@ -238,7 +238,7 @@ public final class ReadTools {
 
         @Override
         public List<Param> params() {
-            return List.of(Param.of("page", Type.Known.STRING, "Only runs of this page, for example \"POST /orders\". "
+            return List.of(Param.of("page", Type.Known.STRING, "Only runs of this page, for example \"POST /accounts\". "
                     + "Leave out for every page.", false));
         }
 

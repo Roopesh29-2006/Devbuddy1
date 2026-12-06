@@ -17,11 +17,11 @@ import java.util.Locale;
  * <ul>
  *   <li>{@code agent-settings.json}, written by {@code angio aim}: {@code {sampleRatio}} of the
  *   agent config it wrote.</li>
- *   <li>{@code demo-start.json}, written by {@code tools/angio/start-demo.ps1} just before it
+ *   <li>{@code app-start.json}, written by {@code tools/angio/start-demo.ps1} just before it
  *   starts the app and deleted when the app exits: {@code {db, sampleRatio, poolSizeOverride,
  *   poolEnvOverride}}.</li>
  * </ul>
- * The sample ratio comes from {@code demo-start.json} (what the running app got), else from
+ * The sample ratio comes from {@code app-start.json} (what the running app got), else from
  * {@code agent-settings.json}, else the default 0.02 marked as assumed. The pool size is known only
  * when the start script overrode it; "not overridden at start" when the script started the app
  * without an override (the code's own config applies); otherwise "unknown". Nothing else from
@@ -31,7 +31,7 @@ public final class LiveSettings {
     private LiveSettings() {}
 
     public static final String AGENT_SETTINGS = "agent-settings.json";
-    public static final String DEMO_START = "demo-start.json";
+    public static final String APP_START = "app-start.json";
     public static final long MAX_BYTES = 64 * 1024;
     public static final int MAX_POOL = 200;
 
@@ -61,18 +61,18 @@ public final class LiveSettings {
 
     public static Runtime read(Path live) {
         List<String> warnings = new ArrayList<>();
-        JsonNode demo = json(live.resolve(DEMO_START), warnings);
+        JsonNode start = json(live.resolve(APP_START), warnings);
         JsonNode aim = json(live.resolve(AGENT_SETTINGS), warnings);
-        Double demoRatio = ratio(demo, DEMO_START, warnings);
+        Double startRatio = ratio(start, APP_START, warnings);
         Double aimRatio = ratio(aim, AGENT_SETTINGS, warnings);
         double ratio;
         String source;
-        if (demoRatio != null) {
-            ratio = demoRatio;
+        if (startRatio != null) {
+            ratio = startRatio;
             source = "start-script";
-            if (aimRatio != null && !aimRatio.equals(demoRatio)) {
-                warnings.add("the app was started with sample ratio " + demoRatio + " but aim has since written "
-                        + aimRatio + "; using " + demoRatio + " (what the running app uses)");
+            if (aimRatio != null && !aimRatio.equals(startRatio)) {
+                warnings.add("the app was started with sample ratio " + startRatio + " but aim has since written "
+                        + aimRatio + "; using " + startRatio + " (what the running app uses)");
             }
         } else if (aimRatio != null) {
             ratio = aimRatio;
@@ -84,18 +84,18 @@ public final class LiveSettings {
         Long pool = null;
         String poolSource = POOL_UNKNOWN;
         String db = null;
-        if (demo != null) {
-            JsonNode d = demo.path("db");
+        if (start != null) {
+            JsonNode d = start.path("db");
             if (d.isTextual() && (d.asText().equals("h2") || d.asText().equals("postgres"))) db = d.asText();
-            JsonNode o = demo.path("poolSizeOverride");
-            boolean envOverride = demo.path("poolEnvOverride").asBoolean(true);
+            JsonNode o = start.path("poolSizeOverride");
+            boolean envOverride = start.path("poolEnvOverride").asBoolean(true);
             if (o.isIntegralNumber() && o.asLong() >= 1 && o.asLong() <= MAX_POOL) {
                 pool = o.asLong();
                 poolSource = POOL_OVERRIDE;
             } else if (o.isNull() && !envOverride) {
                 poolSource = POOL_NOT_OVERRIDDEN;
             } else if (!o.isNull() && !o.isMissingNode()) {
-                warnings.add(DEMO_START + " has an invalid poolSizeOverride; pool size unknown");
+                warnings.add(APP_START + " has an invalid poolSizeOverride; pool size unknown");
             }
         }
         return new Runtime(ratio, source, pool, poolSource, db, warnings);

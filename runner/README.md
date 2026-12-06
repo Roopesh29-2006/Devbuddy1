@@ -532,7 +532,7 @@ is a hypothesis, not yet measured (see later-list item 13).
   - Graphs and runs from before 2B-1b-3 have no pool line.
 - **Sample ratio:** `aim --sample <ratio>` (0.001-1.0, default 0.02) writes it into `otel.yaml`
   and `live\agent-settings.json`.
-  - `measure`/`stepup` read the ratio back. They prefer `live\demo-start.json` (what the running
+  - `measure`/`stepup` read the ratio back. They prefer `live\app-start.json` (what the running
     app was started with), then `agent-settings.json`, and otherwise "assumed default". They warn
     when the two files disagree.
   - The summary says the ratio ("counted on 329 sampled requests, 10% of requests traced").
@@ -541,7 +541,7 @@ is a hypothesis, not yet measured (see later-list item 13).
     `--spring.datasource.hikari.maximum-pool-size=N` for that start. No file is edited, and `scan`
     never sees it.
   - `-Sample` goes to `aim --sample`.
-  - Just before launch the script writes `live\demo-start.json`
+  - Just before launch the script writes `live\app-start.json`
     (`{db, sampleRatio, poolSizeOverride, poolEnvOverride}`) and deletes it when the app exits.
     `poolEnvOverride` is true when a `SPRING_DATASOURCE_HIKARI_*` or `SPRING_APPLICATION_JSON`
     variable could also set the size; the run then says "unknown".
@@ -551,7 +551,7 @@ is a hypothesis, not yet measured (see later-list item 13).
   - `-PoolSize 95 -Db postgres`;
   - `-Sample 2`, `-Sample abc`, `-Sample 0.0001`.
 
-  After a run, `live\demo-start.json` is gone and `docker ps -a` no longer lists
+  After a run, `live\app-start.json` is gone and `docker ps -a` no longer lists
   `devbuddy-quickcart-pg`.
 
 **The experiment** (Postgres demo, `stepup --levels 10,25,50,100 --duration 30s`, `-Sample 0.1`,

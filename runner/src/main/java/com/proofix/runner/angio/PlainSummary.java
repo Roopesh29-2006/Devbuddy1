@@ -5,9 +5,9 @@ import java.util.Locale;
 import java.util.Map;
 
 /**
- * The summary a non-engineer can read, e.g. "Sent 50 virtual users to checkout for 60 seconds.
- * Average checkout time: 38 ms (slowest 5%: 91 ms). Requests: 7900, about 130 per second.
- * Errors: 0. Each checkout made 53 database calls (counted on 790 sampled requests)."
+ * The summary a non-engineer can read, e.g. "Sent 50 virtual users to reports for 60 seconds.
+ * Average reports time: 38 ms (slowest 5%: 91 ms). Requests: 7900, about 130 per second.
+ * Errors: 0. Each report made 42 database calls (counted on 790 sampled requests)."
  * Times and request counts cover every request; the database count comes from the traced
  * (sampled) ones. When fewer traces arrive than the sample ratio predicts, or none, it says so
  * instead of guessing.
@@ -84,7 +84,7 @@ public final class PlainSummary {
         return s + "%";
     }
 
-    /** The last literal path segment as a word ("/api/checkout" -> "checkout"), else "the endpoint". */
+    /** The last literal path segment as a word ("/api/reports" -> "reports"), else "the endpoint". */
     public static String noun(String path) {
         String[] parts = path.split("/");
         for (int i = parts.length - 1; i >= 0; i--) {

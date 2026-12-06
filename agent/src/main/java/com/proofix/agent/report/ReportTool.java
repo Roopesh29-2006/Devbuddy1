@@ -91,7 +91,7 @@ public final class ReportTool extends AgentTool {
         return List.of(
                 Param.schema("shape", Schema.builder().type(Type.Known.STRING).enum_(Report.PROBLEM, Report.HEALTHY).build(),
                         "problem when a problem was found, healthy when the page held up within what was tested.", true),
-                Param.of("page", Type.Known.STRING, "The page the report is about, for example \"POST /orders\".", true),
+                Param.of("page", Type.Known.STRING, "The page the report is about, for example \"POST /accounts\".", true),
                 Param.schema("problem", claim(false), "Shape problem: what goes wrong, with numbers.", false),
                 Param.schema("rootCause", claim(true), "Shape problem: why, and whether it is measured or a hypothesis.", false),
                 Param.schema("evidence", claims(), "Both shapes: the measurements behind the conclusion.", true),

@@ -394,7 +394,7 @@ class AngioCliTest {
     void theStartScriptsMetadataWinsAndStatesThePoolSize() throws Exception {
         Files.createDirectories(paths.live());
         Files.writeString(paths.live().resolve("agent-settings.json"), "{\"schemaVersion\":1,\"sampleRatio\":0.2}");
-        Files.writeString(paths.live().resolve("demo-start.json"),
+        Files.writeString(paths.live().resolve("app-start.json"),
                 "\uFEFF{\"db\":\"postgres\",\"sampleRatio\":0.1,\"poolSizeOverride\":50,\"poolEnvOverride\":false}");
         assertEquals(Cli.OK, run("angio", "measure", "--graph", graph.toString(), "--endpoint", "POST /checkout", "--base-url", base,
                 "--users", "1", "--duration", "300ms"), stderr());
