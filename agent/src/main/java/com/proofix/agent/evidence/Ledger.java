@@ -19,7 +19,15 @@ public final class Ledger {
 
     public enum Kind { SHARE, MS, SECONDS, COUNT }
 
-    public record Value(String key, double value, Kind kind) {}
+    /** {@code predicted}: the number came from a PREDICTED part of a result (a model's estimate, not a measurement). */
+    public record Value(String key, double value, Kind kind, boolean predicted) {
+        public Value(String key, double value, Kind kind) {
+            this(key, value, kind, false);
+        }
+    }
+
+    /** A map whose {@code label} is this, or anything under a key {@code predicted}/{@code prediction}, is predicted. */
+    public static final String PREDICTED = "PREDICTED";
 
     private final List<Value> values = new ArrayList<>();
     private final Set<Double> typed = new HashSet<>();
@@ -40,23 +48,32 @@ public final class Ledger {
 
     /** Every number in a tool result, recursively, except below {@code budget}. */
     public synchronized void addToolResult(Object result) {
-        walk(null, result);
+        walk(null, result, false);
     }
 
-    private void walk(String key, Object o) {
+    private void walk(String key, Object o, boolean predicted) {
         if (o instanceof Map<?, ?> m) {
             if (Boolean.FALSE.equals(m.get("fromThisChat"))) return; // a run from an earlier chat: history, not evidence
+            boolean p = predicted || PREDICTED.equals(m.get("label"));
             for (Map.Entry<?, ?> e : m.entrySet()) {
                 String k = String.valueOf(e.getKey());
                 if (k.equals("budget")) continue;
-                walk(k, e.getValue());
+                walk(k, e.getValue(), p || k.equals("predicted") || k.equals("prediction"));
             }
         } else if (o instanceof List<?> l) {
-            for (Object x : l) walk(key, x);
+            for (Object x : l) walk(key, x, predicted);
         } else if (o instanceof Number n && key != null) {
             double v = n.doubleValue();
-            if (Double.isFinite(v)) values.add(new Value(key, v, kind(key)));
+            if (Double.isFinite(v)) values.add(new Value(key, v, kind(key), predicted));
         }
+    }
+
+    /** A copy with only the measured numbers (predicted ones left out). */
+    public synchronized Ledger measuredOnly() {
+        Ledger l = new Ledger();
+        for (Value v : values) if (!v.predicted()) l.values.add(v);
+        l.typed.addAll(typed);
+        return l;
     }
 
     public synchronized void add(String key, double value) {
