@@ -93,7 +93,7 @@ public final class RateTool extends AgentTool {
         budget.start();
         RateTest.Result r;
         try {
-            r = RateTest.run(in, generator, new ConsoleProgress(out));
+            r = RateTest.run(in, generator != null ? generator : new RateLoadGenerator(in.auth()), new ConsoleProgress(out));
         } catch (AngioException e) {
             throw new ToolException("the test stopped: " + e.getMessage());
         } finally {

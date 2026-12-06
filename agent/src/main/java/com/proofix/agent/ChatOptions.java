@@ -92,6 +92,7 @@ public record ChatOptions(Mode mode, Path graph, String baseUrl, byte[] body, St
             + " --app-start \"<command>\" [...]\n"
             + "       devbuddy-agent chat --resume <id> --graph <g.rl> --base-url <url> [--body-file <f>] [--model <name>]"
             + " [--target-p95-ms <n>]\n"
+            + "       devbuddy-agent chat --config devbuddy.yml [--model <name>] [--ui]   (local or attach mode; adds run_rate_test)\n"
             + "       devbuddy-agent chat --list\n"
             + "       devbuddy-agent chat --check [--model <name>]   (one real call: key, model and tools)\n"
             +"       add --debug to print the cause chain of a model failure (redacted) to stderr";
