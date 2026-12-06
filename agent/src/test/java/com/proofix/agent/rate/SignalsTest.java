@@ -67,7 +67,7 @@ class SignalsTest {
     }
 
     @Test
-    void noMetricsSaysWhy() {
+    void noMetricsSaysWhy() throws Exception {
         MetricsSampler m = new MetricsSampler(VerifiedTarget.loopback("http://127.0.0.1:1"), "/actuator", RequestAuth.none(), Duration.ofSeconds(1));
         m.sampleOnce();
         Signals.Metrics r = m.finish();
