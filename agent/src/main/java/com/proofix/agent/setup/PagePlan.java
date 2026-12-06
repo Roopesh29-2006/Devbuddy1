@@ -30,15 +30,40 @@ import java.util.regex.Pattern;
 public final class PagePlan {
     private PagePlan() {}
 
-    /** {@code page}: "GET /owners/{ownerId}"; {@code path}: what is sent ("/owners/1"); {@code body}: null for none. */
-    public record Planned(String page, String method, String path, byte[] body, boolean writes) {
+    /**
+     * {@code page}: "GET /a/{id}"; {@code path}: the first address sent ("/a/1"); {@code body}: null for
+     * none; {@code paths}: every address, sent in turn; {@code ids}: where the path variables' values came from
+     * (null: the page has none; {@link #FROM_SAMPLES}; {@link #FROM_APP}).
+     */
+    public record Planned(String page, String method, String path, byte[] body, boolean writes, List<String> paths, String ids) {
+        public Planned {
+            paths = List.copyOf(paths);
+        }
+
+        public Planned(String page, String method, String path, byte[] body, boolean writes) {
+            this(page, method, path, body, writes, List.of(path), null);
+        }
+
+        /** The same page sent to these addresses in turn. */
+        public Planned withPaths(List<String> all, String from) {
+            return new Planned(page, method, all.get(0), body, writes, all, from);
+        }
+
         @Override
         public String toString() {
-            return page + " -> " + path;
+            return page + " -> " + paths.size() + (paths.size() == 1 ? " address" : " addresses");
         }
     }
 
-    public record Skipped(String page, String reason) {}
+    public static final String FROM_SAMPLES = "samples";
+    public static final String FROM_APP = "app";
+
+    /** {@code needsIds}: skipped only because a path variable had no value (reading ids from the app may still fill it). */
+    public record Skipped(String page, String reason, boolean needsIds) {
+        public Skipped(String page, String reason) {
+            this(page, reason, false);
+        }
+    }
 
     /** {@code warnings}: plain sentences to show before the test (the write-page warning). */
     public record Plan(List<Planned> pages, List<Skipped> skipped, List<String> warnings) {}
@@ -107,7 +132,8 @@ public final class PagePlan {
                 m.appendReplacement(path, Matcher.quoteReplacement(URLEncoder.encode(v, StandardCharsets.UTF_8).replace("+", "%20")));
             }
             if (missing != null) {
-                skipped.add(new Skipped(p, "no sample value for {" + missing + "} (add pages.samples." + missing + ")"));
+                skipped.add(new Skipped(p, (cfg.discoverIds() ? "no id for {" + missing + "} could be read from the app and there is no "
+                        + "sample value" : "no sample value for {" + missing + "}") + " (add pages.samples." + missing + ")", true));
                 continue;
             }
             m.appendTail(path);
@@ -120,7 +146,8 @@ public final class PagePlan {
                     continue;
                 }
             }
-            out.add(new Planned(p, method, path.toString(), body, write));
+            out.add(new Planned(p, method, path.toString(), body, write, List.of(path.toString()),
+                    VAR.matcher(template).find() ? FROM_SAMPLES : null));
             if (write) writes.add(p);
         }
         if (!writes.isEmpty()) {

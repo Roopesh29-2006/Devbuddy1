@@ -47,14 +47,14 @@ public final class RateLoadGenerator {
     public static final class Page {
         private final String name;
         private final String method;
-        private final URI uri;
+        private final List<URI> uris;
         private final byte[] body;
         private final String contentType;
 
-        private Page(String name, String method, URI uri, byte[] body, String contentType) {
+        private Page(String name, String method, List<URI> uris, byte[] body, String contentType) {
             this.name = name;
             this.method = method;
-            this.uri = uri;
+            this.uris = List.copyOf(uris);
             this.body = body;
             this.contentType = contentType;
         }
@@ -62,11 +62,20 @@ public final class RateLoadGenerator {
         /** {@code pathAndQuery} is resolved on the verified host; the method must be GET/POST/PUT/PATCH/DELETE. */
         public static Page of(VerifiedTarget target, String name, String method, String pathAndQuery, byte[] body,
                               String contentType) throws AngioException {
+            return of(target, name, method, List.of(pathAndQuery), body, contentType);
+        }
+
+        /** One page sent to several addresses in turn (real ids read from the app), all on the verified host. */
+        public static Page of(VerifiedTarget target, String name, String method, List<String> pathsAndQueries, byte[] body,
+                              String contentType) throws AngioException {
             if (!java.util.Set.of("GET", "POST", "PUT", "PATCH", "DELETE").contains(method)) {
                 throw new AngioException("method must be GET, POST, PUT, PATCH or DELETE");
             }
             if (body != null && body.length > 64 * 1024) throw new AngioException("a request body is larger than 64 KB");
-            return new Page(name, method, target.resolve(pathAndQuery), body, contentType);
+            if (pathsAndQueries.isEmpty()) throw new AngioException("a page needs an address");
+            List<URI> uris = new ArrayList<>();
+            for (String p : pathsAndQueries) uris.add(target.resolve(p));
+            return new Page(name, method, uris, body, contentType);
         }
 
         public String name() {
@@ -78,7 +87,16 @@ public final class RateLoadGenerator {
         }
 
         public URI uri() {
-            return uri;
+            return uris.get(0);
+        }
+
+        /** The address for this page's {@code k}-th request (addresses in turn). */
+        public URI uri(long k) {
+            return uris.get((int) (k % uris.size()));
+        }
+
+        public int addresses() {
+            return uris.size();
         }
 
         byte[] body() {
@@ -272,10 +290,11 @@ public final class RateLoadGenerator {
                 inFlight.incrementAndGet();
                 final int idx = i;
                 Page page = pages.get(i % pages.size());
+                URI to = page.uri(i / pages.size());
                 senders.submit(() -> {
                     long start = System.nanoTime();
                     lag[idx] = start - intended;
-                    int st = send(client, page);
+                    int st = send(client, page, to);
                     if (st == 401 && auth.onUnauthorized()) relogged.incrementAndGet();
                     long done = System.nanoTime();
                     status[idx] = st;
@@ -308,8 +327,8 @@ public final class RateLoadGenerator {
         }
     }
 
-    private int send(HttpClient client, Page p) {
-        HttpRequest.Builder b = HttpRequest.newBuilder(p.uri()).timeout(requestTimeout)
+    private int send(HttpClient client, Page p, URI to) {
+        HttpRequest.Builder b = HttpRequest.newBuilder(to).timeout(requestTimeout)
                 .method(p.method(), p.body() == null ? HttpRequest.BodyPublishers.noBody() : HttpRequest.BodyPublishers.ofByteArray(p.body()));
         if (p.body() != null) b.header("Content-Type", p.contentType() == null ? "application/json" : p.contentType());
         auth.apply(b);

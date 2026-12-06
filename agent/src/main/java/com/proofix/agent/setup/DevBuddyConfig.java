@@ -113,7 +113,12 @@ public record DevBuddyConfig(Target target, Start start, Ready ready, Test test,
      * {@code bodies}: "METHOD /path" to a request body file.
      */
     public record Pages(List<String> include, List<String> exclude, List<String> allowWrite, Map<String, String> samples,
-                        Map<String, String> bodies) {}
+                        Map<String, String> bodies, boolean discoverIds) {
+        public Pages(List<String> include, List<String> exclude, List<String> allowWrite, Map<String, String> samples,
+                     Map<String, String> bodies) {
+            this(include, exclude, allowWrite, samples, bodies, true);
+        }
+    }
 
     /** A wrong or missing field; the message names it and is safe to print. */
     public static final class ConfigException extends Exception {
@@ -226,7 +231,7 @@ public record DevBuddyConfig(Target target, Start start, Ready ready, Test test,
         Auth auth = auth(n.child("auth"));
 
         Node p = n.child("pages");
-        p.only("include", "exclude", "allowWrite", "samples", "bodies");
+        p.only("include", "exclude", "allowWrite", "samples", "bodies", "discoverIds");
         List<String> include = pageList(p, "include");
         List<String> exclude = pageList(p, "exclude");
         List<String> allowWrite = pageList(p, "allowWrite");
@@ -235,7 +240,7 @@ public record DevBuddyConfig(Target target, Start start, Ready ready, Test test,
                 throw new ConfigException("pages.allowWrite lists only POST, PUT, PATCH or DELETE pages");
             }
         }
-        Pages pages = new Pages(include, exclude, allowWrite, p.stringMap("samples"), p.stringMap("bodies"));
+        Pages pages = new Pages(include, exclude, allowWrite, p.stringMap("samples"), p.stringMap("bodies"), p.bool("discoverIds", true));
         return new DevBuddyConfig(new Target(mode, appDir, port, url, mgmt), start, ready, test, load, auth, pages);
     }
 

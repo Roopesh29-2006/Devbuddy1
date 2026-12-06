@@ -151,8 +151,11 @@ public final class ConfigWriter {
         y.append("  exclude: []\n");
         y.append("  # WARNING: POST/PUT/PATCH/DELETE pages listed here CREATE OR CHANGE DATA. Run them only against a test database.\n");
         y.append("  allowWrite: []\n");
-        y.append("  # Values for path variables ({id} -> 1). A page whose variable has no value is skipped (the report says why).\n");
-        y.append("  # Use a name for every page, or 'GET /path/{id} id' for one page.\n");
+        y.append("  # Real ids: before the test DevBuddy reads your list pages (GET only) and takes ids from their links, then sends\n");
+        y.append("  # each request to the next id in turn. The ids are never printed or saved. false: use only the samples below.\n");
+        y.append("  discoverIds: true\n");
+        y.append("  # Values for path variables ({id} -> 1), used when no id could be read from the app. A page whose variable\n");
+        y.append("  # has neither is skipped (the report says why). Use a name for every page, or 'GET /path/{id} id' for one page.\n");
         if (vars.isEmpty()) {
             y.append("  samples: {}\n");
         } else {

@@ -181,7 +181,7 @@ public final class HtmlReport {
         // 5. pages
         h.append("<section><h2>Pages</h2><p>Tested in turn (each click goes to the next page): ");
         List<String> tested = new ArrayList<>();
-        for (PagePlan.Planned pp : r.inputs().plan().pages()) tested.add(pp.page());
+        for (PagePlan.Planned pp : r.inputs().plan().pages()) tested.add(pp.page() + ids(pp));
         h.append(esc(String.join(", ", tested))).append("</p>");
         if (cov.levelIndex() >= 0 && cov.levelIndex() < o.levels().size()) {
             h.append("<table><tr><th>Page</th><th>Requests</th><th>Errors</th><th>p95 ").append(esc(cov.levelText())).append("</th></tr>");
@@ -228,6 +228,14 @@ public final class HtmlReport {
 
     static String conf(Capacity.Prediction p) {
         return p.confidence().name().toLowerCase(Locale.ROOT) + " confidence";
+    }
+
+    /** Where a page's ids came from, as a count (ids themselves are never shown). */
+    static String ids(PagePlan.Planned p) {
+        if (PagePlan.FROM_APP.equals(p.ids())) {
+            return " (" + p.paths().size() + (p.paths().size() == 1 ? " real id" : " real ids") + " read from the app, in turn)";
+        }
+        return PagePlan.FROM_SAMPLES.equals(p.ids()) ? " (sample value from devbuddy.yml)" : "";
     }
 
     static String cap(String s) {

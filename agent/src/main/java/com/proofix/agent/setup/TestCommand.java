@@ -147,7 +147,7 @@ public final class TestCommand {
         PagePlan.Plan plan = PagePlan.plan(endpoints, c.pages(), cfgDir);
         for (String w : plan.warnings()) sout.println(w);
         sout.println("Pages: " + plan.pages().size() + " to test" + (plan.skipped().isEmpty() ? "" : ", " + plan.skipped().size() + " skipped (see the report)") + ".");
-        if (plan.pages().isEmpty()) {
+        if (plan.pages().isEmpty() && (!c.pages().discoverIds() || plan.skipped().stream().noneMatch(PagePlan.Skipped::needsIds))) {
             serr.println("test: no page can be tested (" + (plan.skipped().isEmpty() ? "none found" : plan.skipped().get(0).page() + ": "
                     + plan.skipped().get(0).reason()) + ")");
             return USAGE_ERROR;
@@ -216,7 +216,13 @@ public final class TestCommand {
                 serr.println("test: " + e.getMessage());
                 return USAGE_ERROR;
             }
-            RateTest.Inputs in = new RateTest.Inputs(c, target, auth, plan, env.warmup());
+            RateTest.Inputs in = RateTest.withIds(new RateTest.Inputs(c, target, auth, plan, env.warmup()),
+                    IdDiscovery.http(target, auth), sout);
+            if (in.plan().pages().isEmpty()) {
+                serr.println("test: no page can be tested (" + in.plan().skipped().get(0).page() + ": " + in.plan().skipped().get(0).reason() + ")");
+                return USAGE_ERROR;
+            }
+            plan = in.plan();
             RateLoadGenerator gen = env.generator() != null ? env.generator().apply(auth) : new RateLoadGenerator(auth);
             boolean jfrOn = flags.jvm().stream().anyMatch(w -> w.startsWith("-XX:StartFlightRecording"));
             SignalReader.Handle sig = env.signals().start(c, mgmt, auth, jfr, jfrOn);

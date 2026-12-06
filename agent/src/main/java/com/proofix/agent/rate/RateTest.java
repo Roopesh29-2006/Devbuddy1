@@ -63,10 +63,25 @@ public final class RateTest {
     public static List<RateLoadGenerator.Page> pages(Inputs in) throws AngioException {
         List<RateLoadGenerator.Page> out = new ArrayList<>();
         for (PagePlan.Planned p : in.plan().pages()) {
-            out.add(RateLoadGenerator.Page.of(in.target(), p.page(), p.method(), p.path(), p.body(), "application/json"));
+            out.add(RateLoadGenerator.Page.of(in.target(), p.page(), p.method(), p.paths(), p.body(), "application/json"));
         }
         if (out.isEmpty()) throw new AngioException("no page can be tested (see the skipped pages and pages.* in devbuddy.yml)");
         return out;
+    }
+
+    /**
+     * Real ids (pages.discoverIds): reads the app's pages with {@code fetch} and sends each page with path variables to the
+     * ids found, in turn. Prints counts only, never an id. Unchanged when off or nothing has a path variable.
+     */
+    public static Inputs withIds(Inputs in, com.proofix.agent.setup.IdDiscovery.Fetch fetch, java.io.PrintStream out) {
+        if (!in.config().pages().discoverIds()) return in;
+        com.proofix.agent.setup.IdDiscovery.Result r = com.proofix.agent.setup.IdDiscovery.discover(in.plan(), fetch);
+        if (r.reads() == 0) return in;
+        out.println("Real ids: read " + r.reads() + (r.reads() == 1 ? " page" : " pages") + " of your app (GET only); "
+                + (r.found() == 0 ? "no ids found, so the sample values are used"
+                : "ids found for " + r.found() + (r.found() == 1 ? " page" : " pages")
+                + (r.revived() == 0 ? "" : " (" + r.revived() + " of them skipped before)")) + ".");
+        return new Inputs(in.config(), in.target(), in.auth(), r.plan(), in.warmup());
     }
 
     public static Result run(Inputs in, RateLoadGenerator gen, RateStepUp.Listener listener) throws AngioException {

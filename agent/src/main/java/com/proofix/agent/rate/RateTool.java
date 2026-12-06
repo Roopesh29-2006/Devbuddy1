@@ -94,7 +94,8 @@ public final class RateTool extends AgentTool {
         budget.start();
         RateTest.Result r;
         try {
-            r = RateTest.run(in, generator != null ? generator : new RateLoadGenerator(in.auth()), new ConsoleProgress(out));
+            RateTest.Inputs used = RateTest.withIds(in, com.proofix.agent.setup.IdDiscovery.http(in.target(), in.auth()), out);
+            r = RateTest.run(used, generator != null ? generator : new RateLoadGenerator(in.auth()), new ConsoleProgress(out));
         } catch (AngioException e) {
             throw new ToolException("the test stopped: " + e.getMessage());
         } finally {
