@@ -125,13 +125,13 @@ public final class RateStepUp {
             used = used.plus(cost(plan.perLevel()));
             levels.add(r);
             l.levelDone(i, r);
+            Knee k = knee(levels);
+            if (knee == null && k != null) knee = k;
             if (r.stopReason() != null) {
                 stopped = "the stop rule: " + r.stopReason();
                 i++;
                 break;
             }
-            Knee k = knee(levels);
-            if (knee == null && k != null) knee = k;
             boolean atTarget = rate >= plan.targetRate() || i == ladder.size() - 1;
             if (rate >= plan.targetRate() && (!r.health().limited() || r.collapsed()) && r.sentRate() >= REACHED_SHARE * rate) reached = true;
             if (atTarget) {

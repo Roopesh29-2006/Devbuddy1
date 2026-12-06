@@ -87,6 +87,13 @@ public final class RateTest {
                     ok ? "Yes" : "No", Fmt.rate(l.offeredRate()), Fmt.ms(p95), Fmt.pct(l.errorShare()), Fmt.ms(goalMs));
             return new Verdict(ok ? Answer.YES : Answer.NO, Capacity.Label.MEASURED, text);
         }
+        for (RateLoadGenerator.LevelResult l : o.levels()) {
+            if (l.collapsed() && l.offeredRate() <= p.targetRate()) {
+                return new Verdict(Answer.NO, Capacity.Label.MEASURED, String.format(java.util.Locale.ROOT,
+                        "No (MEASURED): at %s requests per second, below the target of %s, only %s per second were answered, with %s errors.",
+                        Fmt.rate(l.offeredRate()), Fmt.rate(p.targetRate()), Fmt.rate(l.throughput()), Fmt.pct(l.errorShare())));
+            }
+        }
         if (p.fit() == null) {
             return new Verdict(Answer.UNKNOWN, Capacity.Label.PREDICTED,
                     "Unknown: too few usable levels were measured to predict the target (" + String.join("; ", p.why()) + ").");

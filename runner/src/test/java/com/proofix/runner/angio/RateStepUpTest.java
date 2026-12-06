@@ -117,6 +117,25 @@ class RateStepUpTest {
     }
 
     @Test
+    void aLevelEndedByTheStopRuleIsStillTheBreakingPoint() throws Exception {
+        // the third PetClinic rehearsal: 60% failed at 800/s, the stop rule ended the level, and no knee was recorded
+        server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 100);
+        server.setExecutor(Executors.newVirtualThreadPerTaskExecutor());
+        server.createContext("/", x -> {
+            x.sendResponseHeaders(500, -1);
+            x.close();
+        });
+        server.start();
+        VerifiedTarget t = VerifiedTarget.loopback("http://127.0.0.1:" + server.getAddress().getPort());
+        RateStepUp.Outcome o = RateStepUp.run(new RateLoadGenerator(RequestAuth.none(), Duration.ofSeconds(5), Duration.ofSeconds(2)),
+                List.of(RateLoadGenerator.Page.of(t, "GET /", "GET", "/", null, null)),
+                new RateStepUp.Plan(20, 40, 2000, Duration.ofSeconds(8), Duration.ofMinutes(5), Duration.ZERO), CAPS, null);
+        assertTrue(o.stoppedBecause().startsWith("the stop rule"), o.stoppedBecause());
+        assertNotNull(o.knee(), "the stopped level is the breaking point");
+        assertEquals(0, o.knee().index());
+    }
+
+    @Test
     void theTotalTimeCapStopsBeforeALevel() throws Exception {
         VerifiedTarget t = stub(false, 0);
         RateStepUp.Outcome o = RateStepUp.run(new RateLoadGenerator(RequestAuth.none(), Duration.ofSeconds(5), Duration.ofSeconds(2)),

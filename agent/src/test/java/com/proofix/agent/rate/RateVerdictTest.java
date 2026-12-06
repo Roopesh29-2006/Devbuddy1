@@ -54,6 +54,19 @@ class RateVerdictTest {
     }
 
     @Test
+    void aCollapseBelowTheTargetIsAMeasuredNo() {
+        // the third PetClinic rehearsal: every level late, 800/s collapsed, 1,000/s never run
+        var a = RateReportTest.level(400, 400, 34, 605, 0, true);
+        var fell = RateReportTest.level(800, 140, 5453, 9512, 0.60, true);
+        RateStepUp.Outcome o = new RateStepUp.Outcome(List.of(a, fell), RateStepUp.knee(List.of(a, fell)), "x", false, List.of(1000), Duration.ZERO);
+        Capacity.Prediction p = Capacity.predict(o.levels(), 1000, false);
+        RateTest.Verdict v = RateTest.verdict(o, p, 1000);
+        assertEquals(RateTest.Answer.NO, v.answer());
+        assertEquals(Capacity.Label.MEASURED, v.label());
+        assertTrue(v.text().contains("below the target of 1,000"), v.text());
+    }
+
+    @Test
     @SuppressWarnings("unchecked")
     void thePredictionBlockIsPredictedInTheLedger() {
         Map<String, Object> at = RateJson.atTarget(pred(new Capacity.Range(640, 600, 700), new Capacity.Range(2400, 2000, 2900), false,
