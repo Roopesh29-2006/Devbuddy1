@@ -99,9 +99,9 @@ public final class ProveTool extends AgentTool {
     @Override
     public List<Param> params() {
         return List.of(
-                Param.of("page", Type.Known.STRING, "The page the fix is for, for example \"POST /orders\".", true),
+                Param.of("page", Type.Known.STRING, "The page the fix is for, for example \"POST /accounts\".", true),
                 Param.of("ref", Type.Known.STRING, "The branch or commit with the fix, exactly as the person named it, for "
-                        + "example \"fix/faster-orders\".", true));
+                        + "example \"fix/faster-page\".", true));
     }
 
     private Map<String, Object> refused(String why) {

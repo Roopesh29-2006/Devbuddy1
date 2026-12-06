@@ -16,7 +16,7 @@ class LiveSettingsTest {
     Path live;
 
     private void demo(String json) throws Exception {
-        Files.writeString(live.resolve(LiveSettings.DEMO_START), json);
+        Files.writeString(live.resolve(LiveSettings.APP_START), json);
     }
 
     @Test

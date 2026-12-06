@@ -116,6 +116,10 @@ public final class ChatMain {
         // Plain ASCII on the console (a PowerShell 5.1 console shows other characters as "?").
         PrintStream out = new AsciiPrintStream(new java.io.FileOutputStream(java.io.FileDescriptor.out));
         PrintStream err = new AsciiPrintStream(new java.io.FileOutputStream(java.io.FileDescriptor.err));
+        if (args.length > 0 && !args[0].equals("chat")) {
+            System.exit(com.proofix.agent.setup.Commands.run(args, out, err));
+            return;
+        }
         AngioPaths paths;
         try {
             paths = AngioPaths.fromSystem();
@@ -133,7 +137,11 @@ public final class ChatMain {
 
     public static int run(String[] args, Environment e) {
         ChatOptions options;
+        com.proofix.agent.setup.ConfigChat.Expanded fromConfig;
         try {
+            fromConfig = com.proofix.agent.setup.ConfigChat.expand(args, e.folder() == null ? java.nio.file.Path.of("").toAbsolutePath()
+                    : e.folder(), e.paths(), e.env(), e.out());
+            if (fromConfig != null) args = fromConfig.args();
             options = ChatOptions.parse(args, e.env());
         } catch (ChatOptions.UsageException x) {
             e.err().println("chat: " + x.getMessage());
@@ -147,7 +155,8 @@ public final class ChatMain {
             e.err().println(ApiKey.MISSING);
             return USAGE_ERROR;
         }
-        Redact redact = new Redact(key.get().value());
+        com.proofix.runner.angio.Secrets authSecrets = new com.proofix.runner.angio.Secrets();
+        Redact redact = new Redact(key.get().value(), authSecrets);
         PrintStream debug = options.debug() ? e.err() : null;
         if (options.mode() == ChatOptions.Mode.CHECK) return check(options, e, key.get(), redact, debug);
         try {
@@ -276,7 +285,7 @@ public final class ChatMain {
         if (appWords != null) {
             app = new AppController(new AppController.Config(appWords, options.baseUrl().replaceAll("/+$", "")
                     + options.app().readyPath(), options.app().readyLog(), Duration.ofSeconds(options.app().readyTimeoutS()),
-                    e.paths().root().resolve("apps").resolve(chat.id() + "-app.log")), e.app().environment().get(),
+                    e.paths().root().resolve("apps").resolve(chat.id() + "-app.log"), options.app().need2xx()), e.app().environment().get(),
                     e.app().launcher(), e.clock(), e.sleeper(), out);
             AppController owned = app;
             hook = new Thread(owned::shutdown, "devbuddy-stop-app");
@@ -312,7 +321,9 @@ public final class ChatMain {
         ChatSession session = new ChatSession(options.graph(), options.baseUrl(), options.body(), model,
                 approver, e.executor(), budget, sessionOut, chat, context, options.model(), redact, debug, target,
                 e.clock().getZone(), app, pool, new ErrorLog(e.paths().root(), chat.id(), redact, e.clock()), e.toolFault(), proof,
-                events);
+                events, fromConfig == null ? null : logged -> new com.proofix.agent.rate.RateTool(fromConfig.config(),
+                        () -> com.proofix.agent.setup.ConfigChat.inputs(fromConfig, e.env(), authSecrets), budget, logged, null, sessionOut,
+                        null, java.time.Duration.ofSeconds(10)));
         String saved = "Chat saved: " + chat.id() + " (reopen with chat --resume " + chat.id() + ")";
         try {
             if (page != null) {
@@ -439,7 +450,7 @@ public final class ChatMain {
         out.println("DevBuddy proof " + chat.id() + " (map " + options.graph().getFileName() + ", no AI model)");
         AppController app = new AppController(new AppController.Config(appWords, options.baseUrl().replaceAll("/+$", "")
                 + options.app().readyPath(), options.app().readyLog(), Duration.ofSeconds(options.app().readyTimeoutS()),
-                e.paths().root().resolve("apps").resolve(chat.id() + "-app.log")), e.app().environment().get(),
+                e.paths().root().resolve("apps").resolve(chat.id() + "-app.log"), options.app().need2xx()), e.app().environment().get(),
                 e.app().launcher(), e.clock(), e.sleeper(), out);
         Thread hook = new Thread(app::shutdown, "devbuddy-stop-app");
         e.app().addHook().accept(hook);

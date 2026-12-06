@@ -78,6 +78,11 @@ public final class AngioPaths {
         return root.resolve("angio").resolve("stepups");
     }
 
+    /** One token file per remote host (see {@link RemoteHostCheck}). */
+    public Path hosts() {
+        return root.resolve("hosts");
+    }
+
     /** Where fetch-agent.ps1 puts the pinned agent jar. */
     public Path agentJar() {
         return root.resolve("otel").resolve(OtelAgent.VERSION).resolve("opentelemetry-javaagent.jar");

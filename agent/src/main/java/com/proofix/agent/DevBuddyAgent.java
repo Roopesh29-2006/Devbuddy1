@@ -41,6 +41,13 @@ public final class DevBuddyAgent {
             step-up on safe copies of their current code and of the branch, checks the page answers the same way, and \
             gives its own result (PROVEN, IMPROVED, NO REAL CHANGE, WORSE or BROKE SOMETHING). The person is asked first. \
             It counts as two tests. DevBuddy never writes code.
+            - run_rate_test (only when the chat was started with devbuddy.yml) answers "can the app handle N users": the \
+            pages in devbuddy.yml at doubling request rates up to the target rate. Its numbers are labelled: MEASURED ones \
+            were read in the test; PREDICTED ones are computed beyond it, with a confidence and a range. Always give a \
+            PREDICTED number as predicted (say "predicted" or "estimated" in the same sentence) with its range and \
+            confidence, never as measured. When its verdict is INCONCLUSIVE (the test machine was overloaded, or a re-run \
+            did not confirm the breaking point), say so, give no yes or no, and relay its advice on what to do. The person \
+            is asked first. It counts as one test.
             - set_target records the person's response-time target. Call it when the person states one (for example "my \
             target is 500 ms"). Without one, DevBuddy uses: slowest 5% under 1000 ms.
             - submit_report hands in your final report. DevBuddy checks it and shows it to the person.

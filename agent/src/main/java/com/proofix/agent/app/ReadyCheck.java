@@ -18,8 +18,9 @@ import java.time.Duration;
 import java.time.Instant;
 
 /**
- * When the app counts as up: any HTTP answer from base-url + ready path (any status), and, when a
- * ready-log text is given, a line of this start's output containing it (the log file holds every start
+ * When the app counts as up: with a health URL ({@code need2xx}), a 2xx answer from it; otherwise (the
+ * log-line fallback) any HTTP answer from base-url + ready path. When a ready-log text is given, a line of
+ * this start's output must also contain it (the log file holds every start
  * of the chat, so only what was written after this start began counts). Polled every
  * {@link Thresholds#APP_READY_POLL} until the timeout; this is the only waiting DevBuddy does for the
  * app. Base URLs are loopback only (checked by the options).
@@ -37,6 +38,22 @@ public final class ReadyCheck {
             c.send(HttpRequest.newBuilder(URI.create(url)).timeout(Thresholds.APP_PROBE_TIMEOUT).GET().build(),
                     HttpResponse.BodyHandlers.discarding());
             return true;
+        } catch (IOException | IllegalArgumentException e) {
+            return false;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return false;
+        }
+    }
+
+    /** One look: does {@code url} answer 2xx (redirects are not followed, so a login redirect is not "up")? */
+    public static boolean healthy(String url) {
+        HttpClient c = HttpClient.newBuilder().connectTimeout(Thresholds.APP_PROBE_TIMEOUT)
+                .followRedirects(HttpClient.Redirect.NEVER).build();
+        try {
+            int s = c.send(HttpRequest.newBuilder(URI.create(url)).timeout(Thresholds.APP_PROBE_TIMEOUT).GET().build(),
+                    HttpResponse.BodyHandlers.discarding()).statusCode();
+            return s >= 200 && s < 300;
         } catch (IOException | IllegalArgumentException e) {
             return false;
         } catch (InterruptedException e) {
@@ -70,10 +87,16 @@ public final class ReadyCheck {
      */
     public static Outcome await(AppProcess app, String url, String logText, Path log, long from, Duration timeout, Clock clock,
                                 RetryingLlm.Sleeper sleeper) {
+        return await(app, url, false, logText, log, from, timeout, clock, sleeper);
+    }
+
+    /** {@code need2xx}: the URL is a health page that must answer 2xx (not just answer). */
+    public static Outcome await(AppProcess app, String url, boolean need2xx, String logText, Path log, long from, Duration timeout,
+                                Clock clock, RetryingLlm.Sleeper sleeper) {
         Instant end = clock.instant().plus(timeout);
         while (true) {
             if (!app.isAlive()) return Outcome.EXITED;
-            if (answers(url) && (logText == null || logHas(log, logText, from))) return Outcome.READY;
+            if ((need2xx ? healthy(url) : answers(url)) && (logText == null || logHas(log, logText, from))) return Outcome.READY;
             if (!clock.instant().isBefore(end)) return Outcome.TIMED_OUT;
             try {
                 sleeper.sleep(Thresholds.APP_READY_POLL);

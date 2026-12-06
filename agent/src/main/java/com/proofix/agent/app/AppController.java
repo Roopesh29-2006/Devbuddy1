@@ -22,9 +22,14 @@ import java.util.Map;
 public final class AppController {
 
     /** {@code readyUrl}: base URL + ready path; {@code readyLog}: text a line of output must contain (or null). */
-    public record Config(List<String> words, String readyUrl, String readyLog, Duration readyTimeout, Path log) {
+    public record Config(List<String> words, String readyUrl, String readyLog, Duration readyTimeout, Path log, boolean need2xx) {
         public Config {
             words = List.copyOf(words);
+        }
+
+        /** Any HTTP answer counts (the log-line fallback). */
+        public Config(List<String> words, String readyUrl, String readyLog, Duration readyTimeout, Path log) {
+            this(words, readyUrl, readyLog, readyTimeout, log, false);
         }
     }
 
@@ -111,7 +116,7 @@ public final class AppController {
             }
             started = app;
         }
-        ReadyCheck.Outcome o = ReadyCheck.await(started, config.readyUrl(), config.readyLog(), config.log(), from,
+        ReadyCheck.Outcome o = ReadyCheck.await(started, config.readyUrl(), config.need2xx(), config.readyLog(), config.log(), from,
                 config.readyTimeout(), clock, sleeper);
         Duration took = Duration.between(t0, clock.instant());
         return switch (o) {
@@ -131,6 +136,13 @@ public final class AppController {
             boolean ok = !app.isAlive() || app.stop(Thresholds.APP_STOP_GRACE);
             app = null;
             return ok;
+        }
+    }
+
+    /** The running app's process id, or -1. */
+    public long pid() {
+        synchronized (lock) {
+            return app != null && app.isAlive() ? app.pid() : -1;
         }
     }
 

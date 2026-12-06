@@ -157,13 +157,46 @@ public final class NumberCheck {
         return Math.abs(w - m) <= Math.max(Math.max(Thresholds.RELATIVE_TOLERANCE * Math.abs(m), abs), half) + 1e-9;
     }
 
-    /** The written numbers of {@code text} that {@code ledger} does not back, as written. */
+    /** What a predicted number needs nearby (in its sentence) so it is not read as a measurement. */
+    static final java.util.regex.Pattern PREDICTION_WORDS = java.util.regex.Pattern.compile(
+            "(?i)\\b(predict\\w*|estimat\\w*|expect\\w*|project\\w*|forecast\\w*|extrapolat\\w*)\\b");
+    /** Appended to a predicted number written as if it was measured. */
+    public static final String PREDICTED_AS_MEASURED = " (a PREDICTED number written as measured; say it is predicted)";
+
+    /**
+     * The written numbers of {@code text} that {@code ledger} does not back, as written. A number backed only by a
+     * predicted value counts as backed only in a sentence that says it is predicted (or estimated, expected...).
+     */
     public static List<String> unbacked(String text, Ledger ledger) {
         List<String> out = new ArrayList<>();
-        for (Written w : extract(text)) {
-            if (!backed(w, ledger) && !out.contains(w.text())) out.add(w.text());
+        Ledger measured = ledger.measuredOnly();
+        for (Found f : find(text)) {
+            Written w = f.written();
+            String flagged;
+            if (!backed(w, ledger)) flagged = w.text();
+            else if (!backed(w, measured) && !PREDICTION_WORDS.matcher(sentence(text, f.start(), f.end())).find()) {
+                flagged = w.text() + PREDICTED_AS_MEASURED;
+            } else continue;
+            if (!out.contains(flagged)) out.add(flagged);
         }
         return out;
+    }
+
+    /** The sentence (or line) around [start, end). */
+    static String sentence(String text, int start, int end) {
+        int a = start;
+        while (a > 0 && !endsSentence(text, a - 1)) a--;
+        int b = end;
+        while (b < text.length() && !endsSentence(text, b)) b++;
+        return text.substring(a, b);
+    }
+
+    /** A line break, or . ! ? followed by white space or the end (a decimal point is not an end). */
+    private static boolean endsSentence(String text, int i) {
+        char c = text.charAt(i);
+        if (c == '\n') return true;
+        if (c != '.' && c != '!' && c != '?') return false;
+        return i + 1 >= text.length() || Character.isWhitespace(text.charAt(i + 1));
     }
 
     /** Every written number of {@code text}, as written (for the saved check log). */

@@ -84,7 +84,7 @@ public final class StepUpTool extends AgentTool {
     @Override
     public List<Param> params() {
         return List.of(
-                Param.of("page", Type.Known.STRING, "The page, for example \"POST /orders\".", true),
+                Param.of("page", Type.Known.STRING, "The page, for example \"POST /accounts\".", true),
                 Param.list("levels", Type.Known.INTEGER, "Virtual users per level, going up, for example [10, 25, 50, 100]. "
                         + "At most " + StepUp.MAX_LEVELS + " levels, each 1 to 200.", true),
                 Param.of("secondsPerLevel", Type.Known.INTEGER, "How long each level runs, " + MIN_SECONDS + " to "

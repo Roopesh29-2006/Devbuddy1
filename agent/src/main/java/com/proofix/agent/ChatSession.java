@@ -61,7 +61,7 @@ public final class ChatSession {
     public static final String NO_FRESH_TEST = "No fresh test, so no verdict.";
 
     /** The tools whose results hold this chat's own runs. */
-    static final java.util.Set<String> MAKES_RUNS = java.util.Set.of("run_stepup", "run_experiment", "prove_fix");
+    static final java.util.Set<String> MAKES_RUNS = java.util.Set.of("run_stepup", "run_experiment", "prove_fix", "run_rate_test");
 
     /** FAILED: the question could not be answered; {@link #lastFailure()} says why. */
     public enum Outcome { ANSWERED, CALL_LIMIT, FAILED }
@@ -162,6 +162,20 @@ public final class ChatSession {
                        PrintStream debug, Target target, java.time.ZoneId zone, AppController app, Settings.Pool pool,
                        ErrorLog errorLog, java.util.function.Consumer<String> beforeCall,
                        com.proofix.agent.proof.ProveTool.Setup proofSetup, com.proofix.agent.ui.UiEvents ui) {
+        this(graph, baseUrl, body, model, approver, executor, budget, out, chat, context, modelName, redact, debug, target, zone, app,
+                pool, errorLog, beforeCall, proofSetup, ui, null);
+    }
+
+    /**
+     * {@code rateTool} (or null): makes {@code run_rate_test} from the logged approver, when the chat was started with
+     * {@code --config devbuddy.yml}.
+     */
+    public ChatSession(Path graph, String baseUrl, byte[] body, BaseLlm model, Approver approver, StepUpExecutor executor,
+                       Budget budget, PrintStream out, ChatStore.Chat chat, String context, String modelName, Redact redact,
+                       PrintStream debug, Target target, java.time.ZoneId zone, AppController app, Settings.Pool pool,
+                       ErrorLog errorLog, java.util.function.Consumer<String> beforeCall,
+                       com.proofix.agent.proof.ProveTool.Setup proofSetup, com.proofix.agent.ui.UiEvents ui,
+                       java.util.function.Function<Approver, AgentTool> rateTool) {
         this.ui = ui;
         this.out = out;
         this.target = target;
@@ -240,6 +254,7 @@ public final class ChatSession {
             }
         });
         tools.add(reportTool);
+        if (rateTool != null) tools.add(rateTool.apply(logged));
         if (roundFinalAtResume) reportTool.markFinal(); // a resumed chat whose last round already has its report
         ToolObserver observer = new ToolObserver() {
             @Override
@@ -554,6 +569,7 @@ public final class ChatSession {
         return switch (tool) {
             case "run_stepup" -> "Load test" + (page.isEmpty() ? "" : " of" + page.substring(3));
             case "run_experiment" -> "Experiment" + page;
+            case "run_rate_test" -> "Rate test";
             default -> "Proof" + (args != null && args.get("ref") instanceof String r && !r.isBlank() ? " of " + r.strip() : "") + page;
         };
     }

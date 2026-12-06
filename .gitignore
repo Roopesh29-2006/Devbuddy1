@@ -2,6 +2,7 @@
 target/
 build/
 out/
+dist/
 bin/
 *.class
 *.log

@@ -74,7 +74,7 @@ class ReadToolsTest {
     void unknownOrMalformedPagesAreErrorsNotGuesses() {
         assertEquals(Map.of("error", "page POST /nope is not on the code map (see list_pages)"),
                 call("describe_page", Map.of("page", "POST /nope")));
-        assertEquals(Map.of("error", "a page looks like \"POST /orders\" (see list_pages)"),
+        assertEquals(Map.of("error", "a page looks like \"POST /accounts\" (see list_pages)"),
                 call("describe_page", Map.of("page", "checkout")));
         assertEquals(Map.of("error", "page is required"), call("describe_page", Map.of()));
     }

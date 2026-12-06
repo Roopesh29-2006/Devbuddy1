@@ -1,6 +1,7 @@
 package com.proofix.runner.config;
 
 import com.proofix.runner.config.jdk.JavaVersionConflict;
+import com.proofix.runner.config.gradle.GradleFacts;
 import com.proofix.runner.config.maven.LoadedPom;
 import com.proofix.runner.config.maven.MavenFacts;
 import com.proofix.runner.config.spring.SpringConfigFacts;
@@ -25,7 +26,7 @@ import java.util.Map;
 import java.util.TreeMap;
 
 /**
- * Runs the config-fact extractors for every backend java-maven stack (root and member modules),
+ * Runs the config-fact extractors for every backend java-maven or java-gradle stack (root and member modules),
  * then the Java source facts ({@link SourceFacts}), then builds the code graph ({@link GraphBuilder})
  * from its own source pass ({@link GraphSources}) and those facts.
  * Reads files only through the given {@link MarkerReader}; never executes anything.
@@ -34,6 +35,7 @@ public final class ConfigFactsExtractor {
     private ConfigFactsExtractor() {}
 
     public static final String MAVEN_KIND = "java-maven";
+    public static final String GRADLE_KIND = "java-gradle";
 
     /**
      * endpointsComplete: every endpoint of the analysed backends is listed (see SourceFacts).
@@ -72,14 +74,21 @@ public final class ConfigFactsExtractor {
         List<FactEntry> facts = new ArrayList<>();
         Map<String, SpringConfigFacts.EnvAcc> env = new TreeMap<>();
         List<JavaSources.Module> modules = new ArrayList<>();
-        for (Stack s : detection.stacks()) {
-            if (!MAVEN_KIND.equals(s.kind()) || !Role.BACKEND.equals(s.role())) continue;
+        java.util.Set<String> done = new java.util.HashSet<>();
+        // Maven stacks first: a module with both a pom.xml and a Gradle build is read from its pom.xml
+        List<Stack> ordered = new ArrayList<>(detection.stacks());
+        ordered.sort(java.util.Comparator.comparingInt(s -> MAVEN_KIND.equals(s.kind()) ? 0 : 1));
+        for (Stack s : ordered) {
+            boolean maven = MAVEN_KIND.equals(s.kind());
+            if ((!maven && !GRADLE_KIND.equals(s.kind())) || !Role.BACKEND.equals(s.role())) continue;
             List<String> dirs = new ArrayList<>();
             dirs.add(s.path());
             dirs.addAll(s.members());
             for (String dir : dirs) {
-                MavenFacts.Module m = MavenFacts.extract(ctx, dir, cache);
+                if (done.contains(dir)) continue;
+                MavenFacts.Module m = maven ? MavenFacts.extract(ctx, dir, cache) : GradleFacts.extract(ctx, dir);
                 if (m == null) continue;
+                done.add(dir);
                 modules.add(new JavaSources.Module(dir, s.path(), m.app()));
                 facts.add(m.app()
                         ? JavaVersionConflict.apply(ctx, m.javaVersion(), dir, s.path())

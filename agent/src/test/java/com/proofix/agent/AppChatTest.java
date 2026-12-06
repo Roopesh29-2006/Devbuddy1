@@ -174,7 +174,7 @@ class AppChatTest {
         ChatOptions o = ChatOptions.parse(new String[] {"chat", "--graph", "g.rl", "--base-url", "http://127.0.0.1:8080",
                 "--app-start", COMMAND, "--app-ready-path", "/health", "--app-ready-log", "demo data:", "--app-ready-timeout-s", "60"},
                 k -> null);
-        assertEquals(new ChatOptions.App(COMMAND, "/health", "demo data:", 60), o.app());
+        assertEquals(new ChatOptions.App(COMMAND, "/health", "demo data:", 60, true), o.app());
         assertFalse(o.app().toString().contains("distinctive"), "the record never prints the command");
         ChatOptions d = ChatOptions.parse(new String[] {"chat", "--graph", "g.rl", "--base-url", "http://127.0.0.1:8080",
                 "--app-start", COMMAND}, k -> null);

@@ -20,7 +20,7 @@ public interface Approver {
             levels = List.copyOf(levels);
         }
 
-        /** "Run a step-up test on POST /orders: 10, 25, 50 users, 30 s each (about 1 min 49 s)? [y/n] " */
+        /** "Run a step-up test on POST /accounts: 10, 25, 50 users, 30 s each (about 1 min 49 s)? [y/n] " */
         public String question() {
             StringBuilder s = new StringBuilder("Run a step-up test on ").append(page).append(": ");
             for (int i = 0; i < levels.size(); i++) {
@@ -94,6 +94,47 @@ public interface Approver {
                     .append(" s each) twice, about ").append(roughly(estimate))
                     .append(" of testing plus builds and starts. Your folder is not changed.");
             return s.toString();
+        }
+    }
+
+    /**
+     * A rate test: {@code pages} in turn at doubling request rates ({@code rates}) up to the target, {@code secondsPerLevel}
+     * each, at most {@code estimate}; {@code warnings} (write pages) are shown first.
+     */
+    /** {@code headroom}: the rates past the target, run only if the target is met with no breaking point. */
+    record RateProposal(List<String> pages, List<Integer> rates, int secondsPerLevel, Duration estimate, List<String> warnings,
+                        List<Integer> headroom) implements Ask {
+        public RateProposal {
+            pages = List.copyOf(pages);
+            rates = List.copyOf(rates);
+            warnings = List.copyOf(warnings);
+            headroom = List.copyOf(headroom);
+        }
+
+        public RateProposal(List<String> pages, List<Integer> rates, int secondsPerLevel, Duration estimate, List<String> warnings) {
+            this(pages, rates, secondsPerLevel, estimate, warnings, List.of());
+        }
+
+        /** "Run a rate test on 3 pages (GET /a, ...): 25, 50, 100 requests per second, 30 s each (at most about 2 min)? [y/n] " */
+        @Override
+        public String question() {
+            StringBuilder s = new StringBuilder();
+            for (String w : warnings) s.append(w).append(' ');
+            s.append("Run a rate test on ").append(pages.size()).append(pages.size() == 1 ? " page (" : " pages (");
+            s.append(String.join(", ", pages.subList(0, Math.min(4, pages.size()))));
+            if (pages.size() > 4) s.append(", ...");
+            s.append("): ");
+            for (int i = 0; i < rates.size(); i++) {
+                if (i > 0) s.append(", ");
+                s.append(rates.get(i));
+            }
+            s.append(" requests per second");
+            if (!headroom.isEmpty()) {
+                s.append(", then ").append(headroom.stream().map(String::valueOf).collect(java.util.stream.Collectors.joining(", ")))
+                        .append(" if the target is met (headroom)");
+            }
+            return s.append(", ").append(secondsPerLevel).append(" s each, stopping at the breaking point (at most about ")
+                    .append(roughly(estimate)).append(")? [y/n] ").toString();
         }
     }
 

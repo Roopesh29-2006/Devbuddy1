@@ -2,3 +2,5 @@
 runner/src/test/resources/fixtures/** -text
 # Shell tools must keep LF endings so bash can run them on every OS.
 tools/*.sh text eol=lf
+packaging/devbuddy text eol=lf
+packaging/devbuddy.cmd text eol=crlf

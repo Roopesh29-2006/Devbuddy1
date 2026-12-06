@@ -126,10 +126,10 @@ public final class StepUp {
     /**
      * The plain-English result, e.g.
      * <pre>
-     * Step-up test on checkout (30 seconds per level):
+     * Step-up test on reports (30 seconds per level):
      *   10 users: avg 12 ms, slowest 5% 25 ms, 0 errors
      *   ...
-     * Breaking point: about 50 users (slowest 5% went from 25 ms to 400 ms). Each checkout made 53 database calls.
+     * Breaking point: about 50 users (slowest 5% went from 25 ms to 400 ms). Each report made 42 database calls.
      * </pre>
      */
     public static String text(String path, Duration perLevel, List<Level> levels, BreakingPoint bp, EarlyStop stop) {
