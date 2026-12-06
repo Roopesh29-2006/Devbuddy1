@@ -21,6 +21,11 @@ public interface AppProcess {
      */
     boolean stop(Duration grace);
 
+    /** The operating system's process id of the started command, or -1 (an in-process stand-in). */
+    default long pid() {
+        return -1;
+    }
+
     /**
      * Starts the app: {@code words} (no shell), {@code env} (exactly this environment), output to {@code log},
      * in the folder {@code dir} (null: DevBuddy's current folder).

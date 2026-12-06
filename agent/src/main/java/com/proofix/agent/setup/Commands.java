@@ -18,7 +18,7 @@ public final class Commands {
     static TestCommand.Env defaultEnv(Path cwd) throws com.proofix.runner.angio.AngioException {
         return new TestCommand.Env(cwd, com.proofix.runner.angio.AngioPaths.fromSystem(), com.proofix.agent.app.AppHost.REAL,
                 java.time.Clock.systemDefaultZone(), com.proofix.agent.model.RetryingLlm.Sleeper.REAL, null, java.time.Duration.ofSeconds(10), null,
-                TestCommand.SignalReader.NONE);
+                new com.proofix.agent.rate.LiveSignals());
     }
 
     public static int run(String[] args, PrintStream out, PrintStream err) {

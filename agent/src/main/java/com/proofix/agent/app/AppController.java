@@ -139,6 +139,13 @@ public final class AppController {
         }
     }
 
+    /** The running app's process id, or -1. */
+    public long pid() {
+        synchronized (lock) {
+            return app != null && app.isAlive() ? app.pid() : -1;
+        }
+    }
+
     public boolean running() {
         synchronized (lock) {
             return app != null && app.isAlive();

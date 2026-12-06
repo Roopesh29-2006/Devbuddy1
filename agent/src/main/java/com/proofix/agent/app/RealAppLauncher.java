@@ -50,6 +50,11 @@ public final class RealAppLauncher implements AppProcess.Launcher {
         }
 
         @Override
+        public long pid() {
+            return process.pid();
+        }
+
+        @Override
         public boolean stop(Duration grace) {
             ProcessHandle root = process.toHandle();
             List<ProcessHandle> all = root.descendants().toList();

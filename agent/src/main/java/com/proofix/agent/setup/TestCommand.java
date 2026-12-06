@@ -62,12 +62,15 @@ public final class TestCommand {
         /** Called just before the first level; the returned handle is closed after the test (with the level times). */
         Handle start(DevBuddyConfig c, VerifiedTarget management, RequestAuth auth, Path jfrFile, boolean jfrOn);
 
-        interface Handle {
-            Signals finish(com.proofix.runner.angio.RateStepUp.Outcome outcome, boolean appStopped);
+        /** Hears the levels start and end; {@link #beforeStop} runs while the app still runs (local mode). */
+        interface Handle extends com.proofix.runner.angio.RateStepUp.Listener {
+            default void beforeStop(long pid) {}
+
+            /** {@code outcome}: null when the test failed (stop reading, nothing to sum up). */
+            Signals finish(com.proofix.runner.angio.RateStepUp.Outcome outcome);
         }
 
-        SignalReader NONE = (c, m, a, j, on) -> (o, stopped) -> Signals.none(
-                "Actuator metrics are not read in this build", "no flight recording in this build");
+        SignalReader NONE = (c, m, a, j, on) -> o -> Signals.none("Actuator metrics were not read", "no flight recording");
     }
 
     public static int run(String[] args, Env env, PrintStream out, PrintStream err) {
@@ -213,21 +216,43 @@ public final class TestCommand {
             }
             RateTest.Inputs in = new RateTest.Inputs(c, target, auth, plan, env.warmup());
             RateLoadGenerator gen = env.generator() != null ? env.generator().apply(auth) : new RateLoadGenerator(auth);
-            SignalReader.Handle sig = env.signals().start(c, mgmt, auth, jfr, !flags.listed().isEmpty() && c.start().jfr());
+            boolean jfrOn = flags.jvm().stream().anyMatch(w -> w.startsWith("-XX:StartFlightRecording"));
+            SignalReader.Handle sig = env.signals().start(c, mgmt, auth, jfr, jfrOn);
+            ConsoleProgress progress = new ConsoleProgress(sout);
+            com.proofix.runner.angio.RateStepUp.Listener both = new com.proofix.runner.angio.RateStepUp.Listener() {
+                @Override
+                public void levelStarts(int index, double rate, Duration duration) {
+                    sig.levelStarts(index, rate, duration);
+                    progress.levelStarts(index, rate, duration);
+                }
+
+                @Override
+                public void second(double rate, long elapsedMillis, long answered, long errors, double p95Ms) {
+                    progress.second(rate, elapsedMillis, answered, errors, p95Ms);
+                }
+
+                @Override
+                public void levelDone(int index, RateLoadGenerator.LevelResult lr) {
+                    sig.levelDone(index, lr);
+                    progress.levelDone(index, lr);
+                }
+            };
             sout.println("Testing (it stops at the target, one level past the breaking point, or a cap)...");
             RateTest.Result r;
             try {
-                r = RateTest.run(in, gen, new ConsoleProgress(sout));
+                r = RateTest.run(in, gen, both);
             } catch (AngioException e) {
+                sig.finish(null);
                 serr.println("test: the test stopped: " + e.getMessage());
                 return USAGE_ERROR;
             }
             if (app != null) {
-                app.shutdown(); // the flight recording is written when the app exits
+                sig.beforeStop(app.pid()); // the flight recording is saved while the app still runs
+                app.shutdown();
                 env.app().removeHook().accept(hook);
                 app = null;
             }
-            Signals signals = sig.finish(r.outcome(), true);
+            Signals signals = sig.finish(r.outcome());
             CoverageMap.Result cov = CoverageMap.build(r.outcome(), signals, false);
             List<String> writes = new ArrayList<>();
             for (PagePlan.Planned p : plan.pages()) if (p.writes()) writes.add(p.page());

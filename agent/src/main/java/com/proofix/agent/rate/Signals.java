@@ -43,6 +43,9 @@ public record Signals(Map<String, Series> metrics, String metricsWhyMissing, Jfr
 
     public record Sample(long atMillis, int level, double value) {}
 
+    /** The metrics read, or why none were. */
+    public record Metrics(Map<String, Series> series, String whyMissing) {}
+
     /**
      * The flight recording's summary. {@code cpuMachineAvg} / {@code cpuAppAvg}: shares 0..1 (jdk.CPULoad);
      * GC pauses in ms; lock waits (jdk.JavaMonitorEnter) and parking (jdk.ThreadPark) counts and total ms;

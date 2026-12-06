@@ -147,6 +147,10 @@ public final class CoverageMap {
         }
         if (v == null) return new Area(CPU, Status.NOT_CHECKED, missing(s, "CPU metrics") + "; no flight recording either");
         String text = String.format(Locale.ROOT, "%s the app used up to %.0f%% of the machine's CPU (%s).", at, 100 * v, source);
+        if (s.jfr() != null && !s.jfr().hotMethods().isEmpty()) {
+            Signals.Named hot = s.jfr().hotMethods().get(0);
+            text += String.format(Locale.ROOT, " Busiest code: %s (%.0f%% of CPU samples).", hot.name(), 100 * hot.value());
+        }
         Signals.Series sys = series(s, "system.cpu.usage");
         if (sys != null && sys.maxIn(li) != null && sys.maxIn(li) >= 0.9) {
             text += String.format(Locale.ROOT, " The whole machine was at %.0f%%: in local mode DevBuddy's load shares it.", 100 * sys.maxIn(li));
