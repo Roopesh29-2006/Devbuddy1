@@ -8,7 +8,7 @@ import java.util.regex.Pattern;
 
 /**
  * What a saved chat must never hold, removed from every string before it is written: the API key
- * (when known) and absolute paths (Windows drive or UNC paths, and Unix home, temp and system
+ * (when known), the run's credentials (when given) and absolute paths (Windows drive or UNC paths, and Unix home, temp and system
  * folders). Tool results are already path-free; this also covers what the person typed.
  */
 public final class Redact {
@@ -20,15 +20,23 @@ public final class Redact {
             "(?<![A-Za-z0-9])[A-Za-z]:[\\\\/][^\\s\"'<>|]*|\\\\\\\\[^\\s\"'<>|]+|(?<![\\w.])/(?:home|Users|tmp|var|etc|root|mnt|opt|private)/[^\\s\"'<>|]*");
 
     private final String secret;
+    private final com.proofix.runner.angio.Secrets more;
 
     /** {@code secret}: the API key value, or null. */
     public Redact(String secret) {
+        this(secret, null);
+    }
+
+    /** Also hides every credential the run holds ({@code more}: login values, tokens, cookies; may be null). */
+    public Redact(String secret, com.proofix.runner.angio.Secrets more) {
         this.secret = secret == null || secret.isBlank() ? null : secret;
+        this.more = more;
     }
 
     public String text(String s) {
         if (s == null) return null;
         String out = secret == null ? s : s.replace(secret, HIDDEN);
+        if (more != null) out = more.redact(out);
         return ABSOLUTE.matcher(out).replaceAll(PATH);
     }
 
