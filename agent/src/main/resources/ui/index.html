@@ -10,18 +10,53 @@
 <script src="charts.js" defer></script>
 <script src="flow.js" defer></script>
 <script src="cards.js" defer></script>
+<script src="telemetry.js" defer></script>
+<script src="repo.js" defer></script>
+<script src="proofcard.js" defer></script>
 </head>
 <body>
 <header class="bar" id="bar">
   <span class="brand">DevBuddy</span>
+  <span class="bar-badge" id="bar-mode">Live Dashboard</span>
   <span class="bar-field mono" id="bar-url"></span>
   <span class="bar-field" id="bar-map"></span>
   <span class="bar-field" id="bar-target"></span>
   <span class="bar-field" id="bar-model"></span>
   <span class="bar-field" id="bar-budget"></span>
   <span class="bar-conn" id="bar-conn"><span class="dot" id="conn-dot"></span><span id="conn-text">connecting</span></span>
-  <button type="button" class="btn btn-quiet" id="end-chat">End chat</button>
+  <button type="button" class="btn btn-quiet" id="end-chat">End session</button>
 </header>
+
+<section class="repo-bar" id="repo-bar" aria-label="Any-Repo and Any-Language Workbench">
+  <form class="repo-row" id="repo-clone-form" autocomplete="off">
+    <span class="repo-label">Any Repo</span>
+    <input type="text" id="repo-source" class="repo-input mono" maxlength="400"
+           placeholder="Paste any Git URL or local repo path (e.g. ./my-app)"
+           aria-label="Repository URL or local path">
+    <button type="submit" class="btn btn-primary" id="repo-clone-btn">Clone &amp; Scan</button>
+    <span class="repo-status mono" id="repo-status">Ready for any Java, Python, Node.js, Go, or Rust repo.</span>
+  </form>
+  <div class="repo-meta" id="repo-meta">
+    <span class="stack-pill" id="repo-lang">Any Language</span>
+    <span class="stack-pill" id="repo-framework">Auto-detect</span>
+    <span class="stack-pill mono" id="repo-app-state">App: idle</span>
+    <input type="text" id="repo-base-url" class="repo-small mono" placeholder="http://127.0.0.1:8080" aria-label="Target Base URL">
+    <select id="repo-endpoint" class="repo-select mono" aria-label="Detected Endpoint">
+      <option value="GET /">GET /</option>
+    </select>
+    <input type="text" id="repo-cmd" class="repo-cmd mono" placeholder="Detected start command" aria-label="Start command">
+    <input type="text" id="repo-levels" class="repo-levels mono" value="10,25,50,100" placeholder="10,25,50,100" aria-label="Virtual user levels" title="Virtual user levels (comma-separated)">
+    <input type="number" id="repo-target" class="repo-num mono" min="50" max="60000" value="1000" aria-label="Target p95 ms" title="Target p95 (ms)">
+    <div class="repo-actions">
+      <button type="button" class="btn" id="repo-start-btn">Start App</button>
+      <button type="button" class="btn" id="repo-attach-btn">Attach</button>
+      <button type="button" class="btn" id="repo-stop-btn" disabled>Stop</button>
+      <button type="button" class="btn btn-primary" id="repo-check-btn">Run Quick Check</button>
+      <button type="button" class="btn" id="repo-check-all-btn">Check All Endpoints</button>
+    </div>
+  </div>
+</section>
+
 <div class="panes">
   <section class="pane chat" aria-label="Chat">
     <div class="chat-log" id="chat-log" aria-live="polite">
@@ -39,16 +74,93 @@
       <button type="submit" class="btn" id="fix-send">Prove</button>
     </form>
   </section>
+
   <section class="pane results" aria-label="Results">
-    <div class="verdict" id="verdict"><span class="verdict-page mono" id="verdict-page"></span><span class="verdict-text" id="verdict-text">No test yet.</span></div>
+    <div class="verdict" id="verdict">
+      <span class="verdict-page mono" id="verdict-page"></span>
+      <span class="verdict-text" id="verdict-text">Live telemetry active. Clone a repo or run a check to begin.</span>
+    </div>
+
+    <div class="panel" id="telemetry-panel">
+      <div class="panel-head">
+        <span class="panel-title">Live System &amp; Load Telemetry (1s SSE)</span>
+        <span class="panel-note mono" id="telemetry-status">Streaming...</span>
+      </div>
+      <div class="panel-body">
+        <div class="kpi-grid" id="kpi-grid">
+          <div class="kpi-tile"><span class="kpi-label">OS CPU</span><span class="kpi-value mono" id="kpi-os-cpu">--%</span><span class="kpi-sub mono" id="kpi-cores"></span></div>
+          <div class="kpi-tile"><span class="kpi-label">Process CPU</span><span class="kpi-value mono" id="kpi-proc-cpu">--%</span><span class="kpi-sub mono" id="kpi-threads"></span></div>
+          <div class="kpi-tile"><span class="kpi-label">System RAM</span><span class="kpi-value mono" id="kpi-sys-ram">--%</span><span class="kpi-sub mono" id="kpi-sys-ram-mb"></span></div>
+          <div class="kpi-tile"><span class="kpi-label">JVM Heap</span><span class="kpi-value mono" id="kpi-jvm-ram">-- MB</span><span class="kpi-sub mono" id="kpi-jvm-pct"></span></div>
+          <div class="kpi-tile"><span class="kpi-label">Live RPS</span><span class="kpi-value mono" id="kpi-rps">0.0</span><span class="kpi-sub mono" id="kpi-users">0 users</span></div>
+          <div class="kpi-tile"><span class="kpi-label">Latency p95</span><span class="kpi-value mono" id="kpi-p95">0 ms</span><span class="kpi-sub mono" id="kpi-p50-p99">p50 0 | p99 0</span></div>
+          <div class="kpi-tile"><span class="kpi-label">Error Rate</span><span class="kpi-value mono" id="kpi-err">0.00%</span><span class="kpi-sub mono" id="kpi-reqs">0 reqs</span></div>
+          <div class="kpi-tile"><span class="kpi-label">Verdict</span><span class="kpi-value mono" id="kpi-verdict">IDLE</span><span class="kpi-sub mono" id="kpi-phase">live</span></div>
+        </div>
+        <div class="tele-charts">
+          <div class="tele-chart-wrap">
+            <div class="tele-chart-title">CPU &amp; Memory Utilization (%) - Last 60s</div>
+            <div class="tele-chart-box" id="cpu-chart-box"></div>
+          </div>
+          <div class="tele-chart-wrap">
+            <div class="tele-chart-title">Live Latency p95 (ms) &amp; Throughput (RPS) - Last 60s</div>
+            <div class="tele-chart-box" id="load-chart-box"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
     <div class="panel" id="flow-panel">
       <div class="panel-head"><span class="panel-title">Request flow</span><span class="panel-note" id="flow-label"></span></div>
-      <div class="panel-body" id="flow-body"><p class="empty">The request flow appears when a test starts.</p></div>
+      <div class="panel-body" id="flow-body"><p class="empty">The request flow appears when a test starts or a repo is scanned.</p></div>
     </div>
+
     <div class="panel" id="chart-panel">
       <div class="panel-head"><span class="panel-title">Response time per level</span><span class="panel-note" id="chart-note"></span></div>
       <div class="panel-body" id="chart-body"><p class="empty">No levels measured yet.</p></div>
     </div>
+
+    <div class="panel" id="sweep-panel" hidden>
+      <div class="panel-head"><span class="panel-title">All Endpoints Sweep</span><span class="panel-note mono" id="sweep-note"></span></div>
+      <div class="panel-body" id="sweep-body"></div>
+    </div>
+
+    <div class="panel" id="calc-panel">
+      <div class="panel-head">
+        <span class="panel-title">What DevBuddy Calculates (Transparent Live Math)</span>
+        <span class="panel-note" id="calc-note">Updated every 1s</span>
+      </div>
+      <div class="panel-body">
+        <div class="calc-grid" id="calc-grid"></div>
+        <div class="triggers-wrap">
+          <div class="triggers-title">Live Bottleneck Rule Triggers</div>
+          <div class="triggers-row" id="calc-triggers"></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="panel" id="proof-card-panel">
+      <div class="panel-head">
+        <span class="panel-title">PR Proof Card Export</span>
+        <span class="panel-note" id="proof-card-note">Markdown &amp; SVG ready for Pull Requests</span>
+      </div>
+      <div class="panel-body">
+        <div class="proof-toolbar">
+          <button type="button" class="btn btn-primary" id="proof-gen-btn">Generate Proof Card</button>
+          <button type="button" class="btn" id="proof-copy-btn" disabled>Copy PR Proof (Markdown)</button>
+          <button type="button" class="btn" id="proof-svg-btn" disabled>Download SVG</button>
+          <span class="proof-copy-msg" id="proof-copy-msg"></span>
+        </div>
+        <div class="proof-preview" id="proof-preview">
+          <p class="empty">Run a Quick Check or Prove a Fix, then click "Generate Proof Card" to export a PR-ready Markdown summary &amp; SVG card.</p>
+        </div>
+        <details class="proof-md-details" id="proof-md-details" hidden>
+          <summary class="steps-summary">Preview PR Markdown</summary>
+          <pre class="report-rendered" id="proof-md-pre"></pre>
+        </details>
+      </div>
+    </div>
+
     <div class="cards" id="cards"></div>
     <div class="panel" id="report-panel">
       <div class="panel-head"><span class="panel-title">Report</span><span class="panel-note" id="report-note"></span></div>

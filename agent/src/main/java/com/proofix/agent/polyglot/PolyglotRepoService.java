@@ -1,0 +1,614 @@
+package com.proofix.agent.polyglot;
+
+import com.proofix.agent.app.AppEnv;
+import com.proofix.agent.app.CommandWords;
+import com.proofix.agent.app.ReadyCheck;
+import com.proofix.runner.angio.AngioException;
+import com.proofix.runner.angio.AngioPaths;
+import com.proofix.runner.angio.LatencyStats;
+import com.proofix.runner.angio.LoadGenerator;
+import com.proofix.runner.angio.LoopbackGuard;
+import com.proofix.runner.angio.StepUp;
+import com.proofix.runner.polyglot.PolyglotAnalyzer;
+import com.proofix.runner.polyglot.RepoAnalysis;
+
+import java.io.BufferedReader;
+import java.io.BufferedWriter;
+import java.io.IOException;
+import java.io.InputStreamReader;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
+import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
+
+/**
+ * Thread-safe universal repository service for DevBuddy:
+ * clones or opens any Git repo / local directory, detects any language/framework and HTTP endpoints,
+ * starts/attaches/stops the app, and runs health + step-up load checks without requiring a Java-only .rl code map.
+ */
+public final class PolyglotRepoService implements AutoCloseable {
+
+    private static final Duration HEALTH_TIMEOUT = Duration.ofSeconds(5);
+    private static final int DEFAULT_READY_TIMEOUT_S = 45;
+
+    public record RepoHandle(
+            String id,
+            String name,
+            String source,
+            Path localPath,
+            boolean cloned,
+            boolean usedOpenSslFallback,
+            String commitSha,
+            long durationMs) {}
+
+    public record StartAppRequest(
+            Path repoPath,
+            List<String> startCommand,
+            String baseUrl,
+            String healthPath,
+            int readyTimeoutSeconds,
+            Map<String, String> env) {
+
+        public StartAppRequest {
+            startCommand = startCommand == null ? List.of() : List.copyOf(startCommand);
+            baseUrl = baseUrl == null || baseUrl.isBlank() ? "http://127.0.0.1:8080" : baseUrl.trim();
+            healthPath = healthPath == null || healthPath.isBlank() ? "/" : healthPath.trim();
+            readyTimeoutSeconds = readyTimeoutSeconds > 0 ? readyTimeoutSeconds : DEFAULT_READY_TIMEOUT_S;
+            env = env == null ? Map.of() : Map.copyOf(env);
+        }
+
+        public static StartAppRequest fromAnalysis(RepoAnalysis analysis) {
+            return new StartAppRequest(
+                    analysis.repoPath(),
+                    analysis.startCommand(),
+                    analysis.suggestedBaseUrl(),
+                    analysis.healthPath(),
+                    DEFAULT_READY_TIMEOUT_S,
+                    Map.of());
+        }
+
+        public static StartAppRequest custom(Path repoPath, String commandString, String baseUrl, String healthPath) {
+            List<String> words;
+            if (commandString == null || commandString.isBlank()) {
+                words = List.of();
+            } else {
+                try {
+                    words = CommandWords.split(commandString);
+                } catch (CommandWords.CommandException e) {
+                    throw new IllegalArgumentException(e.getMessage(), e);
+                }
+            }
+            return new StartAppRequest(repoPath, words, baseUrl, healthPath, DEFAULT_READY_TIMEOUT_S, Map.of());
+        }
+    }
+
+    public record RunningApp(
+            String id,
+            String baseUrl,
+            String healthPath,
+            boolean managed,
+            long pid,
+            Path logFile,
+            String startCommandDisplay,
+            boolean ready,
+            String message,
+            long startupMs) {}
+
+    public record HealthCheckResult(
+            String url,
+            boolean ok,
+            int statusCode,
+            double latencyMs,
+            String error) {}
+
+    public record QuickCheckRequest(
+            String baseUrl,
+            String method,
+            String path,
+            String body,
+            List<Integer> levels,
+            int secondsPerLevel) {
+
+        public QuickCheckRequest {
+            baseUrl = baseUrl == null ? "" : baseUrl.trim();
+            method = method == null || method.isBlank() ? "GET" : method.trim().toUpperCase(Locale.ROOT);
+            path = (path == null || path.isBlank()) ? "/" : (path.startsWith("/") ? path.trim() : "/" + path.trim());
+            levels = (levels == null || levels.isEmpty()) ? List.of(5, 15, 30) : List.copyOf(levels);
+            secondsPerLevel = secondsPerLevel > 0 ? Math.min(secondsPerLevel, 30) : 4;
+        }
+
+        public static QuickCheckRequest defaults(String baseUrl, String path) {
+            return new QuickCheckRequest(baseUrl, "GET", path, null, List.of(5, 15, 30), 4);
+        }
+    }
+
+    public record QuickCheckProgress(
+            int levelIndex,
+            int totalLevels,
+            int users,
+            long elapsedMs,
+            long requests,
+            long errors,
+            long rateLimited,
+            double avgMs,
+            double p95Ms,
+            double rps,
+            String phase) {}
+
+    public record LevelSummary(
+            int users,
+            long requests,
+            long successes,
+            long errors,
+            long rateLimited,
+            double errorRatePercent,
+            double rps,
+            double avgMs,
+            double p50Ms,
+            double p95Ms,
+            double p99Ms,
+            double maxMs) {}
+
+    public record QuickCheckResult(
+            String baseUrl,
+            String method,
+            String path,
+            HealthCheckResult health,
+            List<LevelSummary> levels,
+            Integer breakingPointUsers,
+            String breakingPointReason,
+            String earlyStopReason,
+            String verdict,
+            String summaryText,
+            long totalRequests,
+            long totalErrors,
+            double peakRps,
+            double baselineP95Ms,
+            double peakP95Ms) {}
+
+    private final Path workspaceRoot;
+    private final GitCloneService gitCloneService;
+    private final Object appLock = new Object();
+    private Process managedProcess;
+    private RunningApp currentApp;
+    private final Thread shutdownHook;
+
+    public PolyglotRepoService() {
+        this(defaultWorkspaceRoot());
+    }
+
+    public PolyglotRepoService(Path workspaceRoot) {
+        this.workspaceRoot = workspaceRoot.toAbsolutePath().normalize();
+        this.gitCloneService = new GitCloneService(this.workspaceRoot.resolve("clones"));
+        this.shutdownHook = new Thread(this::stopApp, "devbuddy-polyglot-stop");
+        Runtime.getRuntime().addShutdownHook(this.shutdownHook);
+    }
+
+    private static Path defaultWorkspaceRoot() {
+        try {
+            return AngioPaths.fromSystem().root().resolve("polyglot");
+        } catch (AngioException e) {
+            return Path.of(System.getProperty("java.io.tmpdir"), "devbuddy-polyglot");
+        }
+    }
+
+    /** Clones a Git URL (with Windows OpenSSL fallback on schannel SSL errors) or opens a local folder. */
+    public RepoHandle cloneOrOpenRepo(String source, Consumer<String> progressListener) throws IOException {
+        GitCloneService.CloneResult r = gitCloneService.cloneOrOpen(source, progressListener);
+        String id = UUID.randomUUID().toString().substring(0, 8);
+        String name = r.localPath().getFileName() != null ? r.localPath().getFileName().toString() : "repository";
+        return new RepoHandle(id, name, r.source(), r.localPath(), r.cloned(), r.usedOpenSslFallback(), r.commitSha(), r.durationMs());
+    }
+
+    /** Scans any language repository for stacks, frameworks, endpoints, and start commands. */
+    public RepoAnalysis analyzeRepo(Path repoRoot) throws IOException {
+        return PolyglotAnalyzer.analyze(repoRoot);
+    }
+
+    /** Starts an application from the given request, waits until it responds on HTTP, and streams logs. */
+    public RunningApp startApp(StartAppRequest request, Consumer<String> logListener) {
+        long t0 = System.nanoTime();
+        String id = UUID.randomUUID().toString().substring(0, 8);
+        String baseUrl = normalizeBaseUrl(request.baseUrl());
+        String healthPath = request.healthPath().startsWith("/") ? request.healthPath() : "/" + request.healthPath();
+        String cmdDisplay = String.join(" ", request.startCommand());
+
+        try {
+            LoopbackGuard.check(baseUrl);
+        } catch (AngioException e) {
+            return new RunningApp(id, baseUrl, healthPath, true, -1, null, cmdDisplay, false,
+                    "Only local loopback URLs can be started: " + e.getMessage(), elapsedMs(t0));
+        }
+
+        if (request.startCommand().isEmpty()) {
+            return new RunningApp(id, baseUrl, healthPath, true, -1, null, "", false,
+                    "No start command detected. Provide a start command or attach to an already-running URL.", elapsedMs(t0));
+        }
+
+        if (ReadyCheck.portBusy(baseUrl)) {
+            return new RunningApp(id, baseUrl, healthPath, false, -1, null, cmdDisplay, false,
+                    "Port for " + baseUrl + " is already in use. Attach to the running URL or stop the existing process.", elapsedMs(t0));
+        }
+
+        stopApp();
+
+        Path logFile;
+        Process proc;
+        synchronized (appLock) {
+            try {
+                Path logsDir = workspaceRoot.resolve("logs");
+                Files.createDirectories(logsDir);
+                logFile = logsDir.resolve("app-" + id + ".log");
+
+                ProcessBuilder pb = new ProcessBuilder(request.startCommand());
+                if (request.repoPath() != null && Files.isDirectory(request.repoPath())) {
+                    pb.directory(request.repoPath().toFile());
+                }
+                Map<String, String> env = AppEnv.forApp(System.getenv(), request.env());
+                pb.environment().clear();
+                pb.environment().putAll(env);
+                pb.redirectErrorStream(true);
+                proc = pb.start();
+                managedProcess = proc;
+            } catch (IOException | RuntimeException e) {
+                return new RunningApp(id, baseUrl, healthPath, true, -1, null, cmdDisplay, false,
+                        "Failed to launch start command: " + e.getMessage(), elapsedMs(t0));
+            }
+        }
+
+        // Stream output to log file and optional live listener
+        Thread.ofVirtual().name("polyglot-app-log-" + id).start(() -> streamProcessLogs(proc, logFile, logListener));
+
+        String readyUrl = baseUrl + healthPath;
+        long deadline = System.nanoTime() + Duration.ofSeconds(request.readyTimeoutSeconds()).toNanos();
+        while (System.nanoTime() < deadline) {
+            if (!proc.isAlive()) {
+                RunningApp failed = new RunningApp(id, baseUrl, healthPath, true, proc.pid(), logFile, cmdDisplay, false,
+                        "App exited with code " + proc.exitValue() + " before becoming ready. See log: " + logFile, elapsedMs(t0));
+                stopApp();
+                return failed;
+            }
+            if (ReadyCheck.answers(readyUrl) || ReadyCheck.answers(baseUrl + "/")) {
+                RunningApp ok = new RunningApp(id, baseUrl, healthPath, true, proc.pid(), logFile, cmdDisplay, true,
+                        "App is running and responding at " + baseUrl, elapsedMs(t0));
+                synchronized (appLock) {
+                    currentApp = ok;
+                }
+                return ok;
+            }
+            try {
+                Thread.sleep(300);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                stopApp();
+                return new RunningApp(id, baseUrl, healthPath, true, proc.pid(), logFile, cmdDisplay, false,
+                        "Interrupted while waiting for app to start.", elapsedMs(t0));
+            }
+        }
+
+        stopApp();
+        return new RunningApp(id, baseUrl, healthPath, true, -1, logFile, cmdDisplay, false,
+                "Timed out after " + request.readyTimeoutSeconds() + "s waiting for " + readyUrl, elapsedMs(t0));
+    }
+
+    /** Attaches DevBuddy to an already-running local HTTP app (any language) without spawning a process. */
+    public RunningApp attachApp(String rawBaseUrl, String rawHealthPath) {
+        long t0 = System.nanoTime();
+        String id = UUID.randomUUID().toString().substring(0, 8);
+        String baseUrl = normalizeBaseUrl(rawBaseUrl);
+        String healthPath = (rawHealthPath == null || rawHealthPath.isBlank()) ? "/"
+                : (rawHealthPath.startsWith("/") ? rawHealthPath.trim() : "/" + rawHealthPath.trim());
+
+        try {
+            LoopbackGuard.check(baseUrl);
+        } catch (AngioException e) {
+            return new RunningApp(id, baseUrl, healthPath, false, -1, null, "(attached)", false,
+                    "Only local loopback URLs are allowed: " + e.getMessage(), elapsedMs(t0));
+        }
+
+        HealthCheckResult hc = runHealthCheck(baseUrl, healthPath);
+        boolean reachable = hc.ok() || hc.statusCode() > 0;
+        String msg = hc.ok()
+                ? "Attached to running app at " + baseUrl + " (HTTP " + hc.statusCode() + ", " + round1(hc.latencyMs()) + " ms)"
+                : (reachable
+                ? "Attached to " + baseUrl + " (HTTP " + hc.statusCode() + " on " + healthPath + ")"
+                : "Could not reach " + baseUrl + healthPath + ": " + hc.error());
+
+        RunningApp app = new RunningApp(id, baseUrl, healthPath, false, -1, null, "(attached)", reachable, msg, elapsedMs(t0));
+        synchronized (appLock) {
+            if (managedProcess == null || !managedProcess.isAlive()) {
+                currentApp = app;
+            }
+        }
+        return app;
+    }
+
+    /** Stops the currently managed app process tree if one is running. */
+    public boolean stopApp() {
+        Process toStop;
+        synchronized (appLock) {
+            toStop = managedProcess;
+            managedProcess = null;
+            if (currentApp != null && currentApp.managed()) {
+                currentApp = null;
+            }
+        }
+        if (toStop == null) return true;
+        try {
+            toStop.descendants().forEach(ProcessHandle::destroy);
+            toStop.destroy();
+            if (!toStop.waitFor(3, TimeUnit.SECONDS)) {
+                toStop.descendants().forEach(ProcessHandle::destroyForcibly);
+                toStop.destroyForcibly();
+                toStop.waitFor(2, TimeUnit.SECONDS);
+            }
+            return !toStop.isAlive();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            toStop.destroyForcibly();
+            return false;
+        }
+    }
+
+    public Optional<RunningApp> activeApp() {
+        synchronized (appLock) {
+            if (currentApp == null) return Optional.empty();
+            if (currentApp.managed() && (managedProcess == null || !managedProcess.isAlive())) {
+                currentApp = null;
+                return Optional.empty();
+            }
+            return Optional.of(currentApp);
+        }
+    }
+
+    /** Runs a single HTTP health probe against any loopback app. */
+    public HealthCheckResult runHealthCheck(String rawBaseUrl, String rawPath) {
+        String baseUrl = normalizeBaseUrl(rawBaseUrl);
+        String path = sanitizePathParams(rawPath);
+        String fullUrl = baseUrl + path;
+        try {
+            LoopbackGuard.check(fullUrl);
+        } catch (AngioException e) {
+            return new HealthCheckResult(fullUrl, false, 0, 0, e.getMessage());
+        }
+
+        long t0 = System.nanoTime();
+        try (HttpClient client = HttpClient.newBuilder()
+                .connectTimeout(HEALTH_TIMEOUT)
+                .followRedirects(HttpClient.Redirect.NEVER)
+                .proxy(HttpClient.Builder.NO_PROXY)
+                .build()) {
+            HttpRequest req = HttpRequest.newBuilder(URI.create(fullUrl))
+                    .timeout(HEALTH_TIMEOUT)
+                    .GET()
+                    .build();
+            HttpResponse<Void> resp = client.send(req, HttpResponse.BodyHandlers.discarding());
+            double ms = (System.nanoTime() - t0) / 1e6;
+            int code = resp.statusCode();
+            return new HealthCheckResult(fullUrl, code >= 200 && code < 400, code, round2(ms), null);
+        } catch (IOException | IllegalArgumentException e) {
+            double ms = (System.nanoTime() - t0) / 1e6;
+            return new HealthCheckResult(fullUrl, false, 0, round2(ms), e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName());
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return new HealthCheckResult(fullUrl, false, 0, 0, "interrupted");
+        }
+    }
+
+    /**
+     * Runs a universal health + step-up load check against ANY language HTTP app without requiring a Java .rl code map.
+     */
+    public QuickCheckResult runQuickCheck(QuickCheckRequest request, Consumer<QuickCheckProgress> progressListener)
+            throws AngioException {
+        String baseUrl = normalizeBaseUrl(request.baseUrl());
+        String effectivePath = sanitizePathParams(request.path());
+        LoopbackGuard.check(baseUrl);
+        StepUp.checkLevels(request.levels());
+
+        HealthCheckResult health = runHealthCheck(baseUrl, effectivePath);
+        if (health.statusCode() == 0 && !health.ok()) {
+            return new QuickCheckResult(
+                    baseUrl, request.method(), effectivePath, health, List.of(),
+                    null, null, "Endpoint unreachable: " + health.error(),
+                    "UNREACHABLE",
+                    "Health check failed for " + baseUrl + effectivePath + ": " + health.error(),
+                    0, 0, 0, 0, 0);
+        }
+
+        String effectiveBody = request.body();
+        if ((effectiveBody == null || effectiveBody.isBlank()) && isWriteMethod(request.method())) {
+            effectiveBody = "{}";
+        }
+        byte[] bodyBytes = (effectiveBody == null || effectiveBody.isEmpty())
+                ? null : effectiveBody.getBytes(StandardCharsets.UTF_8);
+        Duration perLevel = Duration.ofSeconds(request.secondsPerLevel());
+        LoadGenerator generator = new LoadGenerator();
+
+        List<StepUp.Level> rawLevels = new ArrayList<>();
+        List<LevelSummary> summaries = new ArrayList<>();
+        int totalLevels = request.levels().size();
+        String earlyStopReason = null;
+
+        for (int i = 0; i < totalLevels; i++) {
+            int users = request.levels().get(i);
+            int levelIdx = i;
+            emitProgress(progressListener, new QuickCheckProgress(
+                    levelIdx + 1, totalLevels, users, 0, 0, 0, 0, 0, 0, 0, "running"));
+
+            LoadGenerator.Spec spec = new LoadGenerator.Spec(
+                    baseUrl, request.method(), effectivePath, bodyBytes, users, perLevel, Duration.ZERO);
+            LoadGenerator.Result res = generator.run(spec, snap -> {
+                double sec = Math.max(0.1, snap.elapsedMillis() / 1000.0);
+                emitProgress(progressListener, new QuickCheckProgress(
+                        levelIdx + 1, totalLevels, snap.users(), snap.elapsedMillis(),
+                        snap.requests(), snap.errors(), snap.rateLimited(),
+                        round2(snap.avgMs()), round2(snap.p95Ms()), round2(snap.requests() / sec), "running"));
+            });
+
+            StepUp.Level level = new StepUp.Level(users, res, null);
+            rawLevels.add(level);
+
+            LatencyStats lat = res.latency();
+            double errPct = res.answered() == 0 ? 0.0 : (100.0 * res.errors() / res.answered());
+            double p95Ms = lat.p95Nanos() / 1e6;
+            double maxMs = lat.maxNanos() / 1e6;
+            double p99Ms = lat.count() < 100 ? maxMs : (p95Ms + (maxMs - p95Ms) * 0.65);
+            summaries.add(new LevelSummary(
+                    users,
+                    res.requests(),
+                    res.successes(),
+                    res.errors(),
+                    res.rateLimited(),
+                    round2(errPct),
+                    round2(res.requestsPerSecond()),
+                    round2(lat.avgNanos() / 1e6),
+                    round2(lat.p50Nanos() / 1e6),
+                    round2(p95Ms),
+                    round2(p99Ms),
+                    round2(maxMs)
+            ));
+
+            String stop = StepUp.stopReason(level);
+            if (stop != null) {
+                earlyStopReason = stop;
+                break;
+            }
+        }
+
+        StepUp.BreakingPoint bp = StepUp.breakingPoint(rawLevels);
+        StepUp.EarlyStop es = StepUp.earlyStop(rawLevels, request.levels());
+        String summaryText = StepUp.text(effectivePath, perLevel, rawLevels, bp, es);
+
+        long totalReqs = summaries.stream().mapToLong(LevelSummary::requests).sum();
+        long totalErrs = summaries.stream().mapToLong(LevelSummary::errors).sum();
+        double peakRps = summaries.stream().mapToDouble(LevelSummary::rps).max().orElse(0);
+        double baselineP95 = summaries.isEmpty() ? 0 : summaries.get(0).p95Ms();
+        double peakP95 = summaries.stream().mapToDouble(LevelSummary::p95Ms).max().orElse(0);
+
+        String verdict;
+        if (bp != null) {
+            verdict = totalErrs > 0 ? "BREAKING" : "DEGRADED";
+        } else if (totalErrs > 0) {
+            verdict = "DEGRADED";
+        } else {
+            verdict = "HEALTHY";
+        }
+
+        emitProgress(progressListener, new QuickCheckProgress(
+                summaries.size(), totalLevels,
+                summaries.isEmpty() ? 0 : summaries.get(summaries.size() - 1).users(),
+                0, totalReqs, totalErrs, 0, 0, peakP95, peakRps, "done"));
+
+        return new QuickCheckResult(
+                baseUrl,
+                request.method(),
+                effectivePath,
+                health,
+                summaries,
+                bp == null ? null : bp.users(),
+                bp == null ? null : bp.reason(),
+                earlyStopReason,
+                verdict,
+                summaryText,
+                totalReqs,
+                totalErrs,
+                round2(peakRps),
+                round2(baselineP95),
+                round2(peakP95)
+        );
+    }
+
+    @Override
+    public void close() {
+        stopApp();
+        try {
+            Runtime.getRuntime().removeShutdownHook(shutdownHook);
+        } catch (IllegalStateException ignored) {
+            // JVM already shutting down
+        }
+    }
+
+    private static void streamProcessLogs(Process proc, Path logFile, Consumer<String> listener) {
+        try (BufferedReader reader = new BufferedReader(new InputStreamReader(proc.getInputStream(), StandardCharsets.UTF_8));
+             BufferedWriter writer = Files.newBufferedWriter(logFile, StandardCharsets.UTF_8,
+                     StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING)) {
+            String line;
+            while ((line = reader.readLine()) != null) {
+                writer.write(line);
+                writer.newLine();
+                writer.flush();
+                if (listener != null) {
+                    try {
+                        listener.accept(line);
+                    } catch (RuntimeException ignored) {
+                        // listener must not disrupt logging
+                    }
+                }
+            }
+        } catch (IOException ignored) {
+            // stream closed on process exit
+        }
+    }
+
+    private static void emitProgress(Consumer<QuickCheckProgress> listener, QuickCheckProgress progress) {
+        if (listener == null) return;
+        try {
+            listener.accept(progress);
+        } catch (RuntimeException ignored) {
+            // never fail load check due to listener
+        }
+    }
+
+    /**
+     * Replaces templated REST path parameters such as {@code {plan_id}}, {@code :id}, or {@code <int:id>}
+     * with {@code 1} so discovered routes can be probed directly.
+     */
+    public static String sanitizePathParams(String rawPath) {
+        if (rawPath == null || rawPath.isBlank()) return "/";
+        String p = rawPath.trim();
+        if (!p.startsWith("/")) p = "/" + p;
+        p = p.replaceAll("\\{[^/]+\\}", "1");
+        p = p.replaceAll("<[^/]+>", "1");
+        p = p.replaceAll("/:[A-Za-z0-9_]+(?=($|/))", "/1");
+        while (p.contains("//")) p = p.replace("//", "/");
+        return p;
+    }
+
+    private static boolean isWriteMethod(String method) {
+        if (method == null) return false;
+        String m = method.trim().toUpperCase(Locale.ROOT);
+        return "POST".equals(m) || "PUT".equals(m) || "PATCH".equals(m);
+    }
+
+    private static String normalizeBaseUrl(String raw) {
+        if (raw == null) return "";
+        String s = raw.trim();
+        while (s.endsWith("/")) s = s.substring(0, s.length() - 1);
+        return s;
+    }
+
+    private static long elapsedMs(long startNanos) {
+        return (System.nanoTime() - startNanos) / 1_000_000L;
+    }
+
+    private static double round1(double v) {
+        return Math.round(v * 10.0) / 10.0;
+    }
+
+    private static double round2(double v) {
+        return Math.round(v * 100.0) / 100.0;
+    }
+}

@@ -50,7 +50,7 @@ public final class UiServer implements AutoCloseable {
         Map<String, String[]> m = new LinkedHashMap<>();
         m.put("/", new String[] {"index.html", "text/html; charset=utf-8"});
         for (String css : new String[] {"app.css"}) m.put("/" + css, new String[] {css, "text/css; charset=utf-8"});
-        for (String js : new String[] {"events.js", "chat.js", "flow.js", "charts.js", "cards.js"}) {
+        for (String js : new String[] {"events.js", "chat.js", "flow.js", "charts.js", "cards.js", "telemetry.js", "repo.js", "proofcard.js"}) {
             m.put("/" + js, new String[] {js, "text/javascript; charset=utf-8"});
         }
         return Map.copyOf(m);
@@ -77,7 +77,7 @@ public final class UiServer implements AutoCloseable {
     /** Starts on 127.0.0.1:{@code port} (0: a free port). */
     public static UiServer start(int port) throws IOException {
         HttpServer s = HttpServer.create(new InetSocketAddress(InetAddress.getByName("127.0.0.1"), port), 16);
-        ExecutorService threads = Executors.newFixedThreadPool(8, r -> {
+        ExecutorService threads = Executors.newFixedThreadPool(16, r -> {
             Thread t = new Thread(r, "devbuddy-page");
             t.setDaemon(true);
             return t;

@@ -21,6 +21,8 @@ public final class Page implements AutoCloseable {
     private final Busy busy = new Busy(events);
     private final UiInput input = new UiInput(busy);
     private final UiApprover approver;
+    private final TelemetryCollector telemetry = new TelemetryCollector();
+    private final UiWorkbench workbench;
     private boolean closed;
 
     /** The local branch names for "Test a fix" (none until the chat says how to read them). */
@@ -29,7 +31,9 @@ public final class Page implements AutoCloseable {
     private Page(UiServer server, PrintStream terminal, Clock clock) {
         this.server = server;
         this.approver = new UiApprover(events, terminal, clock);
-        Endpoints.register(server, events, input, approver, () -> branches.get());
+        this.telemetry.attachEvents(events);
+        this.workbench = new UiWorkbench(events, telemetry);
+        Endpoints.register(server, events, input, approver, () -> branches.get(), telemetry, workbench);
     }
 
     /** Where {@code /branches} reads the local branch names from. */
@@ -55,6 +59,14 @@ public final class Page implements AutoCloseable {
 
     public UiApprover approver() {
         return approver;
+    }
+
+    public TelemetryCollector telemetry() {
+        return telemetry;
+    }
+
+    public UiWorkbench workbench() {
+        return workbench;
     }
 
     /**
@@ -93,6 +105,8 @@ public final class Page implements AutoCloseable {
         closed = true;
         approver.close();
         input.end();
+        telemetry.close();
+        workbench.close();
         Map<String, Object> f = new LinkedHashMap<>();
         if (line != null) f.put("text", line);
         events.end(f);

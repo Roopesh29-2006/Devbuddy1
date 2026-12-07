@@ -76,7 +76,7 @@ public record ChatOptions(Mode mode, Path graph, String baseUrl, byte[] body, St
         }
     }
 
-    public enum Mode { NEW, RESUME, LIST, CHECK, PROVE }
+    public enum Mode { NEW, RESUME, LIST, CHECK, PROVE, UI }
 
     public static final String DEFAULT_MODEL = Thresholds.DEFAULT_MODEL;
     public static final String MODEL_ENV = "DEVBUDDY_MODEL";
@@ -156,6 +156,17 @@ public record ChatOptions(Mode mode, Path graph, String baseUrl, byte[] body, St
         String resume = o.get("resume");
         if (resume != null && !CHAT_ID.matcher(resume).matches()) {
             throw new UsageException("--resume needs a chat id like 20261126-201500-a1b2 (see chat --list)");
+        }
+        if (ui != null && resume == null && !o.containsKey("graph") && !o.containsKey("prove")) {
+            String baseOpt = o.get("base-url");
+            if (baseOpt != null) {
+                try {
+                    LoopbackGuard.check(baseOpt);
+                } catch (AngioException e) {
+                    throw new UsageException("--base-url: " + e.getMessage());
+                }
+            }
+            return new ChatOptions(Mode.UI, null, baseOpt, null, model(o, env), null, debug, null, null, null, null, null, ui);
         }
         Path graph = Path.of(need(o, "graph"));
         if (!graph.getFileName().toString().endsWith(".rl")) throw new UsageException("--graph must be a .rl file");
