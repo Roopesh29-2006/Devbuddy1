@@ -319,4 +319,162 @@ class TelemetryAndWorkbenchTest {
             }
         }
     }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void initialAnalysisAndSweepEmitAllTenEndpointsWithoutTruncation() throws Exception {
+        java.nio.file.Path tmp = java.nio.file.Files.createTempDirectory("devbuddy-all-eps-test");
+        com.sun.net.httpserver.HttpServer target = com.sun.net.httpserver.HttpServer.create(
+                new java.net.InetSocketAddress(java.net.InetAddress.getByName("127.0.0.1"), 0), 32);
+        target.createContext("/ep1", x -> {
+            byte[] resp = "{\"id\":1}".getBytes(StandardCharsets.UTF_8);
+            x.sendResponseHeaders(200, resp.length);
+            try (var o = x.getResponseBody()) { o.write(resp); }
+        });
+        target.createContext("/ep2", x -> {
+            byte[] resp = "{\"id\":2}".getBytes(StandardCharsets.UTF_8);
+            x.sendResponseHeaders(200, resp.length);
+            try (var o = x.getResponseBody()) { o.write(resp); }
+        });
+        target.createContext("/ep3", x -> {
+            byte[] resp = "{\"detail\":\"auth\"}".getBytes(StandardCharsets.UTF_8);
+            x.sendResponseHeaders(401, resp.length);
+            try (var o = x.getResponseBody()) { o.write(resp); }
+        });
+        target.createContext("/ep4", x -> {
+            byte[] resp = "{\"detail\":\"auth\"}".getBytes(StandardCharsets.UTF_8);
+            x.sendResponseHeaders(403, resp.length);
+            try (var o = x.getResponseBody()) { o.write(resp); }
+        });
+        target.createContext("/ep5", x -> {
+            byte[] resp = "{\"detail\":\"schema\"}".getBytes(StandardCharsets.UTF_8);
+            x.sendResponseHeaders(422, resp.length);
+            try (var o = x.getResponseBody()) { o.write(resp); }
+        });
+        target.createContext("/ep6", x -> {
+            byte[] resp = "{\"detail\":\"schema\"}".getBytes(StandardCharsets.UTF_8);
+            x.sendResponseHeaders(400, resp.length);
+            try (var o = x.getResponseBody()) { o.write(resp); }
+        });
+        target.createContext("/ep7", x -> {
+            byte[] resp = "{\"detail\":\"missing\"}".getBytes(StandardCharsets.UTF_8);
+            x.sendResponseHeaders(404, resp.length);
+            try (var o = x.getResponseBody()) { o.write(resp); }
+        });
+        target.createContext("/ep8", x -> {
+            byte[] resp = "{\"detail\":\"missing\"}".getBytes(StandardCharsets.UTF_8);
+            x.sendResponseHeaders(404, resp.length);
+            try (var o = x.getResponseBody()) { o.write(resp); }
+        });
+        target.createContext("/ep9", x -> {
+            byte[] resp = "{\"detail\":\"boom\"}".getBytes(StandardCharsets.UTF_8);
+            x.sendResponseHeaders(500, resp.length);
+            try (var o = x.getResponseBody()) { o.write(resp); }
+        });
+        target.createContext("/ep10", x -> {
+            byte[] resp = "{\"detail\":\"boom\"}".getBytes(StandardCharsets.UTF_8);
+            x.sendResponseHeaders(503, resp.length);
+            try (var o = x.getResponseBody()) { o.write(resp); }
+        });
+        target.start();
+        try {
+            java.nio.file.Files.writeString(tmp.resolve("requirements.txt"), "fastapi\nuvicorn\n");
+            java.nio.file.Files.writeString(tmp.resolve("main.py"),
+                    "from fastapi import FastAPI\napp = FastAPI()\n"
+                            + "@app.get('/ep1')\ndef ep1(): return {'id': 1}\n"
+                            + "@app.get('/ep2')\ndef ep2(): return {'id': 2}\n"
+                            + "@app.get('/ep3')\ndef ep3(): return {'id': 3}\n"
+                            + "@app.get('/ep4')\ndef ep4(): return {'id': 4}\n"
+                            + "@app.post('/ep5')\ndef ep5(): return {'id': 5}\n"
+                            + "@app.post('/ep6')\ndef ep6(): return {'id': 6}\n"
+                            + "@app.get('/ep7')\ndef ep7(): return {'id': 7}\n"
+                            + "@app.get('/ep8')\ndef ep8(): return {'id': 8}\n"
+                            + "@app.get('/ep9')\ndef ep9(): return {'id': 9}\n"
+                            + "@app.get('/ep10')\ndef ep10(): return {'id': 10}\n");
+
+            ByteArrayOutputStream sink = new ByteArrayOutputStream();
+            try (Page page = Page.start(0, new PrintStream(sink, true, StandardCharsets.UTF_8), Clock.systemUTC())) {
+                String uiBase = "http://127.0.0.1:" + page.server().port();
+                String token = page.server().token();
+                String targetBase = "http://127.0.0.1:" + target.getAddress().getPort();
+                HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
+
+                // 1. Initial clone/analyze must emit ALL 10 endpoints (no 4-endpoint cap)
+                HttpResponse<String> cloneRes = http.send(HttpRequest.newBuilder(URI.create(uiBase + "/repo/clone"))
+                        .header(UiServer.TOKEN_HEADER, token)
+                        .header("Content-Type", "application/json")
+                        .POST(HttpRequest.BodyPublishers.ofString(JSON.writeValueAsString(Map.of("source", tmp.toString()))))
+                        .build(), HttpResponse.BodyHandlers.ofString());
+                assertEquals(200, cloneRes.statusCode(), cloneRes.body());
+
+                java.util.List<Map<String, Object>> initialFlows = page.events().of("flow");
+                assertEquals(1, initialFlows.size(), "Expected initial analysis flow event");
+                java.util.List<Map<String, Object>> initNodes = (java.util.List<Map<String, Object>>) initialFlows.get(0).get("nodes");
+                java.util.List<Map<String, Object>> initEpNodes = initNodes.stream()
+                        .filter(n -> "endpoint".equals(n.get("kind")))
+                        .toList();
+                assertEquals(10, initEpNodes.size(), "Expected all 10 discovered endpoints in initial flow");
+                for (Map<String, Object> n : initEpNodes) {
+                    assertNotNull(n.get("method"));
+                    assertNotNull(n.get("path"));
+                    assertEquals(Boolean.FALSE, n.get("loadTested"));
+                }
+
+                // 2. Sweep must emit ALL 10 endpoints (no 6-endpoint cap) with enriched telemetry metadata
+                String sweepBody = JSON.writeValueAsString(Map.of(
+                        "baseUrl", targetBase,
+                        "levels", java.util.List.of(2),
+                        "targetP95Ms", 1000));
+                HttpResponse<String> sweepRes = http.send(HttpRequest.newBuilder(URI.create(uiBase + "/repo/check-all"))
+                        .header(UiServer.TOKEN_HEADER, token)
+                        .header("Content-Type", "application/json")
+                        .POST(HttpRequest.BodyPublishers.ofString(sweepBody)).build(), HttpResponse.BodyHandlers.ofString());
+                assertEquals(202, sweepRes.statusCode(), sweepRes.body());
+
+                long deadline = System.currentTimeMillis() + 25_000;
+                while (System.currentTimeMillis() < deadline) {
+                    if (!page.events().of("sweep_done").isEmpty()) break;
+                    Thread.sleep(100);
+                }
+                assertTrue(!page.events().of("sweep_done").isEmpty(), "Expected sweep_done event");
+
+                java.util.List<Map<String, Object>> allFlows = page.events().of("flow");
+                Map<String, Object> lastFlow = allFlows.get(allFlows.size() - 1);
+                java.util.List<Map<String, Object>> sweepNodes = (java.util.List<Map<String, Object>>) lastFlow.get("nodes");
+                java.util.List<Map<String, Object>> sweepEpNodes = sweepNodes.stream()
+                        .filter(n -> "endpoint".equals(n.get("kind")))
+                        .toList();
+                assertEquals(10, sweepEpNodes.size(), "Expected all 10 probed/live endpoints in sweep flow");
+
+                java.util.Set<String> seenPaths = new java.util.HashSet<>();
+                long loadTestedCount = 0;
+                for (Map<String, Object> n : sweepEpNodes) {
+                    assertNotNull(n.get("id"));
+                    assertNotNull(n.get("name"));
+                    assertNotNull(n.get("full"));
+                    assertNotNull(n.get("col"));
+                    assertNotNull(n.get("share"));
+                    assertNotNull(n.get("band"));
+                    assertNotNull(n.get("method"));
+                    assertNotNull(n.get("path"));
+                    assertNotNull(n.get("status"));
+                    assertNotNull(n.get("httpCode"));
+                    assertNotNull(n.get("probeMs"));
+                    assertNotNull(n.get("p95Ms"));
+                    assertNotNull(n.get("rps"));
+                    assertNotNull(n.get("errorRatePct"));
+                    assertNotNull(n.get("loadTested"));
+                    seenPaths.add(String.valueOf(n.get("path")));
+                    if (Boolean.TRUE.equals(n.get("loadTested"))) loadTestedCount++;
+                }
+                assertEquals(10, seenPaths.size(), "All 10 distinct endpoint paths must be present");
+                assertEquals(2, loadTestedCount, "Expected the 2 healthy GET endpoints to be marked loadTested=true");
+            }
+        } finally {
+            target.stop(0);
+            try (var walk = java.nio.file.Files.walk(tmp)) {
+                walk.sorted(java.util.Comparator.reverseOrder()).forEach(p -> p.toFile().delete());
+            }
+        }
+    }
 }

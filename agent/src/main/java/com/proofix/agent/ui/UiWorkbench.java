@@ -605,15 +605,9 @@ public final class UiWorkbench implements AutoCloseable {
                 .thenComparing((a, b) -> Double.compare(
                         ((Number) b.get("p95Ms")).doubleValue(), ((Number) a.get("p95Ms")).doubleValue())));
 
-        List<Map<String, Object>> selected = new ArrayList<>();
-        for (Map<String, Object> r : loadTestedRows) {
-            if (selected.size() >= 6) break;
-            selected.add(r);
-        }
-        for (Map<String, Object> r : otherRows) {
-            if (selected.size() >= 6) break;
-            selected.add(r);
-        }
+        List<Map<String, Object>> selected = new ArrayList<>(rows.size());
+        selected.addAll(loadTestedRows);
+        selected.addAll(otherRows);
         if (selected.isEmpty()) return;
 
         double sumMs = 0.0;
@@ -653,7 +647,17 @@ public final class UiWorkbench implements AutoCloseable {
                     ? "bad"
                     : ("DEGRADED".equals(st) || ms > targetMs * 0.8 ? "warn" : "neutral");
             String full = epLabel + " (HTTP " + r.get("httpCode") + ", " + ms + " ms)";
-            nodes.add(flowNode(epId, epLabel, full, "endpoint", 2, share, band));
+            Map<String, Object> epNode = flowNode(epId, epLabel, full, "endpoint", 2, share, band);
+            epNode.put("method", r.get("method"));
+            epNode.put("path", r.get("path"));
+            epNode.put("status", st);
+            epNode.put("httpCode", ((Number) r.get("httpCode")).intValue());
+            epNode.put("probeMs", ((Number) r.get("probeMs")).doubleValue());
+            epNode.put("p95Ms", ms);
+            epNode.put("rps", rps);
+            epNode.put("errorRatePct", ((Number) r.get("errorRatePct")).doubleValue());
+            epNode.put("loadTested", Boolean.TRUE.equals(r.get("loadTested")));
+            nodes.add(epNode);
             edges.add(flowEdge("app", epId, Math.max(2.0, rps > 0.0 ? rps : 4.0), 1.0,
                     Math.max(0.25, Math.min(2.5, ms / 1000.0)), i == 0 && ("bad".equals(band) || "warn".equals(band))));
 
@@ -928,10 +932,15 @@ public final class UiWorkbench implements AutoCloseable {
         edges.add(flowEdge("client", "app", 1.0, 1.0, 1.0, false));
 
         List<PolyglotEndpoint> eps = analysis.endpoints();
-        int count = Math.min(4, eps.size());
+        int count = eps.size();
         if (count == 0) {
-            String fallback = "GET " + (analysis.healthPath() != null ? analysis.healthPath() : "/");
-            nodes.add(flowNode("ep-0", fallback, analysis.suggestedBaseUrl(), "endpoint", 2, 1.0, "neutral"));
+            String fallbackPath = analysis.healthPath() != null ? analysis.healthPath() : "/";
+            String fallback = "GET " + fallbackPath;
+            Map<String, Object> epNode = flowNode("ep-0", fallback, analysis.suggestedBaseUrl(), "endpoint", 2, 1.0, "neutral");
+            epNode.put("method", "GET");
+            epNode.put("path", fallbackPath);
+            epNode.put("loadTested", false);
+            nodes.add(epNode);
             edges.add(flowEdge("app", "ep-0", 1.0, 1.0, 1.0, false));
         } else {
             for (int i = 0; i < count; i++) {
@@ -939,7 +948,11 @@ public final class UiWorkbench implements AutoCloseable {
                 String id = "ep-" + i;
                 String label = ep.method() + " " + ep.path();
                 String full = ep.file().isEmpty() ? label : ep.file() + ":" + ep.line();
-                nodes.add(flowNode(id, label, full, "endpoint", 2, 1.0, "neutral"));
+                Map<String, Object> epNode = flowNode(id, label, full, "endpoint", 2, 1.0, "neutral");
+                epNode.put("method", ep.method());
+                epNode.put("path", ep.path());
+                epNode.put("loadTested", false);
+                nodes.add(epNode);
                 edges.add(flowEdge("app", id, 1.0, 1.0, 1.0, false));
             }
         }
@@ -976,7 +989,22 @@ public final class UiWorkbench implements AutoCloseable {
         List<Map<String, Object>> nodes = new ArrayList<>();
         nodes.add(flowNode("client", users + " users", "Virtual users against " + baseUrl, "page", 0, 1.0, "neutral"));
         nodes.add(flowNode("app", appName, appFull, "method", 1, 1.0, band));
-        nodes.add(flowNode("endpoint", pageLabel, handlerHint != null ? handlerHint : baseUrl, "endpoint", 2, 1.0, band));
+        Map<String, Object> epNode = flowNode("endpoint", pageLabel, handlerHint != null ? handlerHint : baseUrl, "endpoint", 2, 1.0, band);
+        int sp = pageLabel != null ? pageLabel.indexOf(' ') : -1;
+        if (sp > 0 && sp + 1 < pageLabel.length()) {
+            epNode.put("method", pageLabel.substring(0, sp));
+            epNode.put("path", pageLabel.substring(sp + 1));
+        } else {
+            epNode.put("method", "GET");
+            epNode.put("path", pageLabel != null ? pageLabel : "/");
+        }
+        epNode.put("loadTested", measured);
+        if (measured) {
+            epNode.put("p95Ms", Math.round(p95Ms * 10.0) / 10.0);
+            epNode.put("rps", Math.round(rps * 10.0) / 10.0);
+            epNode.put("status", p95Ms > targetMs ? "DEGRADED" : "PASS");
+        }
+        nodes.add(epNode);
         nodes.add(flowNode("host", "OS CPU " + Math.round(osCpu) + "%", "Host CPU utilization",
                 "host", 3, Math.min(1.0, Math.max(0.0, osCpu / 100.0)), cpuBand));
 
