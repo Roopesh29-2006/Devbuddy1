@@ -10,7 +10,8 @@ public final class Commands {
     private Commands() {}
 
     public static final String USAGE = """
-            usage: devbuddy init <path-to-app-repo> [--out <file>] [--force]
+            usage: devbuddy ui [--port <n>] [--repo <git-url-or-path>] [--base-url <url>]
+                   devbuddy init <path-to-app-repo> [--out <file>] [--force]
                    devbuddy doctor [--config devbuddy.yml]
                    devbuddy verify-host <https-url>
                    devbuddy test --config devbuddy.yml [--i-own-this-host]
@@ -25,6 +26,7 @@ public final class Commands {
     public static int run(String[] args, PrintStream out, PrintStream err) {
         Path cwd = Path.of("").toAbsolutePath();
         return switch (args[0]) {
+            case "ui" -> com.proofix.agent.ui.UiCommand.run(args, out, err);
             case "init" -> InitCommand.run(args, cwd, out, err);
             case "doctor" -> {
                 try {

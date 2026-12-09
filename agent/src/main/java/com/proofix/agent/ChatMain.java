@@ -150,8 +150,17 @@ public final class ChatMain {
         }
         if (options.mode() == ChatOptions.Mode.LIST) return list(e);
         if (options.mode() == ChatOptions.Mode.PROVE) return prove(options, e); // no key, no model
+        if (options.mode() == ChatOptions.Mode.UI) {
+            return com.proofix.agent.ui.UiCommand.runStandalone(options.ui().port(), null, options.baseUrl(), false,
+                    e.out(), e.err(), e.clock(), e.browser());
+        }
         Optional<ApiKey> key = ApiKey.read(e.env());
         if (key.isEmpty()) {
+            if (options.ui() != null) {
+                e.out().println("GOOGLE_API_KEY is not set; launching DevBuddy Web UI in standalone mode.");
+                return com.proofix.agent.ui.UiCommand.runStandalone(options.ui().port(), null, options.baseUrl(), false,
+                        e.out(), e.err(), e.clock(), e.browser());
+            }
             e.err().println(ApiKey.MISSING);
             return USAGE_ERROR;
         }

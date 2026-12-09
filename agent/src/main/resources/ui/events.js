@@ -101,6 +101,41 @@ const DB = (() => {
     return res.json();
   }
 
+  async function getText(path) {
+    const res = await fetch(path, { headers: { [HEADER]: token }, cache: "no-store" });
+    if (!res.ok) throw new Error("status " + res.status);
+    return res.text();
+  }
+
+  async function streamPath(path, onEvent) {
+    while (!ended) {
+      if (!token) return;
+      try {
+        const res = await fetch(path, { headers: { [HEADER]: token }, cache: "no-store" });
+        if (res.status === 403 || res.status === 404) return;
+        if (!res.ok || !res.body) throw new Error("status " + res.status);
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = "";
+        for (;;) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          let cut;
+          while ((cut = buffer.indexOf("\n\n")) >= 0) {
+            const e = parseBlock(buffer.substring(0, cut));
+            buffer = buffer.substring(cut + 2);
+            if (e) onEvent(e);
+          }
+        }
+      } catch (err) {
+        // reconnect shortly
+      }
+      if (ended) return;
+      await new Promise(r => setTimeout(r, RETRY_MS));
+    }
+  }
+
   function el(tag, cls, text) {
     const n = document.createElement(tag);
     if (cls) n.className = cls;
@@ -123,8 +158,11 @@ const DB = (() => {
     on: on,
     post: post,
     get: get,
+    getText: getText,
+    streamPath: streamPath,
     el: el,
     isEnded: () => ended,
     connection: () => connState,
+    hasToken: () => Boolean(token),
   };
 })();

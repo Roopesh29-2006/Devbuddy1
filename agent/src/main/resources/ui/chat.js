@@ -45,8 +45,13 @@
     setBudget(e.testsLeft, e.tests);
     const example = e.pages && e.pages.length ? e.pages[0] : "a page";
     const empty = $("chat-empty");
-    if (empty) empty.textContent = "Ask about a page, for example: Can " + example + " handle 100 users?";
-    $("ask-text").placeholder = "Ask about a page, for example: Can " + example + " handle 100 users?";
+    if (e.standalone) {
+      if (empty) empty.textContent = "Standalone Expo UI active (no GOOGLE_API_KEY required). Clone any repo above, watch live 1s CPU & calculation telemetry, run checks, and export PR Proof Cards.";
+      $("ask-text").placeholder = "Set GOOGLE_API_KEY for AI chat, or use the Any-Repo bar above...";
+    } else {
+      if (empty) empty.textContent = "Ask about a page, for example: Can " + example + " handle 100 users?";
+      $("ask-text").placeholder = "Ask about a page, for example: Can " + example + " handle 100 users?";
+    }
     if (e.appStarted) {
       fixEnabled(true, "");
       loadBranches();
@@ -242,7 +247,8 @@
     if (!text || DB.isEnded() || busy || sending) return;
     sending = true;
     controls();
-    const r = await DB.post("/ask", { text: text });
+    const payload = Object.assign({ text: text }, typeof DBRepo !== "undefined" && DBRepo.getContext ? DBRepo.getContext() : {});
+    const r = await DB.post("/ask", payload);
     sending = false;
     controls();
     if (r.status === 202) box.value = "";
