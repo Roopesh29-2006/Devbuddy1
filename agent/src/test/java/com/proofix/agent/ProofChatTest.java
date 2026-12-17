@@ -149,7 +149,7 @@ class ProofChatTest {
         assertTrue(r.contains(ProofVerdict.HEADING + " - branch fix/faster: PROVEN\n"
                 + "  Slowest 5% at 50 users: 957 -> 212 ms (-78%), within your 500 ms target.\n"
                 + "  Your tests: 2 passed before, 2 passed after.\n"
-                + "  POST /checkout answers: same status and fields\n"
+                + "  POST /checkout answers: same status, fields and values\n"
                 + "  Runs: before " + BEFORE_50 + ", after " + AFTER_50 + "\n"), r);
         assertFalse(r.contains("Not yet tested"), r);
         assertFalse(o.contains("works perfectly"), "the model's proof text is never shown");

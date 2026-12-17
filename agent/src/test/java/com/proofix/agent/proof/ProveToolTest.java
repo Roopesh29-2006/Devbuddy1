@@ -93,7 +93,7 @@ class ProveToolTest {
         graph = TestMap.write(tmp.resolve("map.rl"));
         clock = new FakeClock();
         fake = new FakeApp();
-        fake.answer = n -> "{\"orderId\":" + n + ",\"total\":" + (100 + n) + "}";
+        fake.answer = n -> "{\"orderId\":" + n + ",\"total\":42}"; // other ids, the same total: the same answer
         out = new ByteArrayOutputStream();
         ps = new PrintStream(out, true, StandardCharsets.UTF_8);
         app = new AppController(new AppController.Config(List.of("run-app", "-PoolSize", "{pool_size}", "-Db", "h2"),
@@ -161,7 +161,7 @@ class ProveToolTest {
         assertEquals("PROVEN", r.get("result"), r.toString());
         assertEquals("Proof (DevBuddy) - branch fix/faster: PROVEN", r.get("summary"));
         assertEquals(List.of("Slowest 5% at 100 users: 957 -> 212 ms (-78%), within your 500 ms target.",
-                "Your tests: 3 passed before, 3 passed after.", "POST /checkout answers: same status and fields",
+                "Your tests: 3 passed before, 3 passed after.", "POST /checkout answers: same status, fields and values",
                 "Runs: before 20261126-201501-abcdef-users-100, after 20261126-201502-abcdef-users-100"), r.get("lines"));
         assertEquals(1, asked.size());
         assertTrue(asked.get(0).startsWith("Prove branch fix/faster against your current code (" + head.substring(0, 7) + ")? "
@@ -218,6 +218,16 @@ class ProveToolTest {
         assertEquals(false, r.get("answersSame"));
         assertTrue(r.get("broke").toString().contains("POST /checkout answers changed: missing fields: total"), r.toString());
         assertFalse(r.toString().contains("\"total\":5") || r.toString().contains("=5}"), "values are never kept");
+    }
+
+    @Test
+    void aFasterBranchWithAnotherTotalBrokeSomething() {
+        fake.answer = n -> "{\"orderId\":" + n + ",\"total\":" + (n == 3 ? 84 : 42) + "}";
+        Map<String, Object> r = prove(tool(true, false, true), "fix/faster");
+        assertEquals("BROKE SOMETHING", r.get("result"), r.toString());
+        assertTrue(r.get("broke").toString().contains("POST /checkout answers changed: values changed: total"), r.toString());
+        assertEquals(List.of("total"), ((Map<?, ?>) r.get("answersDiff")).get("valuesChanged"));
+        assertFalse(r.toString().contains("\"total\":84") || r.toString().contains("=84}") || r.toString().contains("=84,"), "values are never kept");
     }
 
     @Test

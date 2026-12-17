@@ -56,7 +56,7 @@ class AnswerCheckTest {
         AnswerCheck.Answers after = AnswerCheck.check(url, "POST", "/orders", "{\"id\":1}".getBytes());
         AnswerCheck.Diff d = AnswerCheck.compare(before, after);
         assertTrue(d.same());
-        assertEquals("same status and fields", d.line());
+        assertEquals("same status, fields and values", d.line(), "every value differs between calls, so all are volatile");
         assertFalse(before.toJson().toString().contains("12"), "values are never kept");
     }
 

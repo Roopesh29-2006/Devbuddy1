@@ -234,7 +234,8 @@ public final class ProveTool extends AgentTool {
                     out.println(PREFIX + stopped + ".");
                 } else {
                     out.println(PREFIX + "before is ready (" + s.took().toSeconds() + " s); checking its answers...");
-                    ab = AnswerCheck.check(setup.baseUrl(), page.method(), page.path(), page.method().equals("GET") ? null : setup.body());
+                    ab = AnswerCheck.check(setup.baseUrl(), page.method(), page.path(), page.method().equals("GET") ? null : setup.body(),
+                            AnswerCheck.ignoredFromEnv(setup.env()));
                     runBefore = stepUp.runFor(page.toString(), levels, seconds, PREFIX + "before: ", "before");
                     app.stop();
 
@@ -248,7 +249,7 @@ public final class ProveTool extends AgentTool {
                     } else {
                         out.println(PREFIX + "after is ready (" + s2.took().toSeconds() + " s); checking its answers...");
                         aa = AnswerCheck.check(setup.baseUrl(), page.method(), page.path(),
-                                page.method().equals("GET") ? null : setup.body());
+                                page.method().equals("GET") ? null : setup.body(), AnswerCheck.ignoredFromEnv(setup.env()));
                         runAfter = stepUp.runFor(page.toString(), levels, seconds, PREFIX + "after: ", "after");
                     }
                     app.stop();
@@ -310,12 +311,23 @@ public final class ProveTool extends AgentTool {
         if (ab != null) result.put("answersBefore", ab.toJson());
         if (aa != null) result.put("answersAfter", aa.toJson());
         if (answers != null) result.put("answersSame", answers.same());
+        if (answers != null) result.put("answersDiff", answers.toJson());
+        if (ab != null) result.put("baselineHash", ab.baselineHash());
         result.put("ran", true);
         result.put("beforeLevels", bl);
         result.put("afterLevels", al);
         result.put("beforeRunIds", runBefore.get("runIds"));
         result.put("afterRunIds", runAfter == null ? List.of() : runAfter.get("runIds"));
         result.putAll(v.toJson());
+        try { // the evidence packet (contract v1) for CTX//COMPILE and the dashboard; a write failure never changes the verdict
+            java.time.Instant now = clock.instant();
+            Map<String, Object> packet = com.proofix.agent.evidence.EvidencePacket.fromProof(result, page.toString(), target.p95Ms(),
+                    setup.chatId() + "-proof-" + now.getEpochSecond(), now);
+            result.put("evidenceFile", com.proofix.agent.evidence.EvidencePacket.write(
+                    com.proofix.agent.evidence.EvidencePacket.dir(setup.env(), setup.dataRoot()), packet).toString());
+        } catch (java.io.IOException | RuntimeException e) {
+            result.put("evidenceFile", "not written: " + e.getMessage());
+        }
         result.put("note", "Relay DevBuddy's result line as it is: \"" + v.headline() + "\". Never say a fix works unless the "
                 + "result is PROVEN; the proof is about " + what + ", not about any fix a report proposed.");
         result.put("budget", budgetJson());
