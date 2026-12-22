@@ -88,6 +88,15 @@ const DBRepo = (() => {
     if (ask) ask.placeholder = "Ask about " + selected + ", e.g. Test with 100 users";
   }
 
+  /** Pages that change data are tested only when named here and the test database is confirmed. */
+  function writeConsent() {
+    const names = ($("repo-allow-write") && $("repo-allow-write").value) || "";
+    return {
+      allowWrite: names.split(",").map(s => s.trim()).filter(s => s.length > 0),
+      testDatabase: !!($("repo-test-db") && $("repo-test-db").checked),
+    };
+  }
+
   function getContext() {
     const baseUrl = ($("repo-base-url") && $("repo-base-url").value.trim()) || "";
     const epVal = ($("repo-endpoint") && $("repo-endpoint").value) || "GET /";
@@ -101,6 +110,7 @@ const DBRepo = (() => {
       path: path,
       levels: parseLevelsInput(),
       targetP95Ms: targetP95Ms,
+      ...writeConsent(),
     };
   }
 
@@ -226,6 +236,7 @@ const DBRepo = (() => {
         path: path,
         targetP95Ms: targetP95Ms,
         levels: levels,
+        ...writeConsent(),
       });
       if (r.status === 202 || (r.status === 200 && r.json && r.json.accepted)) {
         setStatus("Quick Check running on " + method + " " + path + " (watch live telemetry)...", "good");
@@ -244,7 +255,7 @@ const DBRepo = (() => {
   function badgeClass(status) {
     if (status === "PASS") return "pass";
     if (status === "DEGRADED") return "degraded";
-    if (status === "SCHEMA" || status === "AUTH" || status === "NOT_FOUND") return "auth";
+    if (status === "SCHEMA" || status === "AUTH" || status === "NOT_FOUND" || status === "SKIPPED") return "auth";
     return "err";
   }
 
@@ -280,7 +291,9 @@ const DBRepo = (() => {
       const badge = document.createElement("span");
       badge.className = "sweep-badge " + badgeClass(r.status);
       badge.textContent = r.status || "ERROR";
+      if (r.note) badge.title = r.note;
       tdSt.appendChild(badge);
+      if (r.status === "SKIPPED") tdSt.appendChild(document.createTextNode(" would change data"));
       tr.appendChild(tdSt);
 
       const tdHttp = document.createElement("td");
@@ -291,7 +304,7 @@ const DBRepo = (() => {
       const tdMs = document.createElement("td");
       tdMs.className = "mono";
       const msVal = typeof r.p95Ms === "number" ? r.p95Ms : r.probeMs;
-      tdMs.textContent = (typeof msVal === "number" ? msVal.toFixed(1) + " ms" : "-") + (r.loadTested ? " (load)" : "");
+      tdMs.textContent = (typeof msVal === "number" && r.status !== "SKIPPED" ? msVal.toFixed(1) + " ms" : "-") + (r.loadTested ? " (load)" : "");
       tr.appendChild(tdMs);
 
       const tdRps = document.createElement("td");
@@ -301,7 +314,7 @@ const DBRepo = (() => {
 
       const tdErr = document.createElement("td");
       tdErr.className = "mono";
-      tdErr.textContent = typeof r.errorRatePct === "number" ? r.errorRatePct.toFixed(1) + "%" : "-";
+      tdErr.textContent = typeof r.errorRatePct === "number" && r.status !== "SKIPPED" ? r.errorRatePct.toFixed(1) + "%" : "-";
       tr.appendChild(tdErr);
 
       tbody.appendChild(tr);
@@ -328,6 +341,7 @@ const DBRepo = (() => {
         baseUrl: baseUrl,
         targetP95Ms: targetP95Ms,
         levels: levels,
+        ...writeConsent(),
       });
       if (r.status === 202 || (r.status === 200 && r.json && r.json.accepted)) {
         setStatus("Sweeping " + (r.json.total || 0) + " endpoints...", "good");
@@ -392,7 +406,7 @@ const DBRepo = (() => {
     const note = $("sweep-note");
     const schemaPart = (e.schemaRequired || 0) > 0 ? ", " + e.schemaRequired + " SCHEMA" : "";
     const summary = "Done: " + (e.passed || 0) + " PASS, " + (e.degraded || 0) + " DEGRADED"
-      + schemaPart + ", " + (e.authRequired || 0) + " AUTH, " + (e.errors || 0) + " ERROR";
+      + schemaPart + ", " + (e.authRequired || 0) + " AUTH, " + (e.skipped || 0) + " SKIPPED (would change data), " + (e.errors || 0) + " ERROR";
     if (note) note.textContent = summary;
     setStatus("All Endpoints Sweep -> " + summary, (e.errors || 0) > 0 || (e.degraded || 0) > 0 ? "bad" : "good");
   });

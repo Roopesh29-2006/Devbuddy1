@@ -188,7 +188,9 @@ class TelemetryAndWorkbenchTest {
                         "method", "PUT",
                         "path", "/api/admin/plans/{plan_id}",
                         "secondsPerLevel", 2,
-                        "targetP95Ms", 1000));
+                        "targetP95Ms", 1000,
+                        "allowWrite", java.util.List.of("PUT /api/admin/plans/{plan_id}"),
+                        "testDatabase", true));
                 HttpResponse<String> askRes = http.send(HttpRequest.newBuilder(URI.create(uiBase + "/ask"))
                         .header(UiServer.TOKEN_HEADER, token)
                         .header("Content-Type", "application/json")
@@ -239,7 +241,9 @@ class TelemetryAndWorkbenchTest {
             x.sendResponseHeaders(401, resp.length);
             try (var o = x.getResponseBody()) { o.write(resp); }
         });
+        java.util.concurrent.atomic.AtomicInteger createRequests = new java.util.concurrent.atomic.AtomicInteger();
         target.createContext("/create", x -> {
+            createRequests.incrementAndGet();
             byte[] resp = "{\"detail\":\"Missing field\"}".getBytes(StandardCharsets.UTF_8);
             x.sendResponseHeaders(422, resp.length);
             try (var o = x.getResponseBody()) { o.write(resp); }
@@ -289,7 +293,9 @@ class TelemetryAndWorkbenchTest {
                 Map<String, Object> done = doneEvents.get(0);
                 assertEquals(4, ((Number) done.get("total")).intValue());
                 assertEquals(1, ((Number) done.get("authRequired")).intValue());
-                assertEquals(1, ((Number) done.get("schemaRequired")).intValue());
+                assertEquals(0, ((Number) done.get("schemaRequired")).intValue());
+                assertEquals(1, ((Number) done.get("skipped")).intValue(), "POST /create changes data: listed, not sent");
+                assertEquals(0, createRequests.get());
                 assertEquals(0, ((Number) done.get("errors")).intValue());
                 int passed = ((Number) done.get("passed")).intValue();
                 int degraded = ((Number) done.get("degraded")).intValue();
