@@ -1,6 +1,7 @@
 package com.proofix.agent.ui;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.proofix.agent.polyglot.GitCloneService;
 import com.proofix.agent.polyglot.PolyglotRepoService;
 import com.proofix.agent.proof.PrProofCard;
 import com.proofix.agent.settings.ExperimentKnobs;
@@ -93,6 +94,8 @@ public final class UiWorkbench implements AutoCloseable {
             throw new IllegalArgumentException("Provide a Git URL or local repository path.");
         }
         String trimmed = source.strip();
+        String refusal = GitCloneService.refusal(trimmed); // before the address is shown anywhere
+        if (refusal != null) throw new IllegalArgumentException(refusal);
         emitProgress("Cloning / opening " + trimmed + "...");
         PolyglotRepoService.RepoHandle handle = repoService.cloneOrOpenRepo(trimmed, this::emitProgress);
         currentHandle = handle;
