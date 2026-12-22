@@ -1,6 +1,6 @@
 # DevBuddy
 
-Shared product context lives in `../ctxbuddy/PRODUCT_CONTEXT.md`.
+Shared product context lives in `ctxbuddy/PRODUCT_CONTEXT.md`.
 
 This is a team repo. Work on branch `version_2_Mukesh`; never push to `main` or rewrite shared history without the team.
 

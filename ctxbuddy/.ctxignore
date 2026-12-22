@@ -1,0 +1,2 @@
+# Exclude synthetic benchmark fixtures when indexing the root repo
+benchmarks/fixtures/

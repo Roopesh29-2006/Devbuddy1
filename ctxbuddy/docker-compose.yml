@@ -1,0 +1,37 @@
+services:
+  router:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: ctx-compile-router
+    ports:
+      - "4100:4100"
+    environment:
+      PORT: "4100"
+      HOST: "0.0.0.0"
+      CTX_DB_PATH: "/data/saas.sqlite"
+      CTX_WATCH: "0"
+      REQUIRE_API_KEY: "${REQUIRE_API_KEY:-0}"
+    volumes:
+      - ctx_data:/data
+    restart: unless-stopped
+
+  web:
+    image: node:22-alpine
+    container_name: ctx-compile-web
+    working_dir: /app/apps/web
+    volumes:
+      - ./apps/web:/app/apps/web
+    ports:
+      - "4173:4173"
+    environment:
+      VITE_API_URL: "${VITE_API_URL:-http://localhost:4100}"
+    depends_on:
+      router:
+        condition: service_healthy
+    command: >
+      sh -c "npm ci && npm run build && npx vite preview --host 0.0.0.0 --port 4173"
+    restart: unless-stopped
+
+volumes:
+  ctx_data:

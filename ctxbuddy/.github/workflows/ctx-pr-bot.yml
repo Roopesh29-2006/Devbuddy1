@@ -1,0 +1,48 @@
+name: CTX//COMPILE PR Blast-Radius Bot
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: ctx-pr-bot-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  blast-radius:
+    name: Analyze AST Blast Radius
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Build workspace packages
+        run: npm run build
+
+      - name: Run CTX//COMPILE PR Blast-Radius Bot
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: >
+          node packages/pr-bot/dist/cli.js
+          --repo .
+          --base origin/${{ github.base_ref }}
+          --head HEAD
+          --title "${{ github.event.pull_request.title }}"
+          --post-github

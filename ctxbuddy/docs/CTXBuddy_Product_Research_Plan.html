@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>DevBuddy × CTX//COMPILE — product ideas and research plan</title>
+<style>
+:root{--navy:#0d1b2e;--teal:#12a594;--coral:#e8573f;--ink:#1c2633;--paper:#f4f7fa;--line:#d9e2ea;--mute:#5b6b7e;--amber:#b86f12;--green:#1f8a4c}
+*{box-sizing:border-box}
+body{margin:0;font-family:"Segoe UI",Roboto,Arial,sans-serif;color:var(--ink);background:var(--paper);line-height:1.55}
+header{background:var(--navy);color:#fff;padding:36px 6vw 28px}
+header h1{margin:0 0 6px;font-size:30px}
+header p{margin:0;color:#c9d6e3;max-width:900px}
+.meta{font-size:13px;color:#8fa3b8;margin-top:10px}
+nav{position:sticky;top:0;background:#fff;border-bottom:1px solid var(--line);padding:10px 6vw;display:flex;flex-wrap:wrap;gap:8px;z-index:5}
+nav a{font-size:14px;color:var(--navy);text-decoration:none;padding:5px 10px;border-radius:999px;border:1px solid var(--line)}
+nav a:hover{background:var(--navy);color:#fff}
+main{padding:10px 6vw 60px;max-width:1300px}
+h2{font-size:23px;color:var(--navy);margin:38px 0 10px;padding-top:6px;border-top:3px solid var(--teal);display:inline-block}
+h3{font-size:18px;color:var(--navy);margin:22px 0 6px}
+.card{background:#fff;border:1px solid var(--line);border-left:5px solid var(--teal);border-radius:10px;padding:16px 20px;margin:12px 0}
+.warn{border-left-color:var(--coral)}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:14px}
+table{width:100%;border-collapse:collapse;background:#fff;font-size:14px;border:1px solid var(--line)}
+th,td{padding:8px 10px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+th{background:var(--navy);color:#fff;font-weight:600;position:sticky;top:46px}
+tr:hover td{background:#f0f5f9}
+code{background:#eef2f6;padding:1px 5px;border-radius:4px;font-size:13px}
+pre{background:var(--navy);color:#e6eef6;padding:16px 18px;border-radius:10px;overflow:auto;font-size:14px;line-height:1.5}
+.tag{display:inline-block;font-size:12px;font-weight:700;padding:2px 8px;border-radius:999px;color:#fff;white-space:nowrap}
+.p1{background:var(--coral)}.p2{background:var(--amber)}.p3{background:#7b8794}
+.built{background:var(--green)}.idea{background:#4a6fa5}
+.filters{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0 12px}
+.filters button{font:inherit;font-size:13px;padding:5px 12px;border-radius:999px;border:1px solid var(--navy);background:#fff;color:var(--navy);cursor:pointer}
+.filters button.on{background:var(--navy);color:#fff}
+.mute{color:var(--mute);font-size:13px}
+ol li,ul li{margin:4px 0}
+@media print{nav{display:none}th{position:static}}
+</style>
+</head>
+<body>
+<header>
+  <h1>DevBuddy × CTX//COMPILE — product ideas and research plan</h1>
+  <p>One performance-engineering product: find why an app is slow, send the AI only what matters, use the right model for each step, and prove every fix before it ships. This page collects every idea so far, the open questions, and a comparison with open-source tools.</p>
+  <div class="meta">Working document · started 18 Dec 2026 · team CTXBuddy / DevBuddy · status: research</div>
+</header>
+<nav>
+  <a href="#vision">1 Vision</a><a href="#today">2 What exists</a><a href="#perf">3 Performance modules</a>
+  <a href="#ai">4 AI cost layer</a><a href="#pipe">5 Full pipeline</a><a href="#prio">6 Priorities</a>
+  <a href="#research">7 Research questions</a><a href="#oss">8 Open-source comparison</a><a href="#risks">9 Risks</a>
+</nav>
+<main>
+
+<h2 id="vision">1 · Vision and the rule every feature must follow</h2>
+<div class="card">
+  <b>One loop:</b> Diagnose → Compile → Fix → Prove → Guard.<br>
+  <b>The rule:</b> every new module must <b>measure</b> a problem, <b>test a guess</b>, and <b>prove the fix</b> with a before/after under the same conditions. A module that only flags issues makes us another linter or APM dashboard; the proof is the moat.<br>
+  <b>Delivery:</b> each module is exposed as an MCP tool, so Claude Code, Cursor and other agents can call it mid-task and get a verdict: PROVEN, IMPROVED, NO REAL CHANGE, WORSE or BROKE SOMETHING.
+</div>
+
+<h2 id="today">2 · What exists today</h2>
+<div class="grid">
+  <div class="card"><h3>CTX//COMPILE <span class="tag built">built</span></h3>
+    <ul><li>AST context compiler (tree-sitter; TS/JS/Python): symbol graph, call edges, type refs, git co-change, cross-stack route links</li>
+    <li>Ranking (IDF seeding + hub-damped personalized PageRank), 4 detail levels</li>
+    <li>Confidence-gated router (fast vs frontier), syntax gate with escalation, shadow parity checks</li>
+    <li>MCP server, OpenAI-compatible proxy, PR blast-radius bot, FinOps dashboard</li>
+    <li>Own A/B (120-file app): 1.85× faster, 36% cheaper per turn, 54% fewer new input tokens</li></ul></div>
+  <div class="card"><h3>DevBuddy <span class="tag built">built</span></h3>
+    <ul><li>API load testing (10→100 users), OpenTelemetry tracing per request step</li>
+    <li>5 bottleneck rules, USL breaking point, auto-stop above 20% failures</li>
+    <li>Experiments that test the guess (e.g. pool 10→50: wait moved, not removed)</li>
+    <li>Fix proofs in git worktrees with verdicts; evidence guard on AI numbers</li>
+    <li>Demo: POST /checkout p95 1,082 → 142 ms, 4/4 tests (N+1 batch fix)</li></ul></div>
+</div>
+
+<h2 id="perf">3 · Performance modules to add</h2>
+<p class="mute">Click a filter to narrow the table. Priority is a starting guess to revisit after pilots.</p>
+<div class="filters" data-table="perfT">
+  <button class="on" data-f="all">All</button><button data-f="P1">P1</button><button data-f="P2">P2</button><button data-f="P3">P3</button>
+  <button data-f="backend">Backend</button><button data-f="data">Database</button><button data-f="front">Frontend</button><button data-f="ai">AI / LLM</button><button data-f="ops">Ops / CI</button>
+</div>
+<table id="perfT">
+<tr><th>Area</th><th>What it catches</th><th>MCP tool</th><th>How the fix is proven</th><th>Priority</th></tr>
+<tr data-k="P1 data"><td><b>Database queries</b></td><td>N+1, missing indexes, full scans, lock waits</td><td><code>analyze_queries</code></td><td>EXPLAIN before/after; apply index or query change on a DB copy; rerun same load</td><td><span class="tag p1">P1</span></td></tr>
+<tr data-k="P1 ai"><td><b>LLM endpoint performance</b></td><td>Slow time-to-first-token, oversized prompts, no prompt caching, wrong model in the app's own AI features</td><td><code>profile_llm_endpoint</code></td><td>Same load before/after; latency, cost per request and answer check must all hold</td><td><span class="tag p1">P1</span></td></tr>
+<tr data-k="P1 ops"><td><b>Per-PR performance budgets</b></td><td>Regressions sneaking in through merges</td><td><code>guard_pr</code></td><td>Blocks merge if p95 exceeds the team target; posts proof card</td><td><span class="tag p1">P1</span></td></tr>
+<tr data-k="P2 data"><td><b>Migration safety</b></td><td>Migrations that lock big tables and freeze the app</td><td><code>check_migration</code></td><td>Run migration under load; measure error and latency spike</td><td><span class="tag p2">P2</span></td></tr>
+<tr data-k="P2 backend"><td><b>Runtime profiling</b></td><td>CPU hot spots, slow functions, GC pauses</td><td><code>profile_endpoint</code></td><td>Flame graph linked to CTX symbol graph; hot function becomes the AI packet</td><td><span class="tag p2">P2</span></td></tr>
+<tr data-k="P2 backend"><td><b>Soak / memory leaks</b></td><td>Heap growing until crash after hours</td><td><code>soak_test</code></td><td>30–60 min run; fix must flatten the memory curve</td><td><span class="tag p2">P2</span></td></tr>
+<tr data-k="P2 backend"><td><b>External services</b></td><td>Slow third-party APIs, missing timeouts, retry storms</td><td><code>inject_latency</code></td><td>Delay one dependency; fix must survive the same fault</td><td><span class="tag p2">P2</span></td></tr>
+<tr data-k="P2 backend"><td><b>Caching experiments</b></td><td>Repeated identical work</td><td><code>try_cache</code></td><td>Cache on/off; hit rate + latency; answer check catches stale data</td><td><span class="tag p2">P2</span></td></tr>
+<tr data-k="P3 front"><td><b>Frontend web vitals</b></td><td>Slow LCP, laggy INP, layout shift, bloated bundles</td><td><code>web_vitals</code></td><td>Repeated Lighthouse runs before/after; bundle-size diff per PR</td><td><span class="tag p3">P3</span></td></tr>
+<tr data-k="P3 ops"><td><b>Capacity and cost</b></td><td>"How many users before it breaks? What will it cost?"</td><td><code>capacity_plan</code></td><td>USL breaking point (exists) + cloud cost per 1,000 requests</td><td><span class="tag p3">P3</span></td></tr>
+<tr data-k="P3 ops"><td><b>Infra config tuning</b></td><td>Wrong container limits, thread pools, runtime flags</td><td><code>tune_config</code></td><td>Same experiment method as the pool test, more knobs</td><td><span class="tag p3">P3</span></td></tr>
+<tr data-k="P3 ops"><td><b>Realistic traffic</b></td><td>Tests that don't look like real users</td><td><code>replay_traffic</code></td><td>Load profile from access logs / HAR; spike and soak shapes</td><td><span class="tag p3">P3</span></td></tr>
+</table>
+<div class="card warn"><b>Two cautions.</b> Each module needs its own demo app with a planted problem and a measured before/after, or it is only a claim. Frontend and soak tests are noisier than 20-second API runs, so they need their own noise thresholds, not the current 10–15%.</div>
+
+<h2 id="ai">4 · AI cost layer (CTX//COMPILE extensions)</h2>
+
+<h3>4a · Per-step model switching inside one task <span class="tag idea">idea</span></h3>
+<div class="card">
+  <b>Problem (real case):</b> a PPT made on a top model at extra effort used up the free-plan credits, though a mid model at medium effort would have done it well. One task mixes reading, planning, writing and checking, which need very different model strength.
+  <table style="margin-top:10px">
+    <tr><th>Step type</th><th>Typical signal</th><th>Model / effort</th></tr>
+    <tr><td>Read / search</td><td><code>read_file</code>, <code>grep</code>, listing</td><td>Small model, low effort</td></tr>
+    <tr><td>Plan / design</td><td>First turn, spec writing, multi-file reasoning</td><td>Strong model, higher effort</td></tr>
+    <tr><td>Write / generate</td><td>Slide or code output from a fixed plan</td><td>Mid model, medium effort</td></tr>
+    <tr><td>Check</td><td>Tests, syntax, prove_fix</td><td>No model, or small model</td></tr>
+  </table>
+  <p><b>Why we can do it:</b> each agent turn is a separate API call, so the existing proxy can choose per turn. Escalation on failure already exists (syntax gate).</p>
+</div>
+<div class="card warn">
+  <b>Key catch: prompt caching.</b> Cached conversation prefixes are per model. Switching models mid-task can drop the cache and make the "cheap" model re-read the whole history at full price, costing more.
+  <ul><li>Prefer switching <b>effort</b> on the same model where possible (keeps the cache).</li>
+  <li>Switch <b>model</b> only at phase boundaries (plan → execute → check), and rebuild a small CTX packet there.</li>
+  <li>The router needs a cost model that knows about caching. That is our likely differentiator over per-request routers.</li></ul>
+  <b>Scope:</b> works for API users, Claude Code, Cursor (custom base URL) and agent frameworks; it cannot change model choice inside a consumer chat app.
+</div>
+
+<h3>4b · Intent compiler (built-in prompt expansion) <span class="tag idea">idea</span></h3>
+<div class="card">
+  <b>Problem:</b> today the workflow is short idea → ask an AI for a detailed prompt → paste it into a new task. Every request needs that extra trip.<br>
+  <b>Idea:</b> the short request is expanded automatically into a spec and step plan, <b>grounded in the repo</b>: CTX knows the stack, files, conventions and symbols, so "add login" names the real controller, auth library and folders instead of a generic template.<br>
+  <b>Cost:</b> the expansion itself runs on a small model.
+</div>
+<div class="card warn">
+  <b>Risk:</b> expansion invents requirements the user never asked for (extra features, changed scope, design choices).
+  <ul><li>Show the expanded spec in a short editable form before running.</li>
+  <li>Ask 1–2 questions only when the request is truly ambiguous.</li>
+  <li>Learn repeated preferences so specs drift toward the user's style.</li></ul>
+  <b>How to prove it helps:</b> fewer revision rounds before acceptance, versus the raw prompt. Fewer rounds also means fewer tokens.
+</div>
+
+<h3>4c · Cost shown up front <span class="tag idea">idea</span></h3>
+<div class="card">Before running: "≈ ₹X with routing vs ≈ ₹Y on the top model for every step". This would have warned before the PPT task used all credits.</div>
+
+<h2 id="pipe">5 · The full pipeline</h2>
+<pre>short request
+ → intent compiler (small model + CTX repo graph) → spec + step plan
+ → each step tagged easy / medium / hard
+ → routed to model + effort (switch model only at phase boundaries; cache-aware cost)
+ → cost estimate shown before running
+ → DevBuddy diagnose (load test, traces, DB / profiling modules)
+ → CTX compiles packet for the slow path → fix
+ → gates: syntax → tests → answer check → prove_fix under same load
+ → escalate a failed step to a stronger model
+ → guard_pr posts proof card and blocks regressions</pre>
+
+<h2 id="prio">6 · Suggested order</h2>
+<ol>
+  <li><b>Database query analysis + index proof</b>: extends the N+1 detection that already works; strongest demo.</li>
+  <li><b>LLM endpoint performance</b>: joins DevBuddy and CTX; clearest "nobody else does this" angle (verify).</li>
+  <li><b>Per-PR budgets (guard)</b>: turns a one-time tool into a monthly subscription.</li>
+  <li><b>Per-step routing + intent compiler</b>: extends CTX's router; needs the caching study first (Q1–Q3 below).</li>
+  <li>Soak, fault injection, frontend vitals: after pilots show what users actually hit.</li>
+</ol>
+
+<h2 id="research">7 · Research questions</h2>
+<table>
+<tr><th>#</th><th>Question</th><th>How to find out</th><th>Owner</th><th>Status</th></tr>
+<tr><td>Q1</td><td>How much does a mid-task model switch cost after losing the prompt cache?</td><td>Same agent task: fixed model vs switch every turn vs switch at phases; log cached vs new tokens</td><td></td><td>Open</td></tr>
+<tr><td>Q2</td><td>Is switching effort on one model enough to get most of the saving?</td><td>Same task at fixed high effort vs effort per step</td><td></td><td>Open</td></tr>
+<tr><td>Q3</td><td>Can tool-call type alone classify step difficulty well?</td><td>Label 100+ agent turns by hand; compare with the rule</td><td></td><td>Open</td></tr>
+<tr><td>Q4</td><td>Does repo-grounded expansion reduce revision rounds?</td><td>A/B: raw prompt vs expanded spec on 20 tasks; count rounds and tokens</td><td></td><td>Open</td></tr>
+<tr><td>Q5</td><td>How often does expansion add unwanted requirements?</td><td>Review expanded specs; count added items the user rejects</td><td></td><td>Open</td></tr>
+<tr><td>Q6</td><td>What noise threshold suits soak and frontend tests?</td><td>Repeat unchanged runs 10×; measure spread</td><td></td><td>Open</td></tr>
+<tr><td>Q7</td><td>Can index suggestions be proven safely on a DB copy at realistic data size?</td><td>Seed demo DB at 1M+ rows; time EXPLAIN + migration + load</td><td></td><td>Open</td></tr>
+<tr><td>Q8</td><td>Which existing routers already do per-step or cache-aware routing?</td><td>Read docs and code of the tools in section 8</td><td></td><td>Open</td></tr>
+</table>
+
+<h2 id="oss">8 · Open-source comparison</h2>
+<p class="mute">Starter rows are well-known open-source tools to check; every cell marked "verify" still needs checking against current docs. Add the team's list here, then fill "What it lacks vs us" and "What we can reuse".</p>
+<div class="filters" data-table="ossT">
+  <button class="on" data-f="all">All</button><button data-f="load">Load testing</button><button data-f="data">Database</button><button data-f="prof">Profiling</button><button data-f="front">Frontend</button><button data-f="chaos">Fault injection</button><button data-f="ai">AI routing / context</button><button data-f="team">Team list</button>
+</div>
+<table id="ossT">
+<tr><th>Tool</th><th>Category</th><th>What it does</th><th>What it lacks vs us</th><th>What we can reuse</th><th>License</th></tr>
+<tr data-k="load"><td>k6</td><td>Load testing</td><td>Scripted load tests, thresholds</td><td>No cause, no fix proof (verify)</td><td>Load engine or script format</td><td>verify</td></tr>
+<tr data-k="load"><td>Locust</td><td>Load testing</td><td>Python-defined user behaviour</td><td>No cause, no fix proof (verify)</td><td>Python load runner</td><td>verify</td></tr>
+<tr data-k="load"><td>Gatling / JMeter</td><td>Load testing</td><td>JVM load testing, reports</td><td>No cause, no fix proof (verify)</td><td>Report formats</td><td>verify</td></tr>
+<tr data-k="data"><td>pg_stat_statements</td><td>Database</td><td>Postgres per-query stats</td><td>No experiments or proof</td><td>Query stats source</td><td>verify</td></tr>
+<tr data-k="data"><td>pgBadger</td><td>Database</td><td>Postgres log analysis reports</td><td>After the fact, no proof</td><td>Log parsing ideas</td><td>verify</td></tr>
+<tr data-k="prof"><td>async-profiler</td><td>Profiling (Java)</td><td>Low-overhead CPU/allocation flame graphs</td><td>No link to fixes</td><td>Profiler for profile_endpoint</td><td>verify</td></tr>
+<tr data-k="prof"><td>py-spy</td><td>Profiling (Python)</td><td>Sampling profiler without code changes</td><td>No link to fixes</td><td>Python profiling</td><td>verify</td></tr>
+<tr data-k="front"><td>Lighthouse / Lighthouse CI</td><td>Frontend</td><td>Web vitals audits, CI budgets</td><td>No backend cause, no fix proof (verify)</td><td>Engine for web_vitals</td><td>verify</td></tr>
+<tr data-k="chaos"><td>Toxiproxy</td><td>Fault injection</td><td>Proxy that adds latency and failures to dependencies</td><td>No diagnosis or proof</td><td>Engine for inject_latency</td><td>verify</td></tr>
+<tr data-k="ai"><td>LiteLLM</td><td>AI gateway</td><td>One API for many models, routing, spend tracking</td><td>Routes by config/price; no repo context or proof (verify)</td><td>Provider adapters</td><td>verify</td></tr>
+<tr data-k="ai"><td>RouteLLM</td><td>AI routing</td><td>Learned strong/weak model router (research)</td><td>Per request, not per agent step or cache-aware (verify)</td><td>Router training ideas</td><td>verify</td></tr>
+<tr data-k="ai"><td>Aider (repo map)</td><td>AI context</td><td>Repo map of symbols sent to the model</td><td>Compare with CTX ranking and detail levels (verify)</td><td>Benchmark baseline</td><td>verify</td></tr>
+<tr data-k="team"><td><i>(add from team list)</i></td><td></td><td></td><td></td><td></td><td></td></tr>
+<tr data-k="team"><td><i>(add from team list)</i></td><td></td><td></td><td></td><td></td><td></td></tr>
+</table>
+
+<h2 id="risks">9 · Risks and honest limits</h2>
+<div class="grid">
+  <div class="card warn"><b>Scope creep.</b> Twelve modules is a platform, not a product. Ship the top three with proof before the rest.</div>
+  <div class="card warn"><b>Claims.</b> All numbers so far come from our own demo apps. Pilots and external benchmarks are needed before stronger claims.</div>
+  <div class="card warn"><b>Privacy.</b> With a cloud key, code packets go to the chosen model after approval. Only a local model keeps everything on the machine. State it plainly.</div>
+  <div class="card warn"><b>Novelty.</b> Check prior art (routers, prompt enhancers, perf tools) before claiming "first"; the patent candidate is the experiment method.</div>
+</div>
+
+</main>
+<script>
+document.querySelectorAll('.filters').forEach(bar=>{
+  const t=document.getElementById(bar.dataset.table);
+  bar.querySelectorAll('button').forEach(b=>b.addEventListener('click',()=>{
+    bar.querySelectorAll('button').forEach(x=>x.classList.toggle('on',x===b));
+    const f=b.dataset.f;
+    t.querySelectorAll('tr[data-k]').forEach(r=>{
+      r.style.display=(f==='all'||r.dataset.k.split(' ').includes(f))?'':'none';
+    });
+  }));
+});
+</script>
+</body>
+</html>

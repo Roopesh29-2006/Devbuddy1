@@ -1,0 +1,27 @@
+{
+  "name": "ctx-compile-monorepo",
+  "version": "0.1.0",
+  "private": true,
+  "description": "AST-Driven Context Compiler & Confidence-Gated LLM Router for AI Coding Agents",
+  "workspaces": [
+    "packages/*"
+  ],
+  "scripts": {
+    "build": "npm run build -w @ctx-compile/contract && npm run build -w @ctx-compile/compiler && npm run build -w @ctx-compile/mcp-server && npm run build -w @ctx-compile/router && npm run build -w @ctx-compile/pr-bot",
+    "build:all": "npm run build && npm run build --prefix apps/web",
+    "dev": "node scripts/dev.mjs",
+    "test": "npm run test --workspaces --if-present",
+    "typecheck": "npm run typecheck -w @ctx-compile/contract && npm run typecheck -w @ctx-compile/compiler && npm run typecheck -w @ctx-compile/mcp-server && npm run typecheck -w @ctx-compile/router && npm run typecheck -w @ctx-compile/pr-bot",
+    "benchmark": "node benchmarks/run.mjs",
+    "benchmark:agy": "node benchmarks/antigravity-ab.mjs",
+    "init:mcp": "node packages/mcp-server/dist/cli.js init",
+    "pr-bot": "node packages/pr-bot/dist/cli.js"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "typescript": "^5.7.2"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

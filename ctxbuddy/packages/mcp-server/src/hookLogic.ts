@@ -1,0 +1,125 @@
+// This starts before and after every command, so each event loads only its own code.
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+export interface HookInput {
+  hook_event_name?: string;
+  cwd?: string;
+  prompt?: string;
+  tool_name?: string;
+  tool_input?: Record<string, unknown>;
+  tool_response?: unknown;
+}
+
+type HookOutput = { hookSpecificOutput: Record<string, unknown> } | null;
+
+const HOOK_PATH = fileURLToPath(new URL("./hook.js", import.meta.url));
+const MAX_HINT_SYMBOLS = 6;
+
+/** The user names a tool, or pastes a command: there is nothing left to route. */
+const DIRECT_ORDER = new RegExp(
+  [
+    String.raw`\b(?:compile_context|expand_symbols|file_outline|find_references|find_symbol|edit_symbol|rename_symbol|route_step|diagnose tool|prove_fix|job_status|read_evidence)\b`,
+    String.raw`^\s*(?:run|execute)?:?\s*[\x60$>]?\s*(?:node|npm|npx|pnpm|yarn|git|docker|python3?|pip|java|mvnw?|curl|cd|ls)\s+(?:-|"|\S*[./\\]\S|(?:run|test|start|build|install|ci|status|log|diff|add|commit|push|pull|checkout|clone|compose|ps)\b)`,
+  ].join("|"),
+  "i"
+);
+
+/** Builds the index of `repo` and saves it for the next prompt. */
+export async function buildIndex(repo: string): Promise<void> {
+  const { ContextCompiler } = await import("@ctx-compile/compiler");
+  await new ContextCompiler({ diskCache: true }).indexRepo(repo);
+}
+
+async function promptHint(prompt: string, cwd: string): Promise<string | null> {
+  if (/^\s*[/!#<]/.test(prompt) || prompt.trim().split(/\s+/).length < 4) return null;
+  if (DIRECT_ORDER.test(prompt)) return null;
+  const { ContextCompiler, hasDiskIndex, tokenizeQuery } = await import("@ctx-compile/compiler");
+  if (!(await hasDiskIndex(cwd))) {
+    // The first index takes seconds; build it in the background instead of delaying the prompt.
+    const { spawn } = await import("node:child_process");
+    spawn(process.execPath, [HOOK_PATH, "--index", path.resolve(cwd)], {
+      cwd: os.homedir(), // a process locks its folder on Windows
+      detached: true,
+      stdio: "ignore",
+      windowsHide: true,
+    }).unref();
+    return null;
+  }
+  const result = await new ContextCompiler({ diskCache: true }).compile(cwd, {
+    task: prompt.slice(0, 1500),
+    tokenBudget: 1500,
+  });
+  const words = tokenizeQuery(prompt).filter((w) => w.length > 2);
+  const relevant = result.items
+    .filter((i) => i.score >= 0.3)
+    .filter((i) => {
+      const text = `${i.filePath} ${i.content}`.toLowerCase();
+      return words.some((w) => text.includes(w));
+    })
+    .slice(0, MAX_HINT_SYMBOLS);
+  if (relevant.length === 0) return null; // empty project, or a prompt that is not about code
+
+  const { routeStep } = await import("@ctx-compile/compiler/steps");
+  const route = routeStep({
+    task: prompt,
+    complexity: result.metrics.complexityScore,
+    codeTokens: result.rawBaselineTokens,
+  });
+  const where = route.agent
+    ? `${route.tier} model, ${route.effort} effort (subagent ${route.agent})`
+    : "small job, stay in this chat";
+  return [
+    `CTXbuddy: ${route.step} step -> ${where}.`,
+    `Likely code: ${relevant.map((i) => `${i.filePath}:${i.startLine} ${i.name}`).join("; ")}.`,
+    "Use compile_context for the source instead of reading whole files.",
+  ].join("\n");
+}
+
+export async function handleHook(input: HookInput): Promise<HookOutput> {
+  const event = input.hook_event_name;
+  const cwd = input.cwd ?? process.cwd();
+
+  if (event === "UserPromptSubmit") {
+    const hint = await promptHint(input.prompt ?? "", cwd);
+    return hint
+      ? { hookSpecificOutput: { hookEventName: event, additionalContext: hint } }
+      : null;
+  }
+
+  const command = input.tool_input?.command;
+  if (typeof command !== "string") return null;
+
+  if (event === "PreToolUse") {
+    if (input.tool_input?.run_in_background) return null;
+    const [{ ownFilters }, { wrapCommand }] = await Promise.all([import("./filters.js"), import("./wrapScript.js")]);
+    const wrapped = wrapCommand(command, input.tool_name, await ownFilters(cwd).catch(() => []));
+    // No permissionDecision: the user's own permission rules still apply to the new command.
+    return wrapped
+      ? {
+          hookSpecificOutput: {
+            hookEventName: event,
+            updatedInput: { ...input.tool_input, command: wrapped },
+          },
+        }
+      : null;
+  }
+
+  if (event === "PostToolUse") {
+    const response = input.tool_response as Record<string, unknown> | null;
+    if (!response || typeof response !== "object") return null;
+    if (typeof response.stdout !== "string" || response.persistedOutputPath) return null;
+    const { shrinkOutput } = await import("./shrink.js");
+    const short = await shrinkOutput(command, response.stdout, cwd);
+    return short
+      ? {
+          hookSpecificOutput: {
+            hookEventName: event,
+            updatedToolOutput: { ...response, stdout: short },
+          },
+        }
+      : null;
+  }
+  return null;
+}

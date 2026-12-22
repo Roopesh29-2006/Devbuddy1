@@ -1,0 +1,169 @@
+[
+  {
+    "id": "fix-rate-limiter-retry",
+    "suite": "synthetic-microservice",
+    "repo": "benchmarks/fixtures",
+    "category": "bugfix",
+    "difficulty": "low",
+    "expectedTier": "fast",
+    "title": "Fix negative retryAfterMs rounding in TokenBucketLimiter",
+    "task": "Fix computeRetryAfterMs in rateLimiter so that fractional deficit refills never return zero or negative retryAfterMs when TokenBucketLimiter.consume rejects a burst.",
+    "focusFiles": ["src/utils/rateLimiter.ts"],
+    "expectedSymbols": [
+      "computeRetryAfterMs",
+      "TokenBucketLimiter.consume",
+      "RateLimitDecision"
+    ]
+  },
+  {
+    "id": "fix-fraud-velocity-threshold",
+    "suite": "synthetic-microservice",
+    "repo": "benchmarks/fixtures",
+    "category": "bugfix",
+    "difficulty": "low",
+    "expectedTier": "fast",
+    "title": "Fix off-by-one velocity threshold in Python fraud scorer",
+    "task": "Fix evaluate_velocity_risk in workers/fraud_scorer.py so that tx_count_last_hour thresholds trigger accurately inside FraudScorer.score_transaction and classify_risk_band.",
+    "focusFiles": ["workers/fraud_scorer.py"],
+    "expectedSymbols": [
+      "evaluate_velocity_risk",
+      "FraudScorer.score_transaction",
+      "classify_risk_band"
+    ]
+  },
+  {
+    "id": "fix-invoice-vat-rounding",
+    "suite": "synthetic-microservice",
+    "repo": "benchmarks/fixtures",
+    "category": "bugfix",
+    "difficulty": "low",
+    "expectedTier": "fast",
+    "title": "Fix VAT rounding precision for non-JPY currencies in invoice renderer",
+    "task": "Fix calculate_vat_amount and round_currency in workers/invoice_renderer.py so VAT calculation respects the invoice currency instead of hardcoding JPY rounding inside format_invoice_summary.",
+    "focusFiles": ["workers/invoice_renderer.py"],
+    "expectedSymbols": [
+      "calculate_vat_amount",
+      "round_currency",
+      "InvoiceRenderer.format_invoice_summary"
+    ]
+  },
+  {
+    "id": "add-idempotency-ttl-jitter",
+    "suite": "synthetic-microservice",
+    "repo": "benchmarks/fixtures",
+    "category": "feature",
+    "difficulty": "medium",
+    "expectedTier": "fast",
+    "title": "Add TTL jitter and hash validation to IdempotencyStore",
+    "task": "Add configurable TTL jitter in acquireIdempotencyLock and canonical key sorting in computeRequestHash so IdempotencyStore avoids thundering-herd expirations during evictExpiredKeys.",
+    "focusFiles": ["src/utils/idempotency.ts"],
+    "expectedSymbols": [
+      "computeRequestHash",
+      "IdempotencyStore.acquireIdempotencyLock",
+      "IdempotencyStore.evictExpiredKeys"
+    ]
+  },
+  {
+    "id": "add-rbac-wildcard-middleware",
+    "suite": "synthetic-microservice",
+    "repo": "benchmarks/fixtures",
+    "category": "feature",
+    "difficulty": "medium",
+    "expectedTier": "frontier",
+    "title": "Support nested wildcard scopes across AuthService and requireRole middleware",
+    "task": "Extend hasPermission and AuthService.assertScope in auth.ts to support multi-segment wildcard scopes and enforce them inside requireRole and authenticateRequest in middleware.ts.",
+    "focusFiles": ["src/auth.ts", "src/middleware.ts"],
+    "expectedSymbols": [
+      "hasPermission",
+      "AuthService.assertScope",
+      "requireRole",
+      "authenticateRequest"
+    ]
+  },
+  {
+    "id": "refactor-partial-refund-cascade",
+    "suite": "synthetic-microservice",
+    "repo": "benchmarks/fixtures",
+    "category": "refactor",
+    "difficulty": "high",
+    "expectedTier": "frontier",
+    "title": "Refactor multi-partial refund cascade across Orders, Billing, and Webhooks",
+    "task": "Refactor partial refund handling across OrderService.cancelOrderWithRefund, BillingService.issueRefund, and WebhookProcessor.handleChargeRefunded so repeated partial refunds update OrderStatus and ledger balances consistently.",
+    "focusFiles": ["src/orders.ts", "src/billing.ts", "src/webhooks.ts"],
+    "expectedSymbols": [
+      "OrderService.cancelOrderWithRefund",
+      "BillingService.issueRefund",
+      "WebhookProcessor.handleChargeRefunded",
+      "OrderStatus"
+    ]
+  },
+  {
+    "id": "refactor-webhook-replay-fulfillment",
+    "suite": "synthetic-microservice",
+    "repo": "benchmarks/fixtures",
+    "category": "refactor",
+    "difficulty": "high",
+    "expectedTier": "frontier",
+    "title": "Harden webhook HMAC replay verification and fulfillment dispatch",
+    "task": "Audit and refactor WebhookProcessor.dispatchWebhookEvent and verifyHmacSignature so verified payment events atomically trigger OrderService.fulfillOrder and BillingService.syncInvoiceStatus without duplicate execution.",
+    "focusFiles": ["src/webhooks.ts", "src/orders.ts"],
+    "expectedSymbols": [
+      "WebhookProcessor.dispatchWebhookEvent",
+      "verifyHmacSignature",
+      "OrderService.fulfillOrder",
+      "BillingService.syncInvoiceStatus"
+    ]
+  },
+  {
+    "id": "refactor-multi-currency-checkout",
+    "suite": "synthetic-microservice",
+    "repo": "benchmarks/fixtures",
+    "category": "refactor",
+    "difficulty": "high",
+    "expectedTier": "frontier",
+    "title": "Enforce strict currency validation across checkout, totals, and billing",
+    "task": "Migrate OrderService.createCheckoutOrder, computeOrderTotals, calculateProration, and BillingService.chargePaymentIntent to validate CurrencyCode consistently and surface InsufficientFundsError cleanly.",
+    "focusFiles": ["src/orders.ts", "src/billing.ts", "src/errors.ts"],
+    "expectedSymbols": [
+      "OrderService.createCheckoutOrder",
+      "computeOrderTotals",
+      "calculateProration",
+      "BillingService.chargePaymentIntent",
+      "InsufficientFundsError"
+    ]
+  },
+  {
+    "id": "real-tokenizer-fallback",
+    "suite": "real-compiler-repo",
+    "repo": "packages",
+    "category": "bugfix",
+    "difficulty": "low",
+    "expectedTier": "fast",
+    "title": "Refine cl100k_base token counting fallback in compiler tokenizer",
+    "task": "Fix countTokens fallback estimation in compiler/src/tokenizer.ts when getEncoder throws on non-ASCII surrogate strings.",
+    "focusFiles": ["compiler/src/tokenizer.ts"],
+    "focusSymbols": ["countTokens", "getEncoder"],
+    "expectedSymbols": [
+      "countTokens",
+      "getEncoder"
+    ]
+  },
+  {
+    "id": "real-pagerank-packer-tiers",
+    "suite": "real-compiler-repo",
+    "repo": "packages",
+    "category": "refactor",
+    "difficulty": "high",
+    "expectedTier": "frontier",
+    "title": "Tune PageRank damping and 3-tier context packing across compiler pipeline",
+    "task": "Refactor CodeGraph.personalizedPageRank, packContext, chooseDesiredTier, and ContextCompiler.compile to preserve 1-hop type definitions while optimizing cross-file complexity scoring.",
+    "focusFiles": ["compiler/src/graph.ts", "compiler/src/packer.ts", "compiler/src/compiler.ts"],
+    "focusSymbols": ["personalizedPageRank", "packContext", "chooseDesiredTier", "compile"],
+    "expectedSymbols": [
+      "CodeGraph.personalizedPageRank",
+      "packContext",
+      "chooseDesiredTier",
+      "ContextCompiler.compile"
+    ]
+  }
+]

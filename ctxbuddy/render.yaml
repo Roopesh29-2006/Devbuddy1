@@ -1,0 +1,25 @@
+services:
+  - type: web
+    name: ctx-compile-router
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    plan: starter
+    autoDeploy: true
+    healthCheckPath: /health
+    disk:
+      name: ctx-compile-data
+      mountPath: /data
+      sizeGB: 1
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: "4100"
+      - key: HOST
+        value: "0.0.0.0"
+      - key: CTX_DB_PATH
+        value: /data/saas.sqlite
+      - key: REQUIRE_API_KEY
+        value: "1"
+      - key: CTX_WATCH
+        value: "0"

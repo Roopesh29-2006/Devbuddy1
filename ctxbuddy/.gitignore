@@ -1,0 +1,22 @@
+node_modules/
+dist/
+apps/web/dist/
+.next/
+.ctx-compile/
+*.tsbuildinfo
+.env
+.env.local
+*.db
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+*.bak
+.DS_Store
+*.zip
+ccusage-main/
+rtk-develop/
+serena-main/
+
+# nightly performance run scratch (scripts/nightly.mjs)
+.perf-work/
+.perf/

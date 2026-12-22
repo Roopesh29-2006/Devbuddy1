@@ -1,0 +1,274 @@
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { isDeepStrictEqual } from "node:util";
+import { ContextCompiler } from "@ctx-compile/compiler";
+import { RUNGS, type StepTier } from "@ctx-compile/compiler/steps";
+import { resolveMcpServerDistPath } from "./init.js";
+import { configText, detectProject } from "./projectConfig.js";
+import { recentUsage } from "./usage.js";
+
+const START = "<!-- ctx-compile:start -->";
+const END = "<!-- ctx-compile:end -->";
+const AGENT_MARK = "<!-- written by ctx-compile setup -->";
+
+/** Loaded into every request, so it stays short. */
+const CLAUDE_MD_BLOCK = `${START}
+## Token rules (CTXbuddy)
+- Before reading or searching code, call \`compile_context\` with the task. Need one more symbol: \`expand_symbols\`. Need a file's shape: \`file_outline\`. Where it is: \`find_symbol\`. Who uses it: \`find_references\`. In an empty project there is nothing to compile, so just write.
+- When you compile again, pass symbols already shown in this chat in \`exclude\`.
+- Change a whole function or class with \`edit_symbol\` instead of quoting the old code; rename with \`rename_symbol\`.
+- Speed work: \`diagnose\` names the slow function, then fix it on a branch, commit, and \`prove_fix\` with the endpoint and the branch.
+- Give each step to the subagent named in the CTXbuddy hint; without one, or if this chat already runs that model, stay here. For a later step, or when a step fails, call \`route_step\` (with the number of \`failures\`) and use the subagent it returns.
+- Answer briefly. Do not repeat code you just wrote.
+${END}`;
+
+const READ_TOOLS = [
+  "Read",
+  "Grep",
+  "Glob",
+  ...["compile_context", "expand_symbols", "file_outline", "find_symbol", "find_references"].map(
+    (t) => `mcp__ctx-compile__${t}`
+  ),
+].join(", ");
+
+interface AgentText {
+  description: string;
+  tools?: string;
+  body: string;
+}
+
+const CLAUDE_MODELS: Record<StepTier, string> = {
+  none: "inherit",
+  small: "haiku",
+  mid: "sonnet",
+  strong: "opus",
+};
+
+const BUILD =
+  "Call compile_context first. Make the change, run the tests that cover it, and report the files changed and the test result in a few lines.";
+
+const AGENT_TEXTS: Record<string, AgentText> = {
+  "ctx-scout": {
+    description:
+      "Reads and searches code and answers questions about it, on a small model. For read steps.",
+    tools: READ_TOOLS,
+    body: "Call compile_context first. Answer with file:line references and short facts. Do not paste whole functions back.",
+  },
+  "ctx-builder": {
+    description: "Writes code, on a mid-size model. For ordinary write steps.",
+    body: BUILD,
+  },
+  "ctx-builder-high": {
+    description:
+      "Same model as ctx-builder with more effort. For finding causes, wide edits, and after ctx-builder failed.",
+    body: BUILD,
+  },
+  "ctx-expert": {
+    description:
+      "Plans and hard changes, on a strong model. For plan steps, and after ctx-builder-high failed.",
+    body: `If asked for a plan, call compile_context, then return numbered steps (files, symbols, change, check) and write no code. Otherwise: ${BUILD}`,
+  },
+};
+
+/** One subagent per rung of the step router, so its advice can always be followed. */
+const AGENTS = RUNGS.map((rung) => ({
+  name: rung.agent,
+  model: CLAUDE_MODELS[rung.tier],
+  effort: rung.effort,
+  ...AGENT_TEXTS[rung.agent],
+}));
+
+function agentFile(a: (typeof AGENTS)[number]): string {
+  return [
+    "---",
+    `name: ${a.name}`,
+    `description: ${a.description}`,
+    `model: ${a.model}`,
+    `effort: ${a.effort}`,
+    ...(a.tools ? [`tools: ${a.tools}`] : []),
+    "---",
+    AGENT_MARK,
+    "",
+    a.body,
+    "",
+  ].join("\n");
+}
+
+export interface SetupChange {
+  file: string;
+  action: "created" | "updated" | "unchanged" | "kept (yours)";
+  /** Things to check in a file we wrote. */
+  notes?: string[];
+}
+
+async function readText(file: string): Promise<string | null> {
+  try {
+    return await fs.readFile(file, "utf-8");
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw err;
+  }
+}
+
+function parseObject(file: string, raw: string | null): Record<string, unknown> {
+  if (!raw?.trim()) return {};
+  let value: unknown;
+  try {
+    value = JSON.parse(raw);
+  } catch {
+    throw new Error(`${file} is not valid JSON; fix it and run setup again. Nothing was changed.`);
+  }
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new Error(`${file} must hold a JSON object. Nothing was changed.`);
+  }
+  return value as Record<string, unknown>;
+}
+
+function mergeBlock(existing: string | null): string {
+  const text = existing ?? "";
+  const from = text.indexOf(START);
+  const to = text.indexOf(END);
+  if (from >= 0 && to > from) {
+    return text.slice(0, from) + CLAUDE_MD_BLOCK + text.slice(to + END.length);
+  }
+  return text.trim() ? `${text.trimEnd()}\n\n${CLAUDE_MD_BLOCK}\n` : `${CLAUDE_MD_BLOCK}\n`;
+}
+
+interface HookGroup {
+  matcher?: string;
+  hooks?: Array<Record<string, unknown>>;
+}
+
+function isOurs(group: HookGroup): boolean {
+  return Boolean(
+    group.hooks?.some(
+      (h) =>
+        Array.isArray(h.args) &&
+        h.args.some((a) => /mcp-server\/dist\/hook\.js$/.test(String(a)))
+    )
+  );
+}
+
+function mergeHooks(settings: Record<string, unknown>, hookPath: string): Record<string, unknown> {
+  const hooks = { ...((settings.hooks as Record<string, HookGroup[]>) ?? {}) };
+  const add = (event: string, matcher?: string) => {
+    hooks[event] = [
+      ...(hooks[event] ?? []).filter((g) => !isOurs(g)),
+      {
+        ...(matcher ? { matcher } : {}),
+        hooks: [{ type: "command", command: "node", args: [hookPath], timeout: 15 }],
+      },
+    ];
+  };
+  add("UserPromptSubmit");
+  add("PreToolUse", "Bash|PowerShell");
+  add("PostToolUse", "Bash|PowerShell");
+  return { ...settings, hooks };
+}
+
+const OUR_STATUS_LINE = /mcp-server\/dist\/cli\.js"? statusline\b(.*)$/;
+export const isOurStatusLine = (command: unknown): boolean => OUR_STATUS_LINE.test(String(command));
+
+function mergeStatusLine(settings: Record<string, unknown>, cliPath: string | null): Record<string, unknown> {
+  const now = settings.statusLine as { command?: unknown } | undefined;
+  if (now && !isOurStatusLine(now.command)) return settings;
+  if (cliPath === null) {
+    const { statusLine: _ours, ...rest } = settings;
+    return rest;
+  }
+  // What the user added to our command, such as --show, stays.
+  const args = OUR_STATUS_LINE.exec(String(now?.command))?.[1] ?? "";
+  return { ...settings, statusLine: { ...now, type: "command", command: `node "${cliPath}" statusline${args}` } };
+}
+
+/** Claude Code reads a status line from these files too; one of the user's own must not be hidden by ours. */
+async function hasStatusLine(files: string[]): Promise<boolean> {
+  const found = await Promise.all(files.map(async (f) => parseObject(f, await readText(f).catch(() => null)).statusLine));
+  return found.some(Boolean);
+}
+
+/**
+ * Sets one project up for Claude Code. Everything goes inside that project; the user's
+ * global configuration is not touched. Running it again only refreshes our own parts.
+ */
+export async function runSetup(
+  repo: string,
+  options: { dryRun?: boolean; hooks?: boolean; statusLine?: boolean; home?: string } = {}
+): Promise<SetupChange[]> {
+  const root = path.resolve(repo);
+  if (!(await fs.stat(root).catch(() => null))?.isDirectory()) {
+    throw new Error(`${root} is not a folder`);
+  }
+  const mcpServer = resolveMcpServerDistPath();
+  /** `next` gives the new text, null for a file that is the user's own, or undefined when there is nothing to write. */
+  const files: Array<{ file: string; next: (old: string | null) => string | null | undefined }> = [
+    {
+      file: ".mcp.json",
+      next: (old) => {
+        const data = parseObject(".mcp.json", old);
+        const mcpServers = {
+          ...((data.mcpServers as Record<string, unknown>) ?? {}),
+          "ctx-compile": { command: "node", args: [mcpServer] },
+        };
+        return `${JSON.stringify({ ...data, mcpServers }, null, 2)}\n`;
+      },
+    },
+    { file: "CLAUDE.md", next: mergeBlock },
+    ...AGENTS.map((a) => ({
+      file: `.claude/agents/${a.name}.md`,
+      next: (old: string | null) => (old && !old.includes(AGENT_MARK) ? null : agentFile(a)),
+    })),
+  ];
+  // A status line of the user's own in one of these files would be hidden by ours, which then goes.
+  const settingsIn = (dir: string) => path.join(dir, ".claude", "settings.json");
+  const withStatusLine = options.statusLine !== false && !(await hasStatusLine([settingsIn(root), settingsIn(options.home ?? os.homedir())]));
+  // Local settings, because these paths only exist on this computer.
+  const local = ".claude/settings.local.json";
+  files.push({
+    file: local,
+    next: (old) => {
+      const before = parseObject(local, old);
+      let settings = before;
+      if (options.hooks !== false) settings = mergeHooks(settings, mcpServer.replace(/index\.js$/, "hook.js"));
+      settings = mergeStatusLine(settings, withStatusLine ? mcpServer.replace(/index\.js$/, "cli.js") : null);
+      // Not even a new layout for a file without a change.
+      if (isDeepStrictEqual(settings, before)) return old ?? undefined;
+      return `${JSON.stringify(settings, null, 2)}\n`;
+    },
+  });
+
+  // Only when there is none: after that it belongs to the user.
+  const hasConfig = (await readText(path.join(root, "devbuddy.yml"))) !== null;
+  const project = hasConfig ? null : await detectProject(root, new ContextCompiler());
+  if (project) files.push({ file: "devbuddy.yml", next: () => configText(project) });
+
+  // Work everything out first, so a broken file stops setup before anything is written.
+  const planned = await Promise.all(
+    files.map(async ({ file, next }) => {
+      const old = await readText(path.join(root, file));
+      return { file, old, text: next(old) };
+    })
+  );
+  const changes: SetupChange[] = [];
+  for (const { file, old, text } of planned) {
+    if (text === undefined) continue;
+    if (text === null) {
+      changes.push({ file, action: "kept (yours)" });
+      continue;
+    }
+    if (text === old) {
+      changes.push({ file, action: "unchanged" });
+      continue;
+    }
+    if (!options.dryRun) {
+      await fs.mkdir(path.dirname(path.join(root, file)), { recursive: true });
+      await fs.writeFile(path.join(root, file), text, "utf-8");
+    }
+    const notes = file === "devbuddy.yml" ? project?.notes : undefined;
+    changes.push({ file, action: old === null ? "created" : "updated", ...(notes?.length ? { notes } : {}) });
+  }
+  // The status line has little time for old logs, so read them now.
+  if (withStatusLine && !options.dryRun) await recentUsage({ home: options.home }).catch(() => undefined);
+  return changes;
+}
