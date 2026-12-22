@@ -343,7 +343,7 @@ const DBFlow = (() => {
       if (n.handler) parts.push("handler: " + n.handler);
       if (n.framework) parts.push(n.framework);
       if (typeof n.probeMs === "number" && n.probeMs > 0 && typeof n.p95Ms === "number" && n.p95Ms > 0) {
-        parts.push("probe " + fmtMs(n.probeMs) + " · p95 " + fmtMs(n.p95Ms));
+        parts.push("probe " + fmtMs(n.probeMs) + " \u00b7 p95 " + fmtMs(n.p95Ms));
       }
       if (typeof n.errorRatePct === "number" && n.errorRatePct > 0) {
         parts.push("errors " + (Math.round(n.errorRatePct * 10) / 10) + "%");
@@ -359,7 +359,7 @@ const DBFlow = (() => {
           .map(t => t.name);
         if (targets.length > 0) parts.push("-> " + targets.join(", "));
       }
-      detail.textContent = parts.length > 0 ? parts.join("  ·  ") : (ep.method ? ep.method + " " : "") + ep.path;
+      detail.textContent = parts.length > 0 ? parts.join("  \u00b7  ") : (ep.method ? ep.method + " " : "") + ep.path;
       entry.appendChild(detail);
 
       row.addEventListener("click", () => {
