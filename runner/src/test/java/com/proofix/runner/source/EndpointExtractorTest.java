@@ -44,6 +44,25 @@ class EndpointExtractorTest {
     }
 
     @Test
+    void pagesOfAnExpressAppAreFoundAndCited() {
+        Path r = tmp.resolve("node-" + UUID.randomUUID());
+        Fixtures.write(r, "package.json", "{\"name\":\"shop\",\"scripts\":{\"start\":\"node server.js\"},\"dependencies\":{\"express\":\"5.0.0\"}}");
+        Fixtures.write(r, "server.js", """
+                const app = require("express")();
+                app.get("/health", (req, res) => res.json({}));
+                app.get("/api/orders/:id", async (req, res) => {});
+                app.listen(3000);
+                """);
+        Run run = ConfigHarness.run(r);
+        Endpoint one = run.endpoint("GET", "/api/orders/:id");
+        assertEquals(List.of("id"), one.pathVariables());
+        assertTrue(cites(one.evidence(), OtherStackEndpoints.RULE, "server.js", 3));
+        assertEquals(2, run.endpoints().size());
+        assertFalse(run.endpointsComplete());
+        assertTrue(run.warned(WarningCodes.ENDPOINTS_NOT_COVERED, "."));
+    }
+
+    @Test
     void contextPathClassAndMethodPathsAreJoined() {
         Run r = ConfigHarness.run(repo(true,
                 "src/main/resources/application.yml", "server:\n  servlet:\n    context-path: /shop/\n",

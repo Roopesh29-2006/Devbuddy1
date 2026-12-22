@@ -20,7 +20,6 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLongArray;
-import java.util.concurrent.locks.LockSupport;
 
 /**
  * Open-model load: requests are sent at a target rate (requests per second), each at its own intended send time,
@@ -280,7 +279,7 @@ public final class RateLoadGenerator {
             for (int i = 0; i < scheduled && !stop.get(); i++) {
                 long intended = t0 + i * intervalNanos;
                 long wait = intended - System.nanoTime();
-                if (wait > 200_000) LockSupport.parkNanos(wait - 100_000);
+                if (wait > 2 * WAKE_MARGIN_NANOS) sleep(wait - WAKE_MARGIN_NANOS);
                 while (System.nanoTime() < intended) Thread.onSpinWait();
                 sentUpTo = i + 1;
                 if (inFlight.get() >= MAX_IN_FLIGHT) {
@@ -324,6 +323,22 @@ public final class RateLoadGenerator {
                     genCpu, sysCpu, stopReason.get(), relogged.get(), drain);
         } finally {
             ticker.shutdownNow();
+        }
+    }
+
+    /**
+     * How early to wake up before a send; the rest is spun. Windows wakes a sleeping thread up to about a
+     * millisecond late even with the timer {@link Thread#sleep(Duration)} uses there. {@code parkNanos} uses the
+     * coarse 15.6 ms timer, which alone made requests leave 15 to 28 ms late and marked every level as limited.
+     */
+    private static final long WAKE_MARGIN_NANOS =
+            System.getProperty("os.name", "").startsWith("Windows") ? 2_000_000 : 100_000;
+
+    private static void sleep(long nanos) {
+        try {
+            Thread.sleep(Duration.ofNanos(nanos));
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt(); // the caller spins until the send time, then goes on
         }
     }
 

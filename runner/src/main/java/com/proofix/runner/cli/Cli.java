@@ -73,7 +73,7 @@ public final class Cli {
             Detection detection = new StackDetector(opts.limits().maxMarkerBytes()).detect(scan);
             List<Warning> secrets = SecretFiles.find(scan);
             ConfigFactsExtractor.Result config = ConfigFactsExtractor.extract(scan, detection,
-                    new MarkerReader(scan.root(), opts.limits().maxMarkerBytes()));
+                    new MarkerReader(scan.root(), opts.limits().maxMarkerBytes()), opts.pages());
             String graphFile = opts.graph() == null ? null : opts.graph().getFileName().toString();
             facts = FactsBuilder.build(scan, detection, secrets, config, graphFile);
             json = FactsWriter.toBytes(facts);

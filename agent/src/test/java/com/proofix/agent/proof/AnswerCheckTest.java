@@ -60,6 +60,33 @@ class AnswerCheckTest {
         assertFalse(before.toJson().toString().contains("12"), "values are never kept");
     }
 
+    /** An app that opens its port before its data is loaded: 404, then an empty list, then the real answer. */
+    @Test
+    void aJustStartedAppIsAskedAgainUntilItsAnswersSettle() throws Exception {
+        String url = start();
+        status = 404;
+        Thread loading = new Thread(() -> {
+            try {
+                while (calls.get() < 3) Thread.sleep(20);
+                reply = "[]";
+                status = 200;
+                while (calls.get() < 6) Thread.sleep(20);
+                reply = "[{\"total\":5}]";
+            } catch (InterruptedException ignored) {
+            }
+        });
+        loading.start();
+        AnswerCheck.Answers a = AnswerCheck.settled(url, "GET", "/orders", null, java.util.Set.of(), java.time.Duration.ofSeconds(20));
+        loading.join();
+        assertTrue(a.working());
+        assertTrue(a.fields().contains("[].total"), a.fields().toString());
+
+        status = 401;
+        AnswerCheck.Answers no = AnswerCheck.settled(url, "GET", "/orders", null, java.util.Set.of(), java.time.Duration.ofMillis(10));
+        assertTrue(no.rejected());
+        assertFalse(no.working());
+    }
+
     @Test
     void aMissingFieldIsAChange() throws Exception {
         String url = start();

@@ -1,5 +1,6 @@
 package com.proofix.runner.cli;
 
+import com.proofix.runner.graph.store.DyeAim;
 import com.proofix.runner.testutil.Fixtures;
 import com.proofix.runner.testutil.RunnerHarness;
 import org.junit.jupiter.api.Test;
@@ -12,6 +13,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class CliTest {
@@ -67,5 +69,19 @@ class CliTest {
         assertEquals(Cli.USAGE_ERROR, run(new ByteArrayOutputStream(), "scan", ".", "--max-files", "abc"));
         assertEquals(Cli.USAGE_ERROR, run(new ByteArrayOutputStream(), "scan", ".", "--max-files", "0"));
         assertEquals(Cli.USAGE_ERROR, run(new ByteArrayOutputStream(), "scan", ".", "--bogus"));
+        assertEquals(Cli.USAGE_ERROR, run(new ByteArrayOutputStream(), "scan", ".", "--page", "orders"));
+    }
+
+    @Test
+    void anExpressPageAndAGivenPageCanBeAimedAt() throws Exception {
+        Path repo = Files.createDirectories(tmp.resolve("shop"));
+        Fixtures.write(repo, "package.json", "{\"scripts\":{\"start\":\"node server.js\"},\"dependencies\":{\"express\":\"5.0.0\"}}");
+        Fixtures.write(repo, "server.js", "const app = require('express')();\napp.get('/api/orders', (q, s) => s.json([]));\n");
+        Path graph = tmp.resolve("shop.rl");
+        assertEquals(Cli.OK, run(new ByteArrayOutputStream(), "scan", repo.toString(), "--graph", graph.toString(),
+                "--page", "get /v1/orders/7"));
+        assertEquals(0, DyeAim.aim(graph, "GET", "/api/orders").methodCount());
+        assertEquals(0, DyeAim.aim(graph, "GET", "/v1/orders/7").methodCount());
+        assertThrows(DyeAim.AimException.class, () -> DyeAim.aim(graph, "GET", "/nope"));
     }
 }

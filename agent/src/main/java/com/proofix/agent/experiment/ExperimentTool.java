@@ -150,7 +150,8 @@ public final class ExperimentTool extends AgentTool {
                 out.println(PREFIX + "your app did not start with " + now + " (" + s.why() + ").");
             } else {
                 out.println(PREFIX + "your app is ready with " + now + " (" + s.took().toSeconds() + " s); checking its answers...");
-                answersWith = com.proofix.agent.proof.AnswerCheck.check(stepUp.baseUrl(), page.method(), page.path(), body);
+                answersWith = com.proofix.agent.proof.AnswerCheck.settled(stepUp.baseUrl(), page.method(), page.path(), body,
+                        com.proofix.agent.proof.AnswerCheck.ignoredFromEnv(System.getenv()), com.proofix.agent.proof.AnswerCheck.SETTLE);
                 test = stepUp.runFor(page.toString(), levels, seconds, PREFIX, "experiment");
             }
         } finally {

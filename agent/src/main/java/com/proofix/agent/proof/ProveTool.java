@@ -234,8 +234,15 @@ public final class ProveTool extends AgentTool {
                     out.println(PREFIX + stopped + ".");
                 } else {
                     out.println(PREFIX + "before is ready (" + s.took().toSeconds() + " s); checking its answers...");
-                    ab = AnswerCheck.check(setup.baseUrl(), page.method(), page.path(), page.method().equals("GET") ? null : setup.body(),
-                            AnswerCheck.ignoredFromEnv(setup.env()));
+                    ab = AnswerCheck.settled(setup.baseUrl(), page.method(), page.path(), page.method().equals("GET") ? null : setup.body(),
+                            AnswerCheck.ignoredFromEnv(setup.env()), AnswerCheck.SETTLE);
+                    if (ab.rejected()) {
+                        stopped = page + " answered " + String.join(", ", ab.statuses()) + " on your current code, so its speed "
+                                + "says nothing: check the request body, the login and the ids in the path";
+                        out.println(PREFIX + stopped + ".");
+                    }
+                }
+                if (stopped == null) {
                     runBefore = stepUp.runFor(page.toString(), levels, seconds, PREFIX + "before: ", "before");
                     app.stop();
 
@@ -248,8 +255,8 @@ public final class ProveTool extends AgentTool {
                         out.println(PREFIX + afterProblem + ".");
                     } else {
                         out.println(PREFIX + "after is ready (" + s2.took().toSeconds() + " s); checking its answers...");
-                        aa = AnswerCheck.check(setup.baseUrl(), page.method(), page.path(),
-                                page.method().equals("GET") ? null : setup.body(), AnswerCheck.ignoredFromEnv(setup.env()));
+                        aa = AnswerCheck.settled(setup.baseUrl(), page.method(), page.path(),
+                                page.method().equals("GET") ? null : setup.body(), AnswerCheck.ignoredFromEnv(setup.env()), AnswerCheck.SETTLE);
                         runAfter = stepUp.runFor(page.toString(), levels, seconds, PREFIX + "after: ", "after");
                     }
                     app.stop();

@@ -49,6 +49,9 @@ public final class AnswerCheck {
 
     public static final int TIMES = 3;
     static final Duration TIMEOUT = Duration.ofSeconds(30);
+    /** How long a just started app gets to load its data, see {@link #settled}. */
+    public static final Duration SETTLE = Duration.ofSeconds(30);
+    static final Duration SETTLE_PAUSE = Duration.ofSeconds(1);
     static final int MAX_BODY = 1024 * 1024;
     static final int MAX_FIELDS = 2000;
     static final int MAX_NAMES_SHOWN = 5;
@@ -85,6 +88,16 @@ public final class AnswerCheck {
             m.put("json", json);
             if (failed > 0) m.put("noAnswer", failed);
             return m;
+        }
+
+        /** Every answer was a success or a redirect. */
+        public boolean working() {
+            return !statuses.isEmpty() && Set.of("2xx", "3xx").containsAll(statuses);
+        }
+
+        /** The request itself is wrong (body, login, id) or nobody answers: its times would say nothing about the page. */
+        public boolean rejected() {
+            return !statuses.isEmpty() && Set.of("4xx", "no answer").containsAll(statuses);
         }
 
         /** One hash of everything compared: lets two runs be matched without keeping any value. */
@@ -126,6 +139,28 @@ public final class AnswerCheck {
 
     public static Answers check(String baseUrl, String method, String path, byte[] body) {
         return check(baseUrl, method, path, body, ignoredFromEnv(System.getenv()));
+    }
+
+    /**
+     * The answers of an app that has just started. Many apps answer their health page before their data is loaded,
+     * and answers taken then would make every later answer look like a change. So this waits, at most
+     * {@code maxWait}, until the page answers without an error and twice the same.
+     */
+    public static Answers settled(String baseUrl, String method, String path, byte[] body, Set<String> ignored, Duration maxWait) {
+        long until = System.nanoTime() + maxWait.toNanos();
+        Answers last = check(baseUrl, method, path, body, ignored);
+        while (System.nanoTime() < until) {
+            try {
+                Thread.sleep(SETTLE_PAUSE.toMillis());
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return last;
+            }
+            Answers next = check(baseUrl, method, path, body, ignored);
+            if (next.working() && compare(last, next).same()) return next;
+            last = next;
+        }
+        return last;
     }
 
     /** The extra names or paths in {@value #IGNORE_ENV}, if any. */
