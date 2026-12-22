@@ -10,6 +10,7 @@ import com.proofix.runner.detect.model.Detection;
 import com.proofix.runner.detect.model.Role;
 import com.proofix.runner.detect.model.Stack;
 import com.proofix.runner.facts.model.Endpoint;
+import com.proofix.runner.facts.model.FactStatus;
 import com.proofix.runner.facts.model.FactEntry;
 import com.proofix.runner.graph.GraphBuilder;
 import com.proofix.runner.graph.GraphModel;
@@ -60,7 +61,12 @@ public final class ConfigFactsExtractor {
     }
 
     public static Result extract(ScanResult scan, Detection detection, MarkerReader reader, int maxParsedSources) {
-        return extract(scan, detection, reader, maxParsedSources, GraphSources.MAX_PARSED);
+        return extract(scan, detection, reader, maxParsedSources, GraphSources.MAX_PARSED, List.of());
+    }
+
+    /** {@code pages} ("METHOD /path") are listed even when no source declares them. */
+    public static Result extract(ScanResult scan, Detection detection, MarkerReader reader, List<String> pages) {
+        return extract(scan, detection, reader, JavaSources.MAX_PARSED, GraphSources.MAX_PARSED, pages);
     }
 
     public static GraphModel emptyGraph() {
@@ -69,6 +75,11 @@ public final class ConfigFactsExtractor {
 
     public static Result extract(ScanResult scan, Detection detection, MarkerReader reader, int maxParsedSources,
                                  int maxGraphSources) {
+        return extract(scan, detection, reader, maxParsedSources, maxGraphSources, List.of());
+    }
+
+    private static Result extract(ScanResult scan, Detection detection, MarkerReader reader, int maxParsedSources,
+                                  int maxGraphSources, List<String> pages) {
         ConfigContext ctx = new ConfigContext(scan, reader);
         Map<String, LoadedPom> cache = new HashMap<>();
         List<FactEntry> facts = new ArrayList<>();
@@ -98,15 +109,31 @@ public final class ConfigFactsExtractor {
             }
         }
         SourceFacts.Result source = SourceFacts.extract(ctx, detection, modules, facts, env, maxParsedSources);
+        List<Endpoint> endpoints = withPages(source.endpoints(), pages);
         facts.addAll(SpringConfigFacts.envFacts(env));
 
         Map<String, String> moduleStack = new HashMap<>();
         for (JavaSources.Module m : modules) moduleStack.put(m.dir(), m.stackPath());
         GraphSources.Result graphSources = GraphSources.read(ctx, modules, maxGraphSources);
-        GraphModel graph = GraphBuilder.build(new GraphBuilder.Input(graphSources.units(), source.endpoints(), facts,
+        GraphModel graph = GraphBuilder.build(new GraphBuilder.Input(graphSources.units(), endpoints, facts,
                 moduleStack, scan.git().commitSha(), graphSources.complete(), List.of()));
         List<Warning> warnings = new ArrayList<>(ctx.warnings());
         warnings.addAll(graph.warnings());
-        return new Result(facts, warnings, source.endpoints(), source.complete(), graph);
+        return new Result(facts, warnings, endpoints, source.complete(), graph);
+    }
+
+    static final String GIVEN = "given on the command line, not found in the source";
+
+    private static List<Endpoint> withPages(List<Endpoint> found, List<String> pages) {
+        List<Endpoint> all = new ArrayList<>(found);
+        for (String page : pages) {
+            int space = page.indexOf(' ');
+            String method = page.substring(0, space);
+            String path = page.substring(space + 1);
+            if (all.stream().anyMatch(e -> e.method().equals(method) && path.equals(e.path()))) continue;
+            all.add(new Endpoint(method, path, List.of(), "(given page)", ".", FactStatus.KNOWN, GIVEN, null, List.of()));
+        }
+        all.sort(Endpoint.ORDER);
+        return all;
     }
 }

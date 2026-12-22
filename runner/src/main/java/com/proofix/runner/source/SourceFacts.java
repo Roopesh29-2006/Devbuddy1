@@ -15,6 +15,7 @@ import com.proofix.runner.facts.model.FactStatus;
 import com.proofix.runner.scan.WarningCodes;
 import com.proofix.runner.scan.model.Warning;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -26,7 +27,7 @@ import java.util.Map;
 public final class SourceFacts {
     private SourceFacts() {}
 
-    static final String NOT_COVERED_STACK = "endpoints of this kind of backend stack are not detected";
+    static final String NOT_COVERED_STACK = "endpoints of this kind of backend stack are found by pattern only; some may be missing";
 
     public record Result(List<Endpoint> endpoints, boolean complete) {}
 
@@ -37,19 +38,25 @@ public final class SourceFacts {
     public static Result extract(ConfigContext ctx, Detection detection, List<JavaSources.Module> modules,
                                  List<FactEntry> facts, Map<String, SpringConfigFacts.EnvAcc> env, int maxParsed) {
         boolean complete = !modules.isEmpty();
+        List<String> otherStacks = new ArrayList<>();
         for (Stack s : detection.stacks()) {
             if (Role.BACKEND.equals(s.role()) && !ConfigFactsExtractor.MAVEN_KIND.equals(s.kind())) {
                 ctx.warn(new Warning(WarningCodes.ENDPOINTS_NOT_COVERED, s.path(), NOT_COVERED_STACK));
                 complete = false;
+                if (!ConfigFactsExtractor.GRADLE_KIND.equals(s.kind())) otherStacks.add(s.path());
             }
         }
-        if (modules.isEmpty()) return new Result(List.of(), false);
+        List<Endpoint> others = otherStacks.isEmpty() ? List.of() : OtherStackEndpoints.find(ctx, otherStacks);
+        if (modules.isEmpty()) return new Result(others, false);
 
         JavaSources.Result sources = JavaSources.read(ctx, modules, maxParsed);
         EndpointExtractor.Result endpoints = EndpointExtractor.extract(ctx, sources, contextPaths(modules, facts));
         EntryPoints.apply(modules, sources, ctx.scan().git().commitSha(), facts);
         codeEnv(ctx, sources, env);
-        return new Result(endpoints.endpoints(), complete && endpoints.complete());
+        List<Endpoint> all = new ArrayList<>(endpoints.endpoints());
+        all.addAll(others);
+        all.sort(Endpoint.ORDER);
+        return new Result(all, complete && endpoints.complete());
     }
 
     static final String COMPUTED_MESSAGE = "System.getenv name is not a string literal; the variable is not listed";

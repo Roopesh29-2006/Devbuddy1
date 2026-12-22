@@ -3,16 +3,20 @@ package com.proofix.runner.cli;
 import com.proofix.runner.scan.Limits;
 
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
 
 /**
  * Parsed command line for {@code scan <repoPath> [--out f] [--graph g.rl] [--max-depth n] [--max-files n]
- * [--max-marker-bytes n]}. {@code graph} is null unless --graph is given.
+ * [--max-marker-bytes n] [--page "GET /path"]...}. {@code graph} is null unless --graph is given;
+ * {@code pages} are pages to list even when the scan does not find them ("METHOD /path").
  */
-public record CliOptions(Path repoPath, Path out, Path graph, Limits limits) {
+public record CliOptions(Path repoPath, Path out, Path graph, Limits limits, List<String> pages) {
 
     public static final String USAGE =
             "usage: devbuddy-runner scan <repoPath> [--out facts.json] [--graph graph.rl] [--max-depth N] [--max-files N]"
-                    + " [--max-marker-bytes N]\n"
+                    + " [--max-marker-bytes N] [--page \"<METHOD> <PATH>\"]...\n"
                     + "       devbuddy-runner ask <graph.rl> uses|needs|impacted-by <NAME>\n"
                     + "       devbuddy-runner ask <graph.rl> trace <METHOD> <PATH>\n"
                     + "       devbuddy-runner ask <graph.rl> runs\n"
@@ -33,6 +37,7 @@ public record CliOptions(Path repoPath, Path out, Path graph, Limits limits) {
         int maxDepth = Limits.DEFAULT_MAX_DEPTH;
         int maxFiles = Limits.DEFAULT_MAX_FILES;
         long maxMarker = Limits.DEFAULT_MAX_MARKER_BYTES;
+        List<String> pages = new ArrayList<>();
         for (int i = 1; i < args.length; i++) {
             String a = args[i];
             switch (a) {
@@ -45,6 +50,7 @@ public record CliOptions(Path repoPath, Path out, Path graph, Limits limits) {
                 case "--max-depth" -> maxDepth = (int) number(value(args, ++i, a), a);
                 case "--max-files" -> maxFiles = (int) number(value(args, ++i, a), a);
                 case "--max-marker-bytes" -> maxMarker = number(value(args, ++i, a), a);
+                case "--page" -> pages.add(page(value(args, ++i, a)));
                 default -> {
                     if (a.startsWith("--") || repo != null) throw new UsageException("unexpected argument: " + a);
                     repo = Path.of(a);
@@ -53,10 +59,18 @@ public record CliOptions(Path repoPath, Path out, Path graph, Limits limits) {
         }
         if (repo == null) throw new UsageException(USAGE);
         try {
-            return new CliOptions(repo, out, graph, new Limits(maxDepth, maxFiles, maxMarker));
+            return new CliOptions(repo, out, graph, new Limits(maxDepth, maxFiles, maxMarker), List.copyOf(pages));
         } catch (IllegalArgumentException e) {
             throw new UsageException("invalid limit value");
         }
+    }
+
+    private static String page(String text) throws UsageException {
+        String[] parts = text.strip().split("\\s+");
+        if (parts.length != 2 || !parts[0].matches("[A-Za-z]{3,7}") || !parts[1].startsWith("/")) {
+            throw new UsageException("--page must look like \"GET /path\"");
+        }
+        return parts[0].toUpperCase(Locale.ROOT) + " " + parts[1];
     }
 
     private static String value(String[] args, int i, String flag) throws UsageException {

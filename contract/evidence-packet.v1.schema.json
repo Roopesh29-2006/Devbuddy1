@@ -1,0 +1,145 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ctxbuddy.dev/schema/evidence-packet.v1.json",
+  "title": "Evidence packet v1",
+  "description": "One endpoint, one run. DevBuddy writes it (diagnosis or proof); CTX//COMPILE reads it to seed its code packet and may fill the ai section. Verdicts are computed by code, never by a model. Raw response values never appear here, only hashes.",
+  "type": "object",
+  "required": ["schemaVersion", "kind", "runId", "createdAt", "endpoint"],
+  "properties": {
+    "schemaVersion": { "const": "1" },
+    "kind": { "enum": ["diagnosis", "proof"] },
+    "runId": { "type": "string", "minLength": 1 },
+    "createdAt": { "type": "string", "format": "date-time" },
+    "producer": { "type": "string" },
+    "repo": {
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "commit": { "type": "string" },
+        "branch": { "type": "string" }
+      }
+    },
+    "endpoint": {
+      "type": "object",
+      "required": ["method", "path"],
+      "properties": {
+        "method": { "type": "string" },
+        "path": { "type": "string" }
+      }
+    },
+    "targetP95Ms": { "type": "number" },
+    "loadProfile": {
+      "type": "object",
+      "properties": {
+        "levels": { "type": "array", "items": { "type": "integer" } },
+        "secondsPerLevel": { "type": "integer" }
+      }
+    },
+    "levels": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "users": { "type": "integer" },
+          "ratePerSecond": { "type": "number" },
+          "requests": { "type": "integer" },
+          "p50Ms": { "type": "number" },
+          "p95Ms": { "type": "number" },
+          "p99Ms": { "type": "number" },
+          "avgMs": { "type": "number" },
+          "errors": { "type": "integer" },
+          "errorsByClass": { "type": "object", "additionalProperties": { "type": "integer" } },
+          "runId": { "type": "string" }
+        }
+      }
+    },
+    "traceSteps": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["name"],
+        "properties": {
+          "name": { "type": "string" },
+          "count": { "type": "integer" },
+          "totalMs": { "type": "number" }
+        }
+      }
+    },
+    "suspectedCause": {
+      "type": "object",
+      "properties": {
+        "rule": { "type": "string" },
+        "text": { "type": "string" },
+        "confirmedByExperiment": { "type": "boolean" }
+      }
+    },
+    "experiments": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "knob": { "type": "string" },
+          "value": { "type": ["string", "number"] },
+          "beforeP95Ms": { "type": "number" },
+          "afterP95Ms": { "type": "number" },
+          "result": { "type": "string" }
+        }
+      }
+    },
+    "relatedSymbols": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["symbol"],
+        "properties": {
+          "file": { "type": "string" },
+          "symbol": { "type": "string" }
+        }
+      }
+    },
+    "correctness": {
+      "type": "object",
+      "properties": {
+        "baselineHash": { "type": "string" },
+        "sampleCount": { "type": "integer" },
+        "same": { "type": "boolean" },
+        "summary": { "type": "string" },
+        "missingFields": { "type": "array", "items": { "type": "string" } },
+        "newFields": { "type": "array", "items": { "type": "string" } },
+        "rowCountChanged": { "type": "array", "items": { "type": "string" } },
+        "orderChanged": { "type": "array", "items": { "type": "string" } },
+        "valuesChanged": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "tests": {
+      "type": "object",
+      "properties": {
+        "before": { "type": "string" },
+        "after": { "type": "string" }
+      }
+    },
+    "verdict": {
+      "type": "object",
+      "required": ["result"],
+      "properties": {
+        "result": { "enum": ["PROVEN", "IMPROVED", "NO REAL CHANGE", "WORSE", "BROKE SOMETHING", "NOT COMPARED"] },
+        "ref": { "type": "string" },
+        "comparedAtUsers": { "type": "integer" },
+        "beforeP95Ms": { "type": "number" },
+        "afterP95Ms": { "type": "number" },
+        "broke": { "type": "array", "items": { "type": "string" } },
+        "summary": { "type": "string" },
+        "lines": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "ai": {
+      "type": "object",
+      "properties": {
+        "model": { "type": "string" },
+        "tokensIn": { "type": "integer" },
+        "tokensOut": { "type": "integer" },
+        "costUsd": { "type": "number" }
+      }
+    }
+  }
+}

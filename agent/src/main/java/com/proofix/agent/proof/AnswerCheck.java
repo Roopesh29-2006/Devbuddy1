@@ -5,56 +5,181 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.math.BigDecimal;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HexFormat;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.TreeMap;
 import java.util.TreeSet;
 
 /**
  * Does the page still answer the same way? Before a copy's load test, DevBuddy sends the page's request
- * {@value #TIMES} times (the same body file) and records each answer's status class (2xx, 4xx, ...) and the
- * set of JSON field names, recursively ({@code order.total}, {@code lines[].price}); values are ignored and
- * never kept. "Same" means the same status classes and the same field names as "before". Loopback only
- * (the base URL passed the runner's loopback rule).
+ * {@value #TIMES} times (the same body file) and records, for each answer:
+ * <ul>
+ *   <li>its status class (2xx, 4xx, ...) and the set of JSON field names, recursively ({@code order.total},
+ *       {@code lines[].price});</li>
+ *   <li>a <b>fingerprint of the values</b>: per field path, a hash of the values in order and a hash of the
+ *       values sorted, and per array path the array lengths. Raw values are never kept, only SHA-256 hashes.</li>
+ * </ul>
+ * A field whose values differ between the {@value #TIMES} answers of one copy (an order id, a timestamp) is
+ * <b>volatile</b> and not compared; so are names in {@link #DEFAULT_IGNORED} and any listed in
+ * {@code DEVBUDDY_IGNORE_FIELDS} (comma separated, a last name like {@code orderId} or a path like
+ * {@code meta.at}).
+ * <p>
+ * "Same" means the same status classes, the same field names, the same array lengths, and the same values in the
+ * same order for every field that is stable in both copies. A faster fix that returns duplicate rows, drops rows,
+ * reorders them, or changes a total is therefore a change, and the proof says BROKE SOMETHING.
+ * Loopback only (the base URL passed the runner's loopback rule).
  */
 public final class AnswerCheck {
     private AnswerCheck() {}
 
     public static final int TIMES = 3;
     static final Duration TIMEOUT = Duration.ofSeconds(30);
+    /** How long a just started app gets to load its data, see {@link #settled}. */
+    public static final Duration SETTLE = Duration.ofSeconds(30);
+    static final Duration SETTLE_PAUSE = Duration.ofSeconds(1);
     static final int MAX_BODY = 1024 * 1024;
     static final int MAX_FIELDS = 2000;
     static final int MAX_NAMES_SHOWN = 5;
+    /** Last names never compared by value: they are expected to differ between runs. */
+    public static final Set<String> DEFAULT_IGNORED = Set.of("id", "createdAt", "updatedAt", "timestamp", "traceId", "requestId");
+    /** The environment variable with more field names or paths not to compare by value. */
+    public static final String IGNORE_ENV = "DEVBUDDY_IGNORE_FIELDS";
 
-    /** What the page answered: status classes ("2xx"), field names, whether every answer was JSON, and failures. */
-    public record Answers(TreeSet<String> statuses, TreeSet<String> fields, boolean json, int failed) {
+    /** One field path's values in one copy: hashes only, never values. */
+    public record Fingerprint(String ordered, String sorted) {}
+
+    /**
+     * What the page answered: status classes ("2xx"), field names, whether every answer was JSON, failures, the
+     * stable value fingerprints per field path, the array lengths per array path, and the volatile paths.
+     */
+    public record Answers(TreeSet<String> statuses, TreeSet<String> fields, boolean json, int failed,
+                          Map<String, Fingerprint> values, Map<String, String> lengths, TreeSet<String> volatileFields) {
+        public Answers {
+            values = Map.copyOf(values);
+            lengths = Map.copyOf(lengths);
+        }
+
+        /** Without a value fingerprint (older callers and tests): only status and field names are compared. */
+        public Answers(TreeSet<String> statuses, TreeSet<String> fields, boolean json, int failed) {
+            this(statuses, fields, json, failed, Map.of(), Map.of(), new TreeSet<>());
+        }
+
         public Map<String, Object> toJson() {
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("status", String.join(", ", statuses));
             m.put("fieldCount", fields.size());
+            m.put("valuesCompared", values.size());
+            if (!volatileFields.isEmpty()) m.put("volatileFieldCount", volatileFields.size());
             m.put("json", json);
             if (failed > 0) m.put("noAnswer", failed);
             return m;
         }
+
+        /** Every answer was a success or a redirect. */
+        public boolean working() {
+            return !statuses.isEmpty() && Set.of("2xx", "3xx").containsAll(statuses);
+        }
+
+        /** The request itself is wrong (body, login, id) or nobody answers: its times would say nothing about the page. */
+        public boolean rejected() {
+            return !statuses.isEmpty() && Set.of("4xx", "no answer").containsAll(statuses);
+        }
+
+        /** One hash of everything compared: lets two runs be matched without keeping any value. */
+        public String baselineHash() {
+            StringBuilder sb = new StringBuilder(String.join(",", statuses)).append('|').append(String.join(",", fields));
+            new TreeMap<>(lengths).forEach((k, v) -> sb.append('|').append(k).append('#').append(v));
+            new TreeMap<>(values).forEach((k, v) -> sb.append('|').append(k).append('=').append(v.ordered()));
+            return sha(sb.toString()).substring(0, 16);
+        }
     }
 
     /** Before vs after. */
-    public record Diff(boolean same, String line, List<String> missing, List<String> added) {}
+    public record Diff(boolean same, String line, List<String> missing, List<String> added,
+                       List<String> rowCountChanged, List<String> orderChanged, List<String> valuesChanged) {
+        public Diff {
+            missing = List.copyOf(missing);
+            added = List.copyOf(added);
+            rowCountChanged = List.copyOf(rowCountChanged);
+            orderChanged = List.copyOf(orderChanged);
+            valuesChanged = List.copyOf(valuesChanged);
+        }
+
+        public Diff(boolean same, String line, List<String> missing, List<String> added) {
+            this(same, line, missing, added, List.of(), List.of(), List.of());
+        }
+
+        public Map<String, Object> toJson() {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("same", same);
+            m.put("summary", line);
+            if (!missing.isEmpty()) m.put("missingFields", missing);
+            if (!added.isEmpty()) m.put("newFields", added);
+            if (!rowCountChanged.isEmpty()) m.put("rowCountChanged", rowCountChanged);
+            if (!orderChanged.isEmpty()) m.put("orderChanged", orderChanged);
+            if (!valuesChanged.isEmpty()) m.put("valuesChanged", valuesChanged);
+            return m;
+        }
+    }
 
     public static Answers check(String baseUrl, String method, String path, byte[] body) {
+        return check(baseUrl, method, path, body, ignoredFromEnv(System.getenv()));
+    }
+
+    /**
+     * The answers of an app that has just started. Many apps answer their health page before their data is loaded,
+     * and answers taken then would make every later answer look like a change. So this waits, at most
+     * {@code maxWait}, until the page answers without an error and twice the same.
+     */
+    public static Answers settled(String baseUrl, String method, String path, byte[] body, Set<String> ignored, Duration maxWait) {
+        long until = System.nanoTime() + maxWait.toNanos();
+        Answers last = check(baseUrl, method, path, body, ignored);
+        while (System.nanoTime() < until) {
+            try {
+                Thread.sleep(SETTLE_PAUSE.toMillis());
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return last;
+            }
+            Answers next = check(baseUrl, method, path, body, ignored);
+            if (next.working() && compare(last, next).same()) return next;
+            last = next;
+        }
+        return last;
+    }
+
+    /** The extra names or paths in {@value #IGNORE_ENV}, if any. */
+    public static Set<String> ignoredFromEnv(Map<String, String> env) {
+        String v = env == null ? null : env.get(IGNORE_ENV);
+        if (v == null || v.isBlank()) return Set.of();
+        TreeSet<String> s = new TreeSet<>();
+        for (String p : v.split(",")) if (!p.isBlank()) s.add(p.strip());
+        return s;
+    }
+
+    public static Answers check(String baseUrl, String method, String path, byte[] body, Set<String> ignored) {
         HttpClient http = HttpClient.newBuilder().connectTimeout(TIMEOUT).followRedirects(HttpClient.Redirect.NEVER).build();
         TreeSet<String> statuses = new TreeSet<>();
         TreeSet<String> fields = new TreeSet<>();
         boolean json = true;
         int failed = 0;
         ObjectMapper om = new ObjectMapper();
+        List<Shape> shapes = new ArrayList<>();
         for (int i = 0; i < TIMES; i++) {
             HttpRequest.Builder b = HttpRequest.newBuilder(URI.create(baseUrl.replaceAll("/+$", "") + path)).timeout(TIMEOUT);
             if (body != null && !method.equals("GET")) {
@@ -71,7 +196,9 @@ public final class AnswerCheck {
                 }
                 if (bytes.length == 0) continue;
                 try {
-                    names(om.readTree(bytes), "", fields);
+                    JsonNode tree = om.readTree(bytes);
+                    names(tree, "", fields);
+                    shapes.add(shape(tree));
                 } catch (IOException notJson) {
                     json = false;
                 }
@@ -85,7 +212,104 @@ public final class AnswerCheck {
                 break;
             }
         }
-        return new Answers(statuses, fields, json, failed);
+        return summarize(statuses, fields, json, failed, shapes, ignored);
+    }
+
+    /** The values and array lengths of one answer, per path, as hashes in document order. */
+    record Shape(Map<String, List<String>> leaves, Map<String, List<Integer>> lengths) {}
+
+    static Shape shape(JsonNode tree) {
+        Map<String, List<String>> leaves = new TreeMap<>();
+        Map<String, List<Integer>> lengths = new TreeMap<>();
+        walk(tree, "", leaves, lengths);
+        return new Shape(leaves, lengths);
+    }
+
+    private static void walk(JsonNode n, String prefix, Map<String, List<String>> leaves, Map<String, List<Integer>> lengths) {
+        if (leaves.size() + lengths.size() >= MAX_FIELDS) return;
+        if (n.isObject()) {
+            for (Iterator<Map.Entry<String, JsonNode>> it = n.fields(); it.hasNext(); ) {
+                Map.Entry<String, JsonNode> e = it.next();
+                walk(e.getValue(), prefix.isEmpty() ? e.getKey() : prefix + "." + e.getKey(), leaves, lengths);
+            }
+        } else if (n.isArray()) {
+            lengths.computeIfAbsent(prefix.isEmpty() ? "[]" : prefix, k -> new ArrayList<>()).add(n.size());
+            for (JsonNode x : n) walk(x, prefix + "[]", leaves, lengths);
+        } else {
+            leaves.computeIfAbsent(prefix.isEmpty() ? "$" : prefix, k -> new ArrayList<>()).add(sha(canonical(n)));
+        }
+    }
+
+    /** A leaf's text with numbers normalised (12, 12.0 and 1.2E1 are the same value). */
+    static String canonical(JsonNode n) {
+        if (n.isNumber()) {
+            BigDecimal d = n.decimalValue().stripTrailingZeros();
+            return "n:" + (d.signum() == 0 ? "0" : d.toPlainString());
+        }
+        if (n.isNull()) return "null";
+        if (n.isBoolean()) return "b:" + n.asBoolean();
+        return "s:" + n.asText();
+    }
+
+    /** Folds the answers into one {@link Answers}: paths that differ between the answers are volatile. */
+    static Answers summarize(TreeSet<String> statuses, TreeSet<String> fields, boolean json, int failed, List<Shape> shapes,
+                             Set<String> ignored) {
+        Map<String, Fingerprint> values = new TreeMap<>();
+        Map<String, String> lengths = new TreeMap<>();
+        TreeSet<String> vol = new TreeSet<>();
+        if (!shapes.isEmpty()) {
+            TreeSet<String> leafPaths = new TreeSet<>();
+            TreeSet<String> arrayPaths = new TreeSet<>();
+            for (Shape s : shapes) {
+                leafPaths.addAll(s.leaves().keySet());
+                arrayPaths.addAll(s.lengths().keySet());
+            }
+            for (String p : leafPaths) {
+                if (ignoredPath(p, ignored)) {
+                    vol.add(p);
+                    continue;
+                }
+                Fingerprint first = null;
+                boolean stable = true;
+                for (Shape s : shapes) {
+                    Fingerprint f = fingerprint(s.leaves().get(p));
+                    if (first == null) first = f;
+                    else if (!first.equals(f)) stable = false;
+                }
+                if (stable) values.put(p, first);
+                else vol.add(p);
+            }
+            for (String p : arrayPaths) {
+                String first = null;
+                boolean stable = true;
+                for (Shape s : shapes) {
+                    List<Integer> l = s.lengths().get(p);
+                    String v = l == null ? "-" : l.toString();
+                    if (first == null) first = v;
+                    else if (!first.equals(v)) stable = false;
+                }
+                if (stable) lengths.put(p, first);
+                else vol.add(p + " (length)");
+            }
+        }
+        return new Answers(statuses, fields, json, failed, values, lengths, vol);
+    }
+
+    private static Fingerprint fingerprint(List<String> hashes) {
+        if (hashes == null) return new Fingerprint("-", "-");
+        String ordered = sha(String.join(",", hashes));
+        String[] s = hashes.toArray(new String[0]);
+        Arrays.sort(s);
+        return new Fingerprint(ordered, sha(String.join(",", s)));
+    }
+
+    /** True when the path's last name, or the path itself, is not to be compared by value. */
+    static boolean ignoredPath(String path, Set<String> ignored) {
+        String clean = path.replace("[]", "");
+        String last = clean.contains(".") ? clean.substring(clean.lastIndexOf('.') + 1) : clean;
+        if (DEFAULT_IGNORED.contains(last)) return true;
+        if (last.endsWith("Id") || last.endsWith("_id")) return true;
+        return ignored != null && (ignored.contains(last) || ignored.contains(path) || ignored.contains(clean));
     }
 
     /** Every field name under {@code n}, as paths; arrays as "[]". Values are ignored. */
@@ -109,16 +333,56 @@ public final class AnswerCheck {
         List<String> added = new ArrayList<>(after.fields());
         added.removeAll(before.fields());
         boolean statusSame = before.statuses().equals(after.statuses());
-        if (statusSame && missing.isEmpty() && added.isEmpty()) return new Diff(true, "same status and fields", missing, added);
+
+        List<String> rows = new ArrayList<>();
+        for (Map.Entry<String, String> e : before.lengths().entrySet()) {
+            String a = after.lengths().get(e.getKey());
+            if (a != null && !a.equals(e.getValue())) rows.add(e.getKey() + " " + e.getValue() + " -> " + a);
+        }
+        List<String> order = new ArrayList<>();
+        List<String> vals = new ArrayList<>();
+        for (Map.Entry<String, Fingerprint> e : before.values().entrySet()) {
+            String p = e.getKey();
+            if (after.volatileFields().contains(p)) continue;
+            Fingerprint a = after.values().get(p);
+            if (a == null || a.ordered().equals(e.getValue().ordered())) continue;
+            if (a.sorted().equals(e.getValue().sorted())) order.add(p);
+            else if (!rowsExplain(p, rows)) vals.add(p);
+        }
+
+        if (statusSame && missing.isEmpty() && added.isEmpty() && rows.isEmpty() && order.isEmpty() && vals.isEmpty()) {
+            boolean valuesChecked = !before.values().isEmpty() || !before.lengths().isEmpty();
+            return new Diff(true, valuesChecked ? "same status, fields and values" : "same status and fields", missing, added);
+        }
         List<String> parts = new ArrayList<>();
         if (!statusSame) parts.add("status " + String.join("/", before.statuses()) + " -> " + String.join("/", after.statuses()));
         if (!missing.isEmpty()) parts.add("missing fields: " + shown(missing));
         if (!added.isEmpty()) parts.add("new fields: " + shown(added));
-        return new Diff(false, "changed: " + String.join("; ", parts), missing, added);
+        if (!rows.isEmpty()) parts.add("row count changed: " + shown(rows));
+        if (!order.isEmpty()) parts.add("order changed: " + shown(order));
+        if (!vals.isEmpty()) parts.add("values changed: " + shown(vals));
+        return new Diff(false, "changed: " + String.join("; ", parts), missing, added, rows, order, vals);
+    }
+
+    /** A value list under an array whose length changed is already reported as a row count change. */
+    private static boolean rowsExplain(String path, List<String> rows) {
+        for (String r : rows) {
+            String arr = r.substring(0, r.indexOf(' '));
+            if (path.startsWith(arr + "[]")) return true;
+        }
+        return false;
     }
 
     private static String shown(List<String> names) {
         List<String> s = names.subList(0, Math.min(MAX_NAMES_SHOWN, names.size()));
         return String.join(", ", s) + (names.size() > MAX_NAMES_SHOWN ? " and " + (names.size() - MAX_NAMES_SHOWN) + " more" : "");
+    }
+
+    static String sha(String s) {
+        try {
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(s.getBytes(StandardCharsets.UTF_8)));
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
     }
 }
