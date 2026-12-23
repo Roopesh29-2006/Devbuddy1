@@ -11,7 +11,7 @@ import java.util.List;
 @JsonPropertyOrder({
         "language", "framework", "runtime", "rootPath", "role",
         "defaultPort", "healthPath", "installCommand", "startCommand",
-        "startCommandDisplay", "evidence"
+        "startCommandDisplay", "evidence", "database", "testCommand"
 })
 public record PolyglotStack(
         String language,
@@ -24,7 +24,17 @@ public record PolyglotStack(
         List<String> installCommand,
         List<String> startCommand,
         String startCommandDisplay,
-        List<String> evidence) {
+        List<String> evidence,
+        DatabaseUse database,
+        String testCommand) {
+
+    /** A stack whose database and test command are not looked for. */
+    public PolyglotStack(String language, String framework, String runtime, String rootPath, String role, int defaultPort,
+                         String healthPath, List<String> installCommand, List<String> startCommand,
+                         String startCommandDisplay, List<String> evidence) {
+        this(language, framework, runtime, rootPath, role, defaultPort, healthPath, installCommand, startCommand,
+                startCommandDisplay, evidence, DatabaseUse.NONE, "");
+    }
 
     public PolyglotStack {
         language = language == null || language.isBlank() ? "generic" : language;
@@ -38,5 +48,7 @@ public record PolyglotStack(
         startCommand = startCommand == null ? List.of() : List.copyOf(startCommand);
         startCommandDisplay = startCommandDisplay == null ? String.join(" ", startCommand) : startCommandDisplay;
         evidence = evidence == null ? List.of() : List.copyOf(evidence);
+        database = database == null ? DatabaseUse.NONE : database;
+        testCommand = testCommand == null ? "" : testCommand;
     }
 }

@@ -195,7 +195,9 @@ public final class PolyglotEndpointScanner {
 
             if (isDjangoUrls) {
                 Matcher dm = DJANGO_PATH.matcher(line);
-                if (dm.find()) {
+                // include(...) only mounts more pages, and the admin site is not the app's own page
+                while (dm.find()) {
+                    if (dm.group(2).equals("include") || dm.group(2).startsWith("admin.site")) continue;
                     String raw = dm.group(1).replace("^", "").replace("$", "");
                     String path = raw.isEmpty() ? "/" : "/" + raw;
                     add(found, new PolyglotEndpoint("GET", path, rel, i + 1, "django", dm.group(2)));
