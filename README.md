@@ -101,6 +101,10 @@ Proof: fix/batch-cart-items	1082 → 142 ms (−87%), tests 4/4, same answers	PR
 
 Setup: one laptop; demo shop (Spring Boot + PostgreSQL in Docker); POST /checkout; 10/25/50/100 virtual users, 20 s each. Runs of the same code vary by about 10–15% on one machine (and more when the laptop is busy), so DevBuddy only calls a change real at 20% or more, and always measures before and after back to back.
 
+Backlog
+
+- MANY_DB_CALLS counts database calls only, so many different queries look like an N+1 too. It could compare a hash of the normalized query shape to tell repeated queries from different ones.
+
 Test any Spring app (devbuddy.yml)
 
 "Can my app handle 10,000 users?" without the AI, deterministic, on any Spring Boot app (Maven or Gradle):
