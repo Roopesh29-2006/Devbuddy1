@@ -46,27 +46,25 @@ export function capFormattedPacket(
         ].join("\n");
 
   const blocks = result.items.map(formatItemBlock);
-  const keptBlocks: string[] = [];
-
-  for (let i = 0; i < blocks.length; i++) {
-    const omittedIds = result.items.slice(i + 1).map((item) => item.symbolId);
-    const footer =
-      omittedIds.length > 0
-        ? buildOmittedFooter(i + 1, result.items.length, maxChars, omittedIds)
-        : "";
-    const candidateParts = [header, ...keptBlocks, blocks[i]];
-    if (footer) candidateParts.push(footer);
-    const candidate = candidateParts.join("\n\n");
-
-    if (candidate.length <= maxChars) {
-      keptBlocks.push(blocks[i]);
-    } else {
-      break;
+  let kept = new Set<number>();
+  const render = (indexes: Set<number>): string => {
+    const omittedIds = result.items.filter((_, i) => !indexes.has(i)).map((item) => item.symbolId);
+    const parts = [header, ...blocks.filter((_, i) => indexes.has(i))];
+    if (omittedIds.length > 0) {
+      parts.push(buildOmittedFooter(indexes.size, result.items.length, maxChars, omittedIds));
     }
+    return parts.join("\n\n");
+  };
+
+  // A piece that is too long is left out on its own; shorter ones after it still go in.
+  for (let i = 0; i < blocks.length; i++) {
+    const next = new Set(kept).add(i);
+    if (render(next).length <= maxChars) kept = next;
+    else if (i === 0) break;
   }
 
   // Always retain at least the top-ranked symbol (clipped cleanly if oversized)
-  if (keptBlocks.length === 0) {
+  if (kept.size === 0) {
     const omittedIds = result.items.slice(1).map((item) => item.symbolId);
     const footer =
       omittedIds.length > 0
@@ -84,19 +82,5 @@ export function capFormattedPacket(
       : [header, clippedFirst].join("\n\n");
   }
 
-  const omittedIds = result.items
-    .slice(keptBlocks.length)
-    .map((item) => item.symbolId);
-
-  if (omittedIds.length === 0) {
-    return [header, ...keptBlocks].join("\n\n");
-  }
-
-  const footer = buildOmittedFooter(
-    keptBlocks.length,
-    result.items.length,
-    maxChars,
-    omittedIds
-  );
-  return [header, ...keptBlocks, footer].join("\n\n");
+  return render(kept);
 }

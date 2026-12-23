@@ -260,6 +260,7 @@ export class ContextCompiler {
       maxSymbols: request.maxSymbols,
       maxPerFile: request.maxPerFile,
       focusFiles: request.focusFiles,
+      focusSymbols: request.focusSymbols,
       excludeSymbols: request.excludeSymbols,
     });
   }

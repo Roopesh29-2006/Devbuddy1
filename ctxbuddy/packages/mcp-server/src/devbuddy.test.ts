@@ -84,8 +84,17 @@ describe("approval", () => {
       const now = new Date("2026-12-17T10:00:00Z");
       await writeApproval(dir, ["POST /checkout"], 2, now);
       assert.equal(await checkApproval(dir, ["POST /checkout"], now), null);
-      assert.match((await checkApproval(dir, ["GET /cart"], now))!, /not in the approved/);
-      assert.match((await checkApproval(dir, ["POST /checkout"], new Date("2026-12-17T13:00:00Z")))!, /expired/);
+      const later = new Date("2026-12-17T13:00:00Z");
+      const both = /approve --repo ".+" --endpoint "POST \/checkout" --endpoint "GET \/cart" --hours 8/;
+      const outside = (await checkApproval(dir, ["GET /cart"], now))!;
+      assert.match(outside, /not in the approved/);
+      assert.match(outside, both);
+      const expired = (await checkApproval(dir, ["POST /checkout"], later))!;
+      assert.match(expired, /expired/);
+      assert.match(expired, /approve --repo ".+" --endpoint "POST \/checkout" --hours 8/);
+      assert.match((await checkApproval(dir, ["GET /cart"], later))!, both);
+      await writeApproval(dir, ["*"], 2, now);
+      assert.match((await checkApproval(dir, ["GET /cart"], later))!, /--endpoint "\*" --hours 8/);
     });
   });
 

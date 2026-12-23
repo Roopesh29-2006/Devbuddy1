@@ -258,5 +258,14 @@ describe("ctx-compile init MCP auto-installer", () => {
       capped.includes("src/mod_3.ts::fn_3:1"),
       "Omitted symbolId must be listed in footer"
     );
+
+    // One long piece in the middle must not keep the short ones after it out.
+    const long = { ...items[1], content: `export function fn_1() {\n  return "${"y".repeat(5000)}";\n}` };
+    const short = { ...items[2], content: "export function fn_2() {}" };
+    const mixed = capFormattedPacket({ ...fakeResult, items: [items[0], long, short] }, 1500);
+    assert.ok(mixed.length <= 1500);
+    assert.ok(mixed.includes("export function fn_2() {}"), "the short piece still fits");
+    assert.ok(!mixed.includes("yyyy"));
+    assert.match(mixed, /kept 2\/3 symbols[\s\S]*src\/mod_1\.ts::fn_1:1$/);
   });
 });

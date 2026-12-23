@@ -14,6 +14,13 @@ export const DEFAULT_MIN_RELEVANCE_SCORE = 0.12;
 export const DEFAULT_MAX_SYMBOLS = 24;
 export const DEFAULT_MAX_PER_FILE = 4;
 
+/** Links below this are guesses from a common name (`text`, `json`), not a call that was resolved. */
+const CERTAIN_LINK = 0.95;
+/** About what the line above a symbol costs. */
+const HEADER_TOKENS = 25;
+/** Share of the budget that the functions called by the best match may take in full. */
+const CALLEE_SHARE = 0.5;
+
 export interface PackOptions {
   task: string;
   tokenBudget: number;
@@ -24,7 +31,49 @@ export interface PackOptions {
   maxSymbols?: number;
   maxPerFile?: number;
   focusFiles?: string[];
+  focusSymbols?: string[];
   excludeSymbols?: string[];
+}
+
+/** Most symbols that count as named by the request: a common method name can match many. */
+const MAX_NAMED = 8;
+
+/**
+ * The symbols the request names: focus symbols, `camelCase`, `snake_case` or `Class.method` words in
+ * the task, and pages like `GET /api/orders`. A plain word (`read`, `orders`) is not a name.
+ */
+function namedSymbols(sorted: SymbolNode[], task: string, focusSymbols: string[] = []): Set<string> {
+  const focus = new Set(focusSymbols.map((s) => s.toLowerCase()));
+  const words = new Set(
+    (task.match(/[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*/g) ?? []).filter((w) => /[a-z\d][A-Z]|_|\./.test(w))
+  );
+  const pages = new Set((task.match(/\b(?:GET|POST|PUT|PATCH|DELETE)\s+\/[^\s,;)"'`]*/g) ?? []).map((p) => p.replace(/[.:?!]+$/, "")));
+  const named = sorted.filter(
+    (s) =>
+      focus.has(s.name.toLowerCase()) ||
+      focus.has(s.qualifiedName.toLowerCase()) ||
+      words.has(s.name) ||
+      words.has(s.qualifiedName) ||
+      pages.has(s.name)
+  );
+  return new Set(named.slice(0, MAX_NAMED).map((s) => s.id));
+}
+
+function calledBy(graph: CodeGraph, sym: SymbolNode): Set<string> {
+  const calls = (graph.outgoing.get(sym.id) ?? []).filter(
+    (e) => (e.kind === "calls" || e.kind === "calls_endpoint") && e.weight >= CERTAIN_LINK
+  );
+  return new Set(calls.map((e) => e.to));
+}
+
+/**
+ * The best match, then what the task names, then what the best match calls, then the rest, each in
+ * ranking order. What it calls is on the path the task asks about, so the budget may not go to a
+ * shared helper or to code that only looks similar first.
+ */
+function packingOrder(sorted: SymbolNode[], named: Set<string>, callees: Set<string>): SymbolNode[] {
+  const place = (s: SymbolNode) => (s === sorted[0] ? 0 : named.has(s.id) ? 1 : callees.has(s.id) ? 2 : 3);
+  return [...sorted].sort((a, b) => place(a) - place(b));
 }
 
 export function packContext(
@@ -90,6 +139,15 @@ export function packContext(
     }
   }
 
+  const hasMatch = sorted.length > 0 && (blendedScores.get(sorted[0].id) ?? 0) > 0;
+  const bestCallees = hasMatch ? calledBy(graph, sorted[0]) : new Set<string>();
+  const named = namedSymbols(sorted, task, options.focusSymbols);
+  const ordered = packingOrder(sorted, named, bestCallees);
+  let calleeBudget = tokenBudget * CALLEE_SHARE;
+  // Room for the signature of each named symbol still to come: one long function may not push the
+  // others the task names out of the packet.
+  const waiting = new Map(ordered.filter((s) => named.has(s.id)).map((s) => [s.id, s.tokensSig + HEADER_TOKENS]));
+
   const items: CompiledItem[] = [];
   const selectedIds = new Set<string>();
   const touchedFiles = new Set<string>();
@@ -101,10 +159,14 @@ export function packContext(
   let tier2Count = 0;
   let tier3Count = 0;
 
-  for (let i = 0; i < sorted.length; i++) {
+  for (let i = 0; i < ordered.length; i++) {
     if (items.length >= maxSymbols) break;
 
-    const sym = sorted[i];
+    const sym = ordered[i];
+    const isCallee = bestCallees.has(sym.id);
+    // Asked for by name, or called by the best match: only the budget may leave it out.
+    const isWanted = isCallee || named.has(sym.id);
+    waiting.delete(sym.id);
     if (
       excluded.has(sym.id) ||
       excluded.has(sym.qualifiedName) ||
@@ -117,7 +179,7 @@ export function packContext(
       continue;
     }
     const rawScore = blendedScores.get(sym.id) ?? 0;
-    if (rawScore <= 0 && items.length >= 3) break;
+    if (rawScore <= 0 && items.length >= 3 && !isWanted) break;
 
     const normScore =
       maxBlended > 0 ? Number((rawScore / maxBlended).toFixed(3)) : 0;
@@ -136,11 +198,16 @@ export function packContext(
 
     // Per-file diversity cap so one service file cannot flood 19/24 slots
     const currentFileCount = fileCounts.get(sym.filePath) ?? 0;
-    if (!isFocusedFile && items.length >= 3 && currentFileCount >= maxPerFile) {
+    if (
+      !isFocusedFile &&
+      !isWanted &&
+      items.length >= 3 &&
+      currentFileCount >= maxPerFile
+    ) {
       continue;
     }
 
-    if (items.length >= 3) {
+    if (items.length >= 3 && !isWanted) {
       if (normScore < neighborFloor) break;
       const isDirectOrLinked =
         reason === "direct-seed-match" ||
@@ -152,17 +219,21 @@ export function packContext(
     }
 
     const memberAlreadySent = items.some((it) => contains(sym, it));
+    const isTypeOnly =
+      sym.kind === "interface" || sym.kind === "type" || sym.kind === "enum";
     const desiredTier = memberAlreadySent
       ? 2
-      : chooseDesiredTier(sym, i, topSeedIds, normScore);
+      : isCallee && !isTypeOnly
+        ? sym.tokensFull <= calleeBudget
+          ? 1
+          : 2
+        : chooseDesiredTier(sym, i, topSeedIds, normScore);
     const headerTokens = countTokens(
       `${itemHeader({ ...sym, name: sym.qualifiedName, tier: desiredTier })}\n\n`
     );
-    const chosen = fitWithinBudget(
-      sym,
-      desiredTier,
-      tokenBudget - usedTokens - headerTokens
-    );
+    const kept = [...waiting.values()].reduce((sum, tokens) => sum + tokens, 0);
+    const left = tokenBudget - usedTokens - headerTokens;
+    const chosen = fitWithinBudget(sym, desiredTier, left - kept) ?? fitWithinBudget(sym, desiredTier, left);
 
     if (!chosen) continue;
 
@@ -183,7 +254,8 @@ export function packContext(
 
     selectedIds.add(sym.id);
     touchedFiles.add(sym.filePath);
-    fileCounts.set(sym.filePath, currentFileCount + 1);
+    if (isCallee) calleeBudget -= chosen.tokens;
+    else fileCounts.set(sym.filePath, currentFileCount + 1);
     usedTokens += chosen.tokens + headerTokens;
 
     if (chosen.tier === 1) tier1Count++;

@@ -201,7 +201,7 @@ Costs from Claude Code's logs use API list prices, like `report`; a `+` means th
 | Tool | What it does |
 |---|---|
 | `diagnose` | Loads the pages in `devbuddy.yml` and reports p95 per level. On Node, and on Python 3.12+ with Flask, Starlette or FastAPI, it then repeats a few requests with timing on and names the slow function and line. For other stacks it reads the code and says the cause was not measured. |
-| `prove_fix` | Needs only the project, the endpoint and the branch with the fix, all committed. It starts both versions in separate copies, compares load results, answers and tests, and code gives the verdict: `PROVEN`, `IMPROVED`, `NO REAL CHANGE`, `WORSE` or `BROKE SOMETHING`. |
+| `prove_fix` | Needs only the project, the endpoint and the branch with the fix, all committed. "Before" is the open commit; when the fix branch itself is open, it is the commit where that branch left `main`. It starts both versions in separate copies, compares load results, answers and tests, and code gives the verdict: `PROVEN`, `IMPROVED`, `NO REAL CHANGE`, `WORSE` or `BROKE SOMETHING`. |
 | `job_status` | Waits for a run and returns the result. |
 
 You can also compile context directly from the CLI:

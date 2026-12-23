@@ -119,7 +119,7 @@ export async function runDoctor(repo: string, options: { home?: string } = {}): 
     }
   }
   const refusal = await checkApproval(root, ["*"]);
-  add("Approval", !refusal, refusal ? "none for load tests" : "load tests allowed", cliCommand(`approve --repo "${root}" --endpoint "*" --hours 8`), "warn");
+  add("Approval", !refusal, refusal ? (/ expired at /.test(refusal) ? "expired" : "none for load tests") : "load tests allowed", cliCommand(`approve --repo "${root}" --endpoint "*" --hours 8`), "warn");
   const dirty = uncommitted(root);
   add("Git", !dirty, dirty ?? "clean", undefined, "warn");
   return checks;
