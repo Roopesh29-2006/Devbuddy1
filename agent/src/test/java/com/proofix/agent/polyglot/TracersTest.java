@@ -121,7 +121,8 @@ class TracersTest {
         Tracers.Setup s = tracers().prepare(Tracers.NODE, List.of("npm", "start"), null, Map.of("NODE_OPTIONS", "--max-old-space-size=512"),
                 says(true), x -> { });
         assertTrue(s.on(), s.why());
-        assertTrue(asked.get(0).contains("Node 22? 214 packages from registry.npmjs.org"), asked.get(0));
+        assertTrue(asked.get(0).contains("instrumentation-express 0.71.1") && asked.get(0).contains("instrumentation-pg 0.76.0") && asked.get(0).contains("mysql2"), asked.get(0));
+        assertTrue(asked.get(0).contains("Node 22? 41 packages from registry.npmjs.org"), asked.get(0));
         assertTrue(ran.get(1).containsAll(List.of("ci", "--ignore-scripts")), ran.get(1).toString());
         String o = s.env().get("NODE_OPTIONS");
         assertTrue(o.startsWith("--max-old-space-size=512 --require \"") && o.endsWith("/register.cjs\"") && !o.contains("\\"), o);

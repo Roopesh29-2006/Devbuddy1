@@ -85,12 +85,164 @@ function usesImport() {
   }
 }
 
+/** Traces the first 20 requests of every page after DevBuddy says a check begins, then the normal share. */
+class FirstThenShare {
+  constructor(share) {
+    this.share = share;
+    this.seen = null; // until the first check begins: the normal share only
+    this.round = 0;
+    this.looked = 0;
+  }
+
+  shouldSample(context, traceId, name, kind, attributes, links) {
+    const path = attributes["url.path"] || attributes["http.target"];
+    if (kind === 1 && path && this.isFirst((attributes["http.request.method"] || attributes["http.method"]) + " " + path.split("?")[0])) {
+      return { decision: 2 }; // record and sample
+    }
+    return this.share.shouldSample(context, traceId, name, kind, attributes, links);
+  }
+
+  isFirst(page) {
+    const now = Date.now();
+    if (now - this.looked >= 100) {
+      this.looked = now;
+      const s = fs.statSync(env.DEVBUDDY_TRACE_ROUND, { throwIfNoEntry: false });
+      if (s && s.mtimeMs !== this.round) {
+        this.round = s.mtimeMs;
+        this.seen = new Map();
+      }
+    }
+    if (!this.seen) return false;
+    const n = this.seen.get(page) || 0;
+    if (n >= 20 || (n === 0 && this.seen.size >= 1000)) return false;
+    this.seen.set(page, n + 1);
+    return true;
+  }
+
+  toString() { return "FirstThenShare"; }
+}
+
+/** Notes which router is mounted where while the app builds itself, and writes the full page list for DevBuddy. */
+function listPages(lib) {
+  const apps = [];
+  const mounted = new Set();
+  const parts = new WeakMap(); // router or app -> what was added to it, in order
+  let timer = null;
+
+  const add = (to, part) => {
+    if (!parts.has(to)) parts.set(to, []);
+    parts.get(to).push(part);
+    clearTimeout(timer);
+    timer = setTimeout(write, 100);
+    timer.unref();
+  };
+  const strings = p => (Array.isArray(p) ? p : [p]).filter(x => typeof x === "string");
+  const routerOf = app => {
+    if (app._router) return app._router;
+    try {
+      return app.router; // Express 5; Express 4 refuses this
+    } catch (e) {
+      return null;
+    }
+  };
+
+  function walk(router, prefix, out, depth) {
+    if (!router || depth > 20) return;
+    for (const part of parts.get(router) || []) {
+      const paths = strings(part.path);
+      if (part.route && paths.length === 0) out.leftOut++; // a regular expression
+      for (const p of paths) {
+        const here = p === "/" ? prefix : prefix + p;
+        if (part.route) {
+          const m = part.route.methods || {};
+          const methods = m._all ? ["GET", "POST", "PUT", "PATCH", "DELETE"] : Object.keys(m).map(x => x.toUpperCase());
+          const last = (part.route.stack || []).slice(-1)[0];
+          const name = last && last.name && !last.name.startsWith("<") ? last.name : "";
+          out.pages.push({ methods: methods, path: here.replace(/\/{2,}/g, "/") || "/", name: name });
+        } else {
+          walk(part.app ? routerOf(part.app) : part.router, here, out, depth + 1);
+          if (part.app) walk(part.app, here, out, depth + 1);
+        }
+      }
+    }
+  }
+
+  function write() {
+    try {
+      const out = { pages: [], leftOut: 0 };
+      for (const app of apps) {
+        if (mounted.has(app)) continue;
+        walk(routerOf(app), "", out, 0);
+        walk(app, "", out, 0); // apps mounted in this app
+      }
+      fs.writeFileSync(env.DEVBUDDY_TRACE_PAGES + ".tmp", JSON.stringify(out));
+      fs.renameSync(env.DEVBUDDY_TRACE_PAGES + ".tmp", env.DEVBUDDY_TRACE_PAGES);
+    } catch (e) {
+      note("failed pages");
+    }
+  }
+
+  const wrap = (on, name, after) => {
+    const original = on[name];
+    on[name] = function () {
+      const result = original.apply(this, arguments);
+      try {
+        after(this, Array.from(arguments), result);
+      } catch (e) {
+        // the page list is then incomplete; the app is not disturbed
+      }
+      return result;
+    };
+  };
+  const split = args => {
+    const first = [args[0]].flat(Infinity)[0];
+    const path = typeof first === "function" ? "/" : args.shift();
+    return { path: path, added: args.flat(Infinity) };
+  };
+  const isApp = f => typeof f === "function" && typeof f.handle === "function" && typeof f.set === "function";
+
+  function watch(express) {
+    const router = typeof (express.Router.prototype || {}).route === "function" ? express.Router.prototype : express.Router;
+    wrap(router, "route", (self, args, route) => add(self, { path: args[0], route: route }));
+    wrap(router, "use", (self, args) => {
+      const s = split(args);
+      for (const f of s.added) if (f && parts.has(f) || f && f.stack && f.handle) add(self, { path: s.path, router: f });
+    });
+    wrap(express.application, "use", (self, args) => {
+      const s = split(args);
+      for (const f of s.added) {
+        if (isApp(f)) {
+          mounted.add(f);
+          add(self, { path: s.path, app: f });
+        }
+      }
+    });
+    wrap(express.application, "init", self => apps.push(self));
+  }
+
+  class PageList extends lib.InstrumentationBase {
+    constructor() { super("devbuddy-pages", "1.0.0", {}); }
+
+    init() {
+      return new lib.InstrumentationNodeModuleDefinition("express", [">=4.0.0 <6"], m => {
+        try {
+          watch(m[Symbol.toStringTag] === "Module" ? m.default : m);
+        } catch (e) {
+          note("failed pages");
+        }
+        return m;
+      });
+    }
+  }
+  return new PageList();
+}
+
 function start() {
   if (tracesItself()) return note("own");
   const { NodeTracerProvider, BatchSpanProcessor, ParentBasedSampler, TraceIdRatioBasedSampler } = require("@opentelemetry/sdk-trace-node");
-  const { registerInstrumentations } = require("@opentelemetry/instrumentation");
+  const lib = require("@opentelemetry/instrumentation");
   const provider = new NodeTracerProvider({
-    sampler: new ParentBasedSampler({ root: new TraceIdRatioBasedSampler(Number(env.DEVBUDDY_TRACE_SAMPLE)) }),
+    sampler: new ParentBasedSampler({ root: new FirstThenShare(new TraceIdRatioBasedSampler(Number(env.DEVBUDDY_TRACE_SAMPLE))) }),
     spanProcessors: [new BatchSpanProcessor(new FileExporter(), {
       maxQueueSize: 200000, scheduledDelayMillis: 500, maxExportBatchSize: 4096,
     })],
@@ -104,13 +256,12 @@ function start() {
       return [];
     }
   };
-  registerInstrumentations({
+  lib.registerInstrumentations({
     tracerProvider: provider,
     instrumentations: [].concat(
+      listPages(lib),
       load("http", "HttpInstrumentation"),
       load("express", "ExpressInstrumentation", { ignoreLayersType: ["middleware", "router", "request_handler"] }),
-      load("koa", "KoaInstrumentation"),
-      load("undici", "UndiciInstrumentation"),
       load("pg", "PgInstrumentation"),
       load("mysql", "MySQLInstrumentation"),
       load("mysql2", "MySQL2Instrumentation"),

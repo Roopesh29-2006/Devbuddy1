@@ -35,19 +35,19 @@ public final class TracedCheck implements PolyglotRepoService.LevelRun {
     private final Path graph;
     private final DyeAim.Aim aim;
     private final Path folder;
-    private final double sample;
+    private final Path checkBegins;
     private long requests;
     private long traced;
     private double dbCalls;
     private String runId;
     private String why;
 
-    private TracedCheck(AngioPaths paths, Path graph, DyeAim.Aim aim, Path folder) {
+    private TracedCheck(AngioPaths paths, Path graph, DyeAim.Aim aim, Path folder, Path checkBegins) {
         this.paths = paths;
         this.graph = graph;
         this.aim = aim;
         this.folder = folder;
-        this.sample = LiveSettings.read(paths.live()).sampleRatio();
+        this.checkBegins = checkBegins;
     }
 
     /** The app's code map with the pages it has now, in DevBuddy's own folder. */
@@ -58,11 +58,11 @@ public final class TracedCheck implements PolyglotRepoService.LevelRun {
         return out;
     }
 
-    static TracedCheck open(AngioPaths paths, Path graph, PolyglotEndpoint page) throws IOException, AngioException {
+    static TracedCheck open(AngioPaths paths, Path graph, PolyglotEndpoint page, Path checkBegins) throws IOException, AngioException {
         try {
             DyeAim.Aim aim = DyeAim.aim(graph, page.method().toUpperCase(Locale.ROOT), page.path());
             Files.createDirectories(paths.stepups());
-            return new TracedCheck(paths, graph, aim, Measurement.newRunDir(paths.stepups(), System.currentTimeMillis()));
+            return new TracedCheck(paths, graph, aim, Measurement.newRunDir(paths.stepups(), System.currentTimeMillis()), checkBegins);
         } catch (DyeAim.AimException | GraphStore.GraphStoreException e) {
             throw new AngioException("the page is not on the code map");
         }
@@ -97,10 +97,17 @@ public final class TracedCheck implements PolyglotRepoService.LevelRun {
     public LoadGenerator.Result run(LoadGenerator.Spec spec, LoadGenerator.Progress progress) throws AngioException {
         Measurement.Measured m;
         try {
+            if (requests == 0 && checkBegins != null) {
+                Files.writeString(checkBegins, "check\n");
+                Thread.sleep(150); // the app looks at the file at most every 100 ms
+            }
             m = Measurement.measureLevel(spec, aim, paths.liveTraces(), LiveSettings.read(paths.live()),
                     started -> Files.createDirectory(folder.resolve(String.format(Locale.ROOT, "users-%03d", spec.users()))), progress);
         } catch (IOException e) {
             throw new AngioException("the measurement could not be saved in DevBuddy's folder");
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new AngioException("interrupted");
         }
         requests += m.level().load().requests();
         long here = m.level().trace().tracedRequests();
@@ -131,12 +138,11 @@ public final class TracedCheck implements PolyglotRepoService.LevelRun {
     /** What was seen inside the requests, in plain words. */
     public String text(List<Finding> findings) {
         if (traced == 0) {
-            return timingOnly("none of the " + requests + " requests was traced (about " + percent(sample)
-                    + " of them are). A longer check may show more");
+            return timingOnly("none of the " + requests + " requests left a trace with this page's name");
         }
         if (runId == null || why != null && findings.isEmpty()) return timingOnly(why);
         StringBuilder s = new StringBuilder("Inside the requests (").append(traced).append(" of ").append(requests).append(" traced): ");
-        s.append("about ").append(Math.round(dbCalls)).append(" database calls each.");
+        s.append(dbCalls == 0 ? "no database calls." : "about " + Math.round(dbCalls) + " database call" + (Math.round(dbCalls) == 1 ? "" : "s") + " each.");
         if (dbCalls == 0) s.append(" If the page uses a database, its driver isn't one DevBuddy can trace.");
         if (findings.isEmpty()) return s.append(" No known cause of slowness was found.").toString();
         for (Finding f : findings) s.append("\n- ").append(f.text());
@@ -145,10 +151,5 @@ public final class TracedCheck implements PolyglotRepoService.LevelRun {
 
     public static String timingOnly(String why) {
         return "Timing only: " + why + ". DevBuddy doesn't guess a cause.";
-    }
-
-    private static String percent(double ratio) {
-        double p = ratio * 100;
-        return (p == Math.rint(p) ? String.valueOf((long) p) : String.valueOf(Math.round(p * 10) / 10.0)) + "%";
     }
 }

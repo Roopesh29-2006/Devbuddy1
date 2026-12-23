@@ -45,7 +45,7 @@ public final class Tracers {
     private static final Duration INSTALL = Duration.ofMinutes(5);
     private static final Pattern VERSION = Pattern.compile("(\\d+)\\.(\\d+)");
     private static final Pattern PINNED = Pattern.compile("(?m)^([a-z0-9-]+)==(\\S+)");
-    private static final Pattern NODE_DIRECT = Pattern.compile("\"(@opentelemetry/[a-z-]+)\"\\s*:\\s*\"([0-9.]+)\"");
+    private static final Pattern NODE_DIRECT = Pattern.compile("\"(@opentelemetry/[a-z0-9-]+)\"\\s*:\\s*\"([0-9.]+)\"");
 
     /** The extra environment of the start; {@code why}: null, or the plain reason there is no tracing. */
     public record Setup(Map<String, String> env, Path status, String why) {
@@ -55,6 +55,20 @@ public final class Tracers {
 
         public boolean on() {
             return why == null;
+        }
+
+        /** Touched when a check begins: the app then traces the first 20 requests of every page. */
+        Path round() {
+            return beside("DEVBUDDY_TRACE_ROUND");
+        }
+
+        /** Where a Node app writes its page list. */
+        Path pages() {
+            return beside("DEVBUDDY_TRACE_PAGES");
+        }
+
+        private Path beside(String name) {
+            return env.containsKey(name) ? Path.of(env.get(name)) : null;
         }
     }
 
@@ -180,7 +194,7 @@ public final class Tracers {
         int all = lock.split("\"integrity\"", -1).length - 1;
         Path at = home().resolve(NODE).resolve(v[0] + "-" + id(lock));
         boolean windows = File.separatorChar == '\\';
-        String why = install(at, new Approver.InstallProposal("Node " + v[0], all, packages, "registry.npmjs.org", "65 MB", at.toString()),
+        String why = install(at, new Approver.InstallProposal("Node " + v[0], all, packages, "registry.npmjs.org", "19 MB", at.toString()),
                 approver, say, staging -> {
                     Files.writeString(staging.resolve("package.json"), pins);
                     Files.writeString(staging.resolve("package-lock.json"), lock);
@@ -190,6 +204,7 @@ public final class Tracers {
         if (why != null) return Setup.off(why);
         put("/tracing/node/register.cjs", at.resolve("register.cjs"));
         Map<String, String> out = common();
+        out.put("DEVBUDDY_TRACE_PAGES", out.get("DEVBUDDY_TRACE_STATUS").replaceFirst("txt$", "json"));
         String own = env.get("NODE_OPTIONS");
         out.put("NODE_OPTIONS", (own == null || own.isBlank() ? "" : own + " ")
                 + "--require \"" + at.resolve("register.cjs").toString().replace('\\', '/') + "\"");
@@ -202,7 +217,9 @@ public final class Tracers {
         Files.createDirectories(states);
         Map<String, String> out = new LinkedHashMap<>();
         out.put("DEVBUDDY_TRACE_FILE", paths.liveTraces().toString());
-        out.put("DEVBUDDY_TRACE_STATUS", states.resolve(UUID.randomUUID() + ".txt").toString());
+        String start = UUID.randomUUID().toString();
+        out.put("DEVBUDDY_TRACE_STATUS", states.resolve(start + ".txt").toString());
+        out.put("DEVBUDDY_TRACE_ROUND", states.resolve(start + ".round").toString());
         out.put("DEVBUDDY_TRACE_SAMPLE", String.valueOf(LiveSettings.read(paths.live()).sampleRatio())); // as for Java
         return out;
     }

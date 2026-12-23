@@ -29,9 +29,17 @@ class NoHardcodingTest {
     /** The checksums of the pinned tracing packages: random letters and digits. */
     static final Pattern CHECKSUM = Pattern.compile("sha512-[A-Za-z0-9+/]{86}==|--hash=sha256:[0-9a-f]{64}");
 
+    /** The only two files where checksums are looked past; the rest of their text is checked like any other. */
+    static final java.util.Set<Path> CHECKSUM_FILES = java.util.Set.of(Path.of("resources/tracing/python/requirements.txt"),
+            Path.of("resources/tracing/node/package-lock.json"));
+
+    static String withoutChecksums(Path file, String line) {
+        return CHECKSUM_FILES.contains(file) ? CHECKSUM.matcher(line).replaceAll(" ") : line;
+    }
+
     static List<String> offenders(String line) {
         List<String> found = new ArrayList<>();
-        Matcher m = DEMO.matcher(CHECKSUM.matcher(SCHEMA_ITEMS.matcher(line).replaceAll(" ")).replaceAll(" "));
+        Matcher m = DEMO.matcher(SCHEMA_ITEMS.matcher(line).replaceAll(" "));
         while (m.find()) found.add(m.group());
         return found;
     }
@@ -45,7 +53,7 @@ class NoHardcodingTest {
             for (Path f : files.filter(Files::isRegularFile).toList()) {
                 List<String> lines = Files.readAllLines(f);
                 for (int i = 0; i < lines.size(); i++) {
-                    for (String w : offenders(lines.get(i))) bad.add(main.relativize(f) + ":" + (i + 1) + " " + w);
+                    for (String w : offenders(withoutChecksums(main.relativize(f), lines.get(i)))) bad.add(main.relativize(f) + ":" + (i + 1) + " " + w);
                 }
             }
         }
@@ -60,8 +68,11 @@ class NoHardcodingTest {
         assertEquals(List.of("53", "89.7"), offenders("About 53 calls, 89.7% waiting"));
         assertEquals(List.of("shoppers", "QuickCart"), offenders("100 shoppers on QuickCart"));
         assertEquals(List.of(), offenders("Schema.builder().items(ref()) if (!s.has(\"items\")) {@code items}"));
-        assertEquals(List.of(), offenders("--hash=sha256:" + "a53b".repeat(16)));
-        assertEquals(List.of("53"), offenders("--hash=sha256:" + "a53b".repeat(16) + " 53"));
+        String pinned = "--hash=sha256:" + "a53b".repeat(16);
+        Path pins = Path.of("resources/tracing/python/requirements.txt");
+        assertEquals(List.of(), offenders(withoutChecksums(pins, pinned)));
+        assertEquals(List.of("53"), offenders(withoutChecksums(pins, pinned + " 53")), "only the checksum itself");
+        assertEquals(16, offenders(withoutChecksums(Path.of("java/Any.java"), pinned)).size(), "in no other file");
         assertEquals(List.of(), offenders("needs \\\"items\\\" here"));
         assertEquals(List.of(), offenders("1537 ms, 0.53 share, 153 users, CartesianProduct"));
     }

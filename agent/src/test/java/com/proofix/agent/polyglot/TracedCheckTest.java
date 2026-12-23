@@ -17,6 +17,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -31,14 +32,14 @@ class TracedCheckTest {
     Path dir;
 
     /** What DevBuddy's Python and Node exporters write for one request. */
-    private static String line(int n, String route, int calls) {
+    private static String line(int n, String route, String db, int calls) {
         String trace = String.format("%032x", n + 1);
         long start = System.currentTimeMillis() * 1_000_000L;
         StringBuilder s = new StringBuilder("{\"resourceSpans\":[{\"scopeSpans\":[{\"spans\":[");
         for (int i = 0; i < calls; i++) {
             s.append(String.format("{\"traceId\":\"%s\",\"spanId\":\"%016x\",\"parentSpanId\":\"%016x\",\"kind\":3,\"startTimeUnixNano\":\"%d\","
-                    + "\"endTimeUnixNano\":\"%d\",\"attributes\":[{\"key\":\"db.system.name\",\"value\":{\"stringValue\":\"postgresql\"}}]},",
-                    trace, i + 2, 1, start + i * 100_000L, start + i * 100_000L + 50_000));
+                    + "\"endTimeUnixNano\":\"%d\",\"attributes\":[{\"key\":\"db.system.name\",\"value\":{\"stringValue\":\"%s\"}}]},",
+                    trace, i + 2, 1, start + i * 100_000L, start + i * 100_000L + 50_000, db));
         }
         return s.append(String.format("{\"traceId\":\"%s\",\"spanId\":\"%016x\",\"parentSpanId\":\"\",\"kind\":2,\"startTimeUnixNano\":\"%d\","
                 + "\"endTimeUnixNano\":\"%d\",\"attributes\":[{\"key\":\"http.request.method\",\"value\":{\"stringValue\":\"GET\"}},"
@@ -47,10 +48,16 @@ class TracedCheckTest {
     }
 
     private InsideLook.Seen check(int calls) throws Exception {
+        return check("postgresql", calls, Map.of("requirements.txt", "flask\npsycopg2-binary\n"));
+    }
+
+    private InsideLook.Seen check(String db, int calls, Map<String, String> files) throws Exception {
         Path repo = Files.createDirectories(dir.resolve("repo"));
-        Files.writeString(repo.resolve("requirements.txt"), "flask\npsycopg2-binary\n");
+        for (Map.Entry<String, String> f : files.entrySet()) Files.writeString(repo.resolve(f.getKey()), f.getValue());
         Files.writeString(repo.resolve("app.py"), "from flask import Flask\napp = Flask(__name__)\n@app.get(\"/people/<int:n>\")\ndef people(n):\n    return {}\n");
-        RepoAnalysis analysis = PolyglotAnalyzer.analyze(repo);
+        RepoAnalysis analysis = PolyglotAnalyzer.analyze(repo)
+                .withPages(List.of(new PolyglotEndpoint("GET", "/people/<int:n>", "", 0, "flask", "")), RepoAnalysis.FROM_RUNNING_APP);
+        Path begins = dir.resolve("check.round");
         AngioPaths paths = new AngioPaths(dir.resolve("data"));
         Files.createDirectories(paths.live());
         Files.writeString(paths.live().resolve(LiveSettings.AGENT_SETTINGS), LiveSettings.agentSettingsJson(0.05));
@@ -61,7 +68,7 @@ class TracedCheckTest {
             int i = n.incrementAndGet();
             if (calls >= 0 && i % 20 == 0) {
                 synchronized (n) {
-                    Files.write(paths.liveTraces(), line(i, "/people/<int:n>", calls).getBytes(StandardCharsets.US_ASCII),
+                    Files.write(paths.liveTraces(), line(i, "/people/<int:n>", db, calls).getBytes(StandardCharsets.US_ASCII),
                             StandardOpenOption.CREATE, StandardOpenOption.APPEND);
                 }
             }
@@ -75,11 +82,12 @@ class TracedCheckTest {
         });
         app.start();
         try (PolyglotRepoService service = new PolyglotRepoService(dir.resolve("ws"))) {
-            InsideLook look = InsideLook.on(paths, analysis);
+            InsideLook look = InsideLook.on(paths, analysis, begins);
             PolyglotRepoService.QuickCheckResult r = service.runQuickCheck(new PolyglotRepoService.QuickCheckRequest(
                     "http://127.0.0.1:" + app.getAddress().getPort(), "GET", "/people/<int:n>", null, List.of(2), 1), null,
                     look.open("GET", "/people/<int:n>"));
             assertTrue(r.totalRequests() > 20);
+            assertTrue(Files.isRegularFile(begins), "the app is told that a check begins");
             return look.seen();
         } finally {
             app.stop(0);
@@ -95,6 +103,22 @@ class TracedCheckTest {
     }
 
     @Test
+    void sqliteCallsCountForPython() throws Exception {
+        InsideLook.Seen seen = check("sqlite", 21, Map.of("requirements.txt", "flask\n", "db.py", "import sqlite3\n"));
+        assertEquals(List.of(Findings.MANY_DB_CALLS), seen.findings().stream().map(f -> f.kind()).toList(), seen.text());
+    }
+
+    /** The findings of a Java app on SQLite are what they were: its calls match nothing on the map. */
+    @Test
+    void sqliteChangesNothingForJava() throws Exception {
+        InsideLook.Seen seen = check("sqlite", 21, Map.of("pom.xml", """
+                <project><modelVersion>4.0.0</modelVersion><groupId>a</groupId><artifactId>b</artifactId><version>1</version>
+                <dependencies><dependency><groupId>org.xerial</groupId><artifactId>sqlite-jdbc</artifactId><version>3.46.0.0</version></dependency></dependencies>
+                </project>""", "db.py", "import sqlite3\n"));
+        assertEquals(List.of(), seen.findings().stream().map(f -> f.kind()).filter(k -> !k.equals(Findings.UNEXPLAINED_TIME)).toList(), seen.text());
+    }
+
+    @Test
     void fewCallsGiveNoCause() throws Exception {
         InsideLook.Seen seen = check(2);
         assertEquals(List.of(), seen.findings());
@@ -106,7 +130,6 @@ class TracedCheckTest {
         InsideLook.Seen seen = check(-1);
         assertEquals(List.of(), seen.findings());
         assertTrue(seen.text().startsWith("Timing only: none of the "), seen.text());
-        assertTrue(seen.text().contains("(about 5% of them are)"), seen.text());
         InsideLook off = InsideLook.off("some reason");
         off.open("GET", "/");
         assertEquals("Timing only: some reason. DevBuddy doesn't guess a cause.", off.seen().text());

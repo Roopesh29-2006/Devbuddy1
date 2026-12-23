@@ -21,10 +21,12 @@ def note(text):
         pass
 
 
-def install(trace_file, sample, lib):
+def install(trace_file, sample, lib, round_file):
     import importlib.util
     import json
     import threading
+    import time
+    from urllib.parse import urlsplit
 
     if importlib.util.find_spec("opentelemetry") is not None:
         note("own")  # the app traces itself; a second copy would mix with it
@@ -34,7 +36,7 @@ def install(trace_file, sample, lib):
     from opentelemetry.sdk.resources import Resource
     from opentelemetry.sdk.trace import TracerProvider
     from opentelemetry.sdk.trace.export import BatchSpanProcessor, SpanExporter, SpanExportResult
-    from opentelemetry.sdk.trace.sampling import ParentBased, TraceIdRatioBased
+    from opentelemetry.sdk.trace.sampling import Decision, ParentBased, Sampler, SamplingResult, TraceIdRatioBased
     from wrapt import register_post_import_hook
 
     drivers = set()  # database systems whose driver is traced: SQLAlchemy's span of the same call is left out
@@ -42,6 +44,11 @@ def install(trace_file, sample, lib):
 
     def attribute(key, value):
         return {"key": key, "value": {"stringValue": str(value)}}
+
+    def path_of(a):
+        """The path without host and query. Some servers give only the whole address."""
+        path = a.get("url.path") or a.get("http.target")
+        return str(path).split("?")[0] if path else urlsplit(str(a.get("http.url") or "")).path
 
     def convert(span):
         a = span.attributes or {}
@@ -54,7 +61,7 @@ def install(trace_file, sample, lib):
             if route is not None:
                 out.append(attribute("http.route", "/" + readable(str(route)).lstrip("/")))
             elif kind == 2:
-                out.append(attribute("url.path", str(a.get("url.path") or a.get("http.target") or "").split("?")[0]))
+                out.append(attribute("url.path", path_of(a)))
         system = a.get("db.system.name") or a.get("db.system")
         if system:
             if a.get("db.query.text") or a.get("db.statement"):  # looked at, never written
@@ -87,8 +94,50 @@ def install(trace_file, sample, lib):
                 return SpanExportResult.FAILURE
             return SpanExportResult.SUCCESS
 
+    class FirstThenShare(Sampler):
+        """Traces the first 20 requests of every page after DevBuddy says a check begins, then the normal share."""
+
+        def __init__(self, share):
+            self.share = share
+            self.seen = None  # until the first check begins: the normal share only
+            self.round = 0
+            self.looked = 0.0
+            self.lock = threading.Lock()
+
+        def should_sample(self, parent_context, trace_id, name, kind=None, attributes=None, links=None, trace_state=None):
+            a = attributes or {}
+            path = path_of(a)
+            if path and kind is not None and kind.value == 1:
+                method = a.get("http.request.method") or a.get("http.method")
+                if self.is_first((method, path)):
+                    return SamplingResult(Decision.RECORD_AND_SAMPLE, attributes)
+            return self.share.should_sample(parent_context, trace_id, name, kind, attributes, links)
+
+        def is_first(self, page):
+            with self.lock:
+                now = time.monotonic()
+                if now - self.looked >= 0.1:
+                    self.looked = now
+                    try:
+                        begun = os.stat(round_file).st_mtime_ns
+                    except OSError:
+                        begun = 0
+                    if begun and begun != self.round:
+                        self.round = begun
+                        self.seen = {}
+                if self.seen is None:
+                    return False
+                n = self.seen.get(page, 0)
+                if n >= 20 or (n == 0 and len(self.seen) >= 1000):
+                    return False
+                self.seen[page] = n + 1
+                return True
+
+        def get_description(self):
+            return "FirstThenShare"
+
     provider = TracerProvider(resource=Resource({"service.name": SERVICE}),
-                              sampler=ParentBased(TraceIdRatioBased(sample)))
+                              sampler=ParentBased(FirstThenShare(TraceIdRatioBased(sample))))
     provider.add_span_processor(BatchSpanProcessor(FileExporter(), max_queue_size=200000,
                                                    schedule_delay_millis=500, max_export_batch_size=4096))
 
@@ -138,6 +187,7 @@ def start():
     trace_file = os.environ.pop("DEVBUDDY_TRACE_FILE", None)
     sample = os.environ.pop("DEVBUDDY_TRACE_SAMPLE", "")
     lib = os.environ.pop("DEVBUDDY_TRACE_LIB", None)
+    round_file = os.environ.pop("DEVBUDDY_TRACE_ROUND", "")
     # programs the app starts are not traced
     rest = [p for p in os.environ.get("PYTHONPATH", "").split(os.pathsep) if p and os.path.abspath(p) != HERE]
     if rest:
@@ -146,7 +196,7 @@ def start():
         os.environ.pop("PYTHONPATH", None)
     if trace_file and lib:
         try:
-            install(trace_file, float(sample), lib)
+            install(trace_file, float(sample), lib, round_file)
         except Exception as e:
             note("failed setup " + type(e).__name__)
 

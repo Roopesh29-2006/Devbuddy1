@@ -172,7 +172,7 @@ public final class UiWorkbench implements AutoCloseable {
                 countRows, line -> emitProgress("app: " + line), approver);
         currentAnalysis = s.analysis();
         inside = s.failure() != null ? null : s.notTraced() != null ? InsideLook.off(s.notTraced())
-                : InsideLook.on(repoService.paths(), s.analysis());
+                : InsideLook.on(repoService.paths(), s.analysis(), s.checkBegins());
         if (events != null) {
             events.emit("repo_app", Map.of("app", s.app()));
             if (s.failure() != null) events.emit("error", Map.of("text", s.failure()));

@@ -25,22 +25,25 @@ public final class InsideLook {
     private final AngioPaths paths;
     private final RepoAnalysis analysis;
     private final String off;
+    private final Path checkBegins;
     private Path map;
     private TracedCheck check;
     private String why;
 
-    private InsideLook(AngioPaths paths, RepoAnalysis analysis, String off) {
+    private InsideLook(AngioPaths paths, RepoAnalysis analysis, String off, Path checkBegins) {
         this.paths = paths;
         this.analysis = analysis;
         this.off = off;
+        this.checkBegins = checkBegins;
     }
 
-    public static InsideLook on(AngioPaths paths, RepoAnalysis analysis) {
-        return new InsideLook(paths, analysis, null);
+    /** {@code checkBegins}: the file that tells the app a check begins (see {@link Tracers.Setup#round}). */
+    public static InsideLook on(AngioPaths paths, RepoAnalysis analysis, Path checkBegins) {
+        return new InsideLook(paths, analysis, null, checkBegins);
     }
 
     public static InsideLook off(String why) {
-        return new InsideLook(null, null, why);
+        return new InsideLook(null, null, why, null);
     }
 
     /** How the next check sends its load. */
@@ -54,7 +57,7 @@ public final class InsideLook {
             } else {
                 try {
                     if (map == null) map = TracedCheck.map(paths, analysis);
-                    check = TracedCheck.open(paths, map, page);
+                    check = TracedCheck.open(paths, map, page, checkBegins);
                 } catch (IOException | AngioException | RuntimeException e) {
                     why = "the app's code map couldn't be made";
                 }

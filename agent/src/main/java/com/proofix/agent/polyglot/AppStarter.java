@@ -1,11 +1,14 @@
 package com.proofix.agent.polyglot;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.proofix.agent.app.CommandWords;
 import com.proofix.agent.app.ReadyCheck;
 import com.proofix.agent.approval.Approver;
 import com.proofix.runner.polyglot.PolyglotEndpoint;
 import com.proofix.runner.polyglot.RepoAnalysis;
 
+import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -27,9 +30,10 @@ public final class AppStarter {
     static final int FEW_ROWS = 100;
 
     /** {@code analysis}: with the new page list when there is one. {@code failure}: null when the app is up.
-     * {@code notTraced}: null when its requests are traced, else the plain reason. */
+     * {@code notTraced}: null when its requests are traced, else the plain reason. {@code checkBegins}: see
+     * {@link Tracers.Setup#round}. */
     public record Started(PolyglotRepoService.RunningApp app, RepoAnalysis analysis, List<String> notes, String failure,
-                          String notTraced) {}
+                          String notTraced, Path checkBegins) {}
 
     public static Started start(PolyglotRepoService service, RepoAnalysis analysis, String command, String baseUrl,
                                 String healthPath, boolean countRows, Consumer<String> output) {
@@ -81,7 +85,7 @@ public final class AppStarter {
         }
         if (!app.ready()) {
             // without a log file the app never ran (no command, port busy, program not found): the message says it all
-            return new Started(app, analysis, notes, app.logFile() == null ? app.message() : StartFailure.text(app.message(), lines), notTraced);
+            return new Started(app, analysis, notes, app.logFile() == null ? app.message() : StartFailure.text(app.message(), lines), notTraced, null);
         }
         if (lines.stream().anyMatch(l -> l.contains("unapplied migration"))) {
             notes.add("Migrations not run: Django says some are not applied. Pages that need those tables will fail.");
@@ -94,12 +98,15 @@ public final class AppStarter {
                     + (missed.isEmpty() ? "" : " Not traced, for example because of their version: " + String.join(", ", missed) + "."));
         }
         String framework = analysis.primaryFramework();
-        if (!framework.equals("flask") && !framework.equals("django")) return new Started(app, analysis, notes, null, notTraced);
+        if (!framework.equals("flask") && !framework.equals("django")) {
+            RepoAnalysis known = notTraced == null ? nodePages(tracing.pages(), analysis, notes) : analysis;
+            return new Started(app, known, notes, null, notTraced, tracing.round());
+        }
 
         PageLister.Listing listing = service.listPages(req, analysis, countRows);
         if (listing.pages() == null) {
             notes.add("Page list: " + analysis.pagesText() + ". The app couldn't be asked: " + listing.why());
-            return new Started(app, analysis, notes, null, notTraced);
+            return new Started(app, analysis, notes, null, notTraced, tracing.round());
         }
         List<PolyglotEndpoint> pages = listing.pages();
         RepoAnalysis known = analysis.withPages(pages, RepoAnalysis.FROM_RUNNING_APP);
@@ -107,7 +114,28 @@ public final class AppStarter {
                 + (listing.leftOut() > 0 ? (framework.equals("django") ? " Left out: the admin site." : " Left out: static files.") : ""));
         String rows = rowsNote(listing.rows());
         if (rows != null) notes.add(rows);
-        return new Started(app, known, notes, null, notTraced);
+        return new Started(app, known, notes, null, notTraced, tracing.round());
+    }
+
+    /** The page list an Express app wrote while it built its routers, with every mount prefix. */
+    private static RepoAnalysis nodePages(Path file, RepoAnalysis analysis, List<String> notes) {
+        if (file == null) return analysis;
+        try {
+            for (int i = 0; i < 10 && !Files.isRegularFile(file); i++) Thread.sleep(100);
+            if (!Files.isRegularFile(file)) return analysis;
+            Thread.sleep(200); // pages added right after the start
+            PageLister.Listing l = PageLister.read(new ObjectMapper().readTree(file.toFile()), analysis.primaryFramework(), analysis.endpoints());
+            if (l.pages().isEmpty()) return analysis;
+            RepoAnalysis known = analysis.withPages(l.pages(), RepoAnalysis.FROM_RUNNING_APP);
+            notes.add("Page list: " + known.pagesText() + "."
+                    + (l.leftOut() > 0 ? " Left out: " + l.leftOut() + " whose address is a regular expression." : ""));
+            return known;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return analysis;
+        } catch (IOException e) {
+            return analysis;
+        }
     }
 
     /** Flask, Django and Node apps are traced; the rest is timed. */

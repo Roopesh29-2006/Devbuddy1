@@ -11,7 +11,7 @@ public final class Names {
     private Names() {}
 
     private static final Map<String, String> DATABASES = Map.of("POSTGRESQL", "Postgres", "H2", "H2", "MYSQL", "MySQL",
-            "MARIADB", "MariaDB", "MONGODB", "MongoDB", "REDIS", "Redis");
+            "MARIADB", "MariaDB", "MONGODB", "MongoDB", "REDIS", "Redis", "SQLITE", "SQLite");
 
     /** A page the user and the model name, "POST /accounts". */
     public record Page(String method, String path) {

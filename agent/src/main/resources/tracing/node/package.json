@@ -1,1 +1,19 @@
-{"name":"devbuddy-tracer-node","version":"1.0.0","private":true,"dependencies":{"@opentelemetry/api":"1.9.0","@opentelemetry/auto-instrumentations-node":"0.81.2","@opentelemetry/core":"2.12.0","@opentelemetry/sdk-trace-node":"2.12.0"}}
+{
+  "name": "devbuddy-tracer-node",
+  "version": "1.1.0",
+  "private": true,
+  "dependencies": {
+    "@opentelemetry/api": "1.9.0",
+    "@opentelemetry/core": "2.12.0",
+    "@opentelemetry/instrumentation": "0.223.3",
+    "@opentelemetry/instrumentation-express": "0.71.1",
+    "@opentelemetry/instrumentation-http": "0.223.3",
+    "@opentelemetry/instrumentation-ioredis": "0.71.0",
+    "@opentelemetry/instrumentation-mongodb": "0.76.0",
+    "@opentelemetry/instrumentation-mysql": "0.69.1",
+    "@opentelemetry/instrumentation-mysql2": "0.69.0",
+    "@opentelemetry/instrumentation-pg": "0.76.0",
+    "@opentelemetry/instrumentation-redis": "0.71.0",
+    "@opentelemetry/sdk-trace-node": "2.12.0"
+  }
+}
