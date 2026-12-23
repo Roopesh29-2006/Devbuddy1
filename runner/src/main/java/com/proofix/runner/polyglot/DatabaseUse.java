@@ -59,7 +59,7 @@ public record DatabaseUse(String name, String driver) {
             names.add(SQLITE);
             drivers.add("sqlite3");
         }
-        if (code.contains(SQLITE_ADDRESS) && names.isEmpty()) names.add(SQLITE);
+        if (code.contains(SQLITE_ADDRESS)) names.add(SQLITE); // also beside another one: many apps use SQLite on a laptop
         if (hasWord(d, "sqlalchemy") || hasWord(d, "flask-sqlalchemy") || imports(code, "sqlalchemy") || imports(code, "flask_sqlalchemy")) {
             drivers.add("SQLAlchemy");
         }

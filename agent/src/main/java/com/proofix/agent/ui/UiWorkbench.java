@@ -890,7 +890,7 @@ public final class UiWorkbench implements AutoCloseable {
         try {
             InsideLook look = notJava() ? inside : null;
             PolyglotRepoService.LevelRun levelRun = look == null ? new LoadGenerator()::run : look.open(req.method(), req.path());
-            PolyglotRepoService.QuickCheckResult result = repoService.runQuickCheck(req, prog -> {
+            PolyglotRepoService.QuickCheckResult measured = repoService.runQuickCheck(req, prog -> {
                 double errPct = prog.requests() > 0 ? (prog.errors() * 100.0) / prog.requests() : 0.0;
                 telemetry.updateLiveLoad(pageLabel, prog.users(), prog.rps(), prog.avgMs(), prog.p50Ms(), prog.p95Ms(), prog.p99Ms(),
                         errPct, prog.requests(), prog.errors(), prog.phase());
@@ -911,7 +911,8 @@ public final class UiWorkbench implements AutoCloseable {
                     events.emit("progress", pe);
                 }
             }, levelRun);
-            InsideLook.Seen seen = look == null || result.levels().isEmpty() ? InsideLook.NOTHING : look.seen();
+            InsideLook.Seen seen = look == null || measured.levels().isEmpty() ? InsideLook.NOTHING : look.seen();
+            PolyglotRepoService.QuickCheckResult result = measured.labelled(targetMs, seen.problem());
 
             if (baselineCheck == null) baselineCheck = result;
             latestCheck = result;

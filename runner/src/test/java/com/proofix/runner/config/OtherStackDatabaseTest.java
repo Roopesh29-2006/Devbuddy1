@@ -40,6 +40,13 @@ class OtherStackDatabaseTest {
     }
 
     @Test
+    void sqliteBesideAnotherDatabaseIsOnTheMapToo() throws Exception {
+        Files.writeString(dir.resolve("requirements.txt"), "flask\npsycopg[binary]\n");
+        Files.writeString(dir.resolve("app.py"), "import os\nfrom flask import Flask\nURI = os.environ.get(\"DATABASE_URL\") or \"sqlite:///x.db\"\n");
+        assertEquals(java.util.Set.of("Datastore:POSTGRESQL", "Datastore:SQLITE"), java.util.Set.copyOf(stores()));
+    }
+
+    @Test
     void sqliteIsOnTheMapOnlyWithoutJava() throws Exception {
         Files.writeString(dir.resolve("requirements.txt"), "flask\nFlask-SQLAlchemy\n");
         Files.writeString(dir.resolve("app.py"), "from flask import Flask\nURI = \"sqlite:///x.db\"\n");

@@ -89,7 +89,7 @@ public final class PlainSummary {
         String[] parts = path.split("/");
         for (int i = parts.length - 1; i >= 0; i--) {
             String p = parts[i];
-            if (p.isEmpty() || p.startsWith("{")) continue;
+            if (p.isEmpty() || p.startsWith("{") || p.matches("\\d+")) continue; // "/people/7" is about people
             String word = p.replaceAll("[^A-Za-z0-9 ]", " ").trim().replaceAll(" +", " ");
             if (!word.isEmpty() && word.length() <= 40) return word.toLowerCase(Locale.ROOT);
         }

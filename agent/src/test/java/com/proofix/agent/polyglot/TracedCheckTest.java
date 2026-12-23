@@ -31,6 +31,8 @@ class TracedCheckTest {
     @TempDir
     Path dir;
 
+    private PolyglotRepoService.QuickCheckResult result;
+
     /** What DevBuddy's Python and Node exporters write for one request. */
     private static String line(int n, String route, String db, int calls) {
         String trace = String.format("%032x", n + 1);
@@ -86,6 +88,7 @@ class TracedCheckTest {
             PolyglotRepoService.QuickCheckResult r = service.runQuickCheck(new PolyglotRepoService.QuickCheckRequest(
                     "http://127.0.0.1:" + app.getAddress().getPort(), "GET", "/people/<int:n>", null, List.of(2), 1), null,
                     look.open("GET", "/people/<int:n>"));
+            result = r;
             assertTrue(r.totalRequests() > 20);
             assertTrue(Files.isRegularFile(begins), "the app is told that a check begins");
             return look.seen();
@@ -100,6 +103,11 @@ class TracedCheckTest {
         assertEquals(List.of(Findings.MANY_DB_CALLS), seen.findings().stream().map(f -> f.kind()).toList(), seen.text());
         assertTrue(seen.text().contains("about 21 database calls each"), seen.text());
         assertTrue(seen.text().contains("per people - possible N+1 pattern"), "the variable part is not a word: " + seen.text());
+        assertTrue(result.summaryText().contains("Each people made 21 database calls."), "the summary knows the count too: " + result.summaryText());
+        assertFalse(result.summaryText().contains("could not be counted"), result.summaryText());
+        assertTrue(seen.problem());
+        assertEquals("FAST ENOUGH, BUT POSSIBLE PROBLEM FOUND", result.labelled(60_000, seen.problem()).verdict());
+        assertEquals("SLOWER THAN THE TARGET, POSSIBLE PROBLEM FOUND", result.labelled(0, seen.problem()).verdict());
     }
 
     @Test
@@ -123,6 +131,9 @@ class TracedCheckTest {
         InsideLook.Seen seen = check(2);
         assertEquals(List.of(), seen.findings());
         assertTrue(seen.text().contains("No known cause"), seen.text());
+        assertFalse(seen.problem());
+        assertEquals("HEALTHY", result.labelled(60_000, false).verdict());
+        assertEquals("SLOWER THAN THE TARGET", result.labelled(0, false).verdict());
     }
 
     @Test
@@ -130,6 +141,7 @@ class TracedCheckTest {
         InsideLook.Seen seen = check(-1);
         assertEquals(List.of(), seen.findings());
         assertTrue(seen.text().startsWith("Timing only: none of the "), seen.text());
+        assertTrue(result.summaryText().contains("could not be counted"), result.summaryText());
         InsideLook off = InsideLook.off("some reason");
         off.open("GET", "/");
         assertEquals("Timing only: some reason. DevBuddy doesn't guess a cause.", off.seen().text());

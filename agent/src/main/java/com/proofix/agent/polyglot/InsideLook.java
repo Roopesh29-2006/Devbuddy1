@@ -18,7 +18,12 @@ import java.util.List;
 public final class InsideLook {
 
     /** What one check saw; {@code text} is never empty for an app this class knows. */
-    public record Seen(String text, List<Finding> findings) {}
+    public record Seen(String text, List<Finding> findings) {
+        /** False when the findings only say what DevBuddy can't see. */
+        public boolean problem() {
+            return findings.stream().anyMatch(f -> f.role().equals(Finding.POSSIBLE_CAUSE) || f.role().equals(Finding.SYMPTOM));
+        }
+    }
 
     public static final Seen NOTHING = new Seen("", List.of());
 

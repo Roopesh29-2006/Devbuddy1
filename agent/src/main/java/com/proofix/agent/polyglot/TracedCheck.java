@@ -9,6 +9,7 @@ import com.proofix.runner.angio.LiveSettings;
 import com.proofix.runner.angio.LoadGenerator;
 import com.proofix.runner.angio.Measurement;
 import com.proofix.runner.angio.RunMapper;
+import com.proofix.runner.angio.TraceFile;
 import com.proofix.runner.graph.store.DyeAim;
 import com.proofix.runner.graph.store.GraphQueries;
 import com.proofix.runner.graph.store.GraphStore;
@@ -36,6 +37,7 @@ public final class TracedCheck implements PolyglotRepoService.LevelRun {
     private final DyeAim.Aim aim;
     private final Path folder;
     private final Path checkBegins;
+    private TraceFile.Measure trace;
     private long requests;
     private long traced;
     private double dbCalls;
@@ -109,6 +111,7 @@ public final class TracedCheck implements PolyglotRepoService.LevelRun {
             Thread.currentThread().interrupt();
             throw new AngioException("interrupted");
         }
+        trace = m.level().trace();
         requests += m.level().load().requests();
         long here = m.level().trace().tracedRequests();
         if (here > 0) {
@@ -121,6 +124,11 @@ public final class TracedCheck implements PolyglotRepoService.LevelRun {
             }
         }
         return m.level().load();
+    }
+
+    @Override
+    public TraceFile.Measure trace() {
+        return trace;
     }
 
     /** The findings of the last level that was traced (the most users). */

@@ -9,6 +9,7 @@ import com.proofix.runner.angio.LatencyStats;
 import com.proofix.runner.angio.LoadGenerator;
 import com.proofix.runner.angio.LoopbackGuard;
 import com.proofix.runner.angio.StepUp;
+import com.proofix.runner.angio.TraceFile;
 import com.proofix.runner.polyglot.PolyglotAnalyzer;
 import com.proofix.runner.polyglot.RepoAnalysis;
 
@@ -179,11 +180,33 @@ public final class PolyglotRepoService implements AutoCloseable {
             long totalErrors,
             double peakRps,
             double baselineP95Ms,
-            double peakP95Ms) {}
+            double peakP95Ms) {
+
+        /**
+         * With the label a person reads. {@link #verdict} only knows errors and the breaking point, so a check without
+         * either still says when the page missed its target or {@code problem}: a problem was found inside its requests.
+         */
+        public QuickCheckResult labelled(int targetP95Ms, boolean problem) {
+            if (!HEALTHY.equals(verdict)) return this;
+            String label = peakP95Ms > targetP95Ms ? (problem ? TOO_SLOW + ", POSSIBLE PROBLEM FOUND" : TOO_SLOW)
+                    : problem ? FAST_WITH_PROBLEM : HEALTHY;
+            return new QuickCheckResult(baseUrl, method, path, health, levels, breakingPointUsers, breakingPointReason, earlyStopReason,
+                    label, summaryText, totalRequests, totalErrors, peakRps, baselineP95Ms, peakP95Ms);
+        }
+    }
+
+    static final String HEALTHY = "HEALTHY";
+    static final String TOO_SLOW = "SLOWER THAN THE TARGET";
+    static final String FAST_WITH_PROBLEM = "FAST ENOUGH, BUT POSSIBLE PROBLEM FOUND";
 
     /** Sends one level's load; {@link TracedCheck} also reads the traces it leaves. */
     public interface LevelRun {
         LoadGenerator.Result run(LoadGenerator.Spec spec, LoadGenerator.Progress progress) throws AngioException;
+
+        /** What the traces of the level just run say; null when it was only timed. */
+        default TraceFile.Measure trace() {
+            return null;
+        }
     }
 
     private final Path workspaceRoot;
@@ -508,7 +531,7 @@ public final class PolyglotRepoService implements AutoCloseable {
                         round2(snap.avgMs()), round2(snap.p50Ms()), round2(snap.p95Ms()), round2(snap.p99Ms()), round2(snap.requests() / sec), "running"));
             });
 
-            StepUp.Level level = new StepUp.Level(users, res, null);
+            StepUp.Level level = new StepUp.Level(users, res, levelRun.trace());
             rawLevels.add(level);
 
             LatencyStats lat = res.latency();
@@ -554,7 +577,7 @@ public final class PolyglotRepoService implements AutoCloseable {
         } else if (totalErrs > 0) {
             verdict = "DEGRADED";
         } else {
-            verdict = "HEALTHY";
+            verdict = HEALTHY;
         }
 
         emitProgress(progressListener, new QuickCheckProgress(
