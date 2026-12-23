@@ -48,6 +48,14 @@ const DBRepo = (() => {
     if (analysis.startCommandDisplay && $("repo-cmd")) {
       $("repo-cmd").value = analysis.startCommandDisplay;
     }
+    if ($("repo-test-cmd")) $("repo-test-cmd").value = analysis.testCommand || "";
+    if ($("repo-count-rows")) $("repo-count-rows").checked = false;
+    fillPages(analysis);
+  }
+
+  /** The page list alone: what the person typed in the other fields stays. */
+  function fillPages(analysis) {
+    currentAnalysis = analysis;
     const sel = $("repo-endpoint");
     const eps = analysis.endpoints || [];
     if (sel) {
@@ -147,7 +155,7 @@ const DBRepo = (() => {
         const epCount = (a.endpoints || []).length;
         setStatus((h.cloned ? "Cloned " : "Opened ") + (a.repoName || h.name || "repo")
           + " (" + (a.primaryLanguage || "unknown") + " / " + (a.primaryFramework || "generic")
-          + ", " + epCount + " endpoints)", "good");
+          + ", " + epCount + " endpoints)" + (a.summary ? ". " + a.summary : ""), "good");
       } else {
         setStatus((r.json && r.json.why) || "Failed to clone or scan repository.", "bad");
       }
@@ -173,10 +181,12 @@ const DBRepo = (() => {
         baseUrl: baseUrl,
         command: command,
         healthPath: healthPath,
+        testCommand: ($("repo-test-cmd") && $("repo-test-cmd").value.trim()) || "",
+        countRows: !!($("repo-count-rows") && $("repo-count-rows").checked),
       });
       if (r.status >= 200 && r.status < 300 && r.json && r.json.app) {
         applyApp(r.json.app);
-        setStatus(r.json.app.message || (attachOnly ? "Attached." : "App started."), r.json.app.ready ? "good" : "bad");
+        setStatus((r.json.why || "").split("\n")[0] || r.json.app.message || (attachOnly ? "Attached." : "App started."), r.json.app.ready ? "good" : "bad");
       } else {
         setStatus((r.json && r.json.why) || "Could not start/attach app.", "bad");
       }
@@ -304,7 +314,7 @@ const DBRepo = (() => {
       const tdMs = document.createElement("td");
       tdMs.className = "mono";
       const msVal = typeof r.p95Ms === "number" ? r.p95Ms : r.probeMs;
-      tdMs.textContent = (typeof msVal === "number" && r.status !== "SKIPPED" ? msVal.toFixed(1) + " ms" : "-") + (r.loadTested ? " (load)" : "");
+      tdMs.textContent = (typeof msVal === "number" && r.status !== "SKIPPED" && !r.login ? msVal.toFixed(1) + " ms" : "-") + (r.loadTested ? " (load)" : "");
       tr.appendChild(tdMs);
 
       const tdRps = document.createElement("td");
@@ -314,7 +324,7 @@ const DBRepo = (() => {
 
       const tdErr = document.createElement("td");
       tdErr.className = "mono";
-      tdErr.textContent = typeof r.errorRatePct === "number" && r.status !== "SKIPPED" ? r.errorRatePct.toFixed(1) + "%" : "-";
+      tdErr.textContent = typeof r.errorRatePct === "number" && r.status !== "SKIPPED" && !r.login ? r.errorRatePct.toFixed(1) + "%" : "-";
       tr.appendChild(tdErr);
 
       tbody.appendChild(tr);
@@ -365,6 +375,10 @@ const DBRepo = (() => {
     if (e.analysis) applyAnalysis(e.analysis);
   });
 
+  DB.on("repo_pages", e => {
+    if (e.analysis) fillPages(e.analysis);
+  });
+
   DB.on("repo_app", e => {
     applyApp(e.app || null);
   });
@@ -407,8 +421,8 @@ const DBRepo = (() => {
     const schemaPart = (e.schemaRequired || 0) > 0 ? ", " + e.schemaRequired + " SCHEMA" : "";
     const summary = "Done: " + (e.passed || 0) + " PASS, " + (e.degraded || 0) + " DEGRADED"
       + schemaPart + ", " + (e.authRequired || 0) + " AUTH, " + (e.skipped || 0) + " SKIPPED (would change data), " + (e.errors || 0) + " ERROR";
-    if (note) note.textContent = summary;
-    setStatus("All Endpoints Sweep -> " + summary, (e.errors || 0) > 0 || (e.degraded || 0) > 0 ? "bad" : "good");
+    if (note) note.textContent = (e.loginNote ? e.loginNote + " " : "") + summary;
+    setStatus(e.loginNote || "All Endpoints Sweep -> " + summary, (e.errors || 0) > 0 || (e.degraded || 0) > 0 ? "bad" : "good");
   });
 
   DB.on("config", e => {

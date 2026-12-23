@@ -144,7 +144,8 @@ public final class Endpoints {
                 String baseUrl = b.path("baseUrl").isTextual() ? b.path("baseUrl").asText() : null;
                 String healthPath = b.path("healthPath").isTextual() ? b.path("healthPath").asText() : null;
                 try {
-                    UiServer.json(x, 200, workbench.startOrAttach(attachOnly, command, baseUrl, healthPath));
+                    UiServer.json(x, 200, workbench.startOrAttach(attachOnly, command, baseUrl, healthPath,
+                            b.path("testCommand").asText(""), b.path("countRows").asBoolean(false)));
                 } catch (IllegalArgumentException e) {
                     UiServer.json(x, 400, Map.of("ok", false, "why", e.getMessage()));
                 } catch (RuntimeException e) {

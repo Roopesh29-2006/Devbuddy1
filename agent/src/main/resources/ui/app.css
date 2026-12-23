@@ -100,7 +100,7 @@ body {
 .steps-body { display: flex; flex-direction: column; gap: 2px; padding: 2px 0 0 var(--s3); border-left: 1px solid var(--border); margin-left: var(--s3); }
 .notice { font-size: 13px; color: var(--text-2); padding: 0 var(--s3); }
 .notice.earlier, .msg.earlier { opacity: .75; }
-.error { font-size: 13px; color: var(--bad); background: var(--bad-bg); padding: var(--s1) var(--s3); }
+.error { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; color: var(--bad); background: var(--bad-bg); padding: var(--s1) var(--s3); }
 
 .approval {
   border: 1px solid var(--border);

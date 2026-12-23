@@ -270,12 +270,13 @@ public final class PolyglotRepoService implements AutoCloseable {
         }
 
         // Stream output to log file and optional live listener
-        Thread.ofVirtual().name("polyglot-app-log-" + id).start(() -> streamProcessLogs(proc, logFile, logListener));
+        Thread logs = Thread.ofVirtual().name("polyglot-app-log-" + id).start(() -> streamProcessLogs(proc, logFile, logListener));
 
         String readyUrl = baseUrl + healthPath;
         long deadline = System.nanoTime() + Duration.ofSeconds(request.readyTimeoutSeconds()).toNanos();
         while (System.nanoTime() < deadline) {
             if (!proc.isAlive()) {
+                awaitLog(logs);
                 RunningApp failed = new RunningApp(id, baseUrl, healthPath, true, proc.pid(), logFile, cmdDisplay, false,
                         "App exited with code " + proc.exitValue() + " before becoming ready. See log: " + logFile, elapsedMs(t0));
                 stopApp();
@@ -300,8 +301,26 @@ public final class PolyglotRepoService implements AutoCloseable {
         }
 
         stopApp();
+        awaitLog(logs);
         return new RunningApp(id, baseUrl, healthPath, true, -1, logFile, cmdDisplay, false,
                 "Timed out after " + request.readyTimeoutSeconds() + "s waiting for " + readyUrl, elapsedMs(t0));
+    }
+
+    /** Lets the last lines of an app that ended reach the log and the listener. */
+    private static void awaitLog(Thread logs) {
+        try {
+            logs.join(Duration.ofSeconds(2));
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    /** Asks a started Flask or Django app for its page list (see {@link PageLister}). */
+    PageLister.Listing listPages(StartAppRequest started, RepoAnalysis analysis, boolean countRows) {
+        String python = analysis.startCommand().isEmpty() ? "python"
+                : CommandWords.resolveIn(analysis.startCommand(), started.repoPath()).get(0);
+        return PageLister.list(started.startCommand(), python, analysis.primaryFramework(), started.repoPath(),
+                AppEnv.forApp(System.getenv(), started.env()), countRows, workspaceRoot.resolve("tools"), analysis.endpoints());
     }
 
     /** Attaches DevBuddy to an already-running local HTTP app (any language) without spawning a process. */

@@ -45,12 +45,14 @@
       <option value="GET /">GET /</option>
     </select>
     <input type="text" id="repo-cmd" class="repo-cmd mono" placeholder="Detected start command" aria-label="Start command">
+    <input type="text" id="repo-test-cmd" class="repo-cmd mono" maxlength="400" placeholder="Test command" aria-label="Test command">
     <input type="text" id="repo-levels" class="repo-levels mono" value="10,25,50,100" placeholder="10,25,50,100" aria-label="Virtual user levels" title="Virtual user levels (comma-separated)">
     <input type="number" id="repo-target" class="repo-num mono" min="50" max="60000" value="1000" aria-label="Target p95 ms" title="Target p95 (ms)">
     <input type="text" id="repo-allow-write" class="repo-cmd mono" maxlength="400" placeholder="Allow pages that change data, e.g. POST /accounts" aria-label="Pages that change data and may be tested, comma-separated">
     <label class="repo-label"><input type="checkbox" id="repo-test-db"> The app uses a test database</label>
+    <label class="repo-label"><input type="checkbox" id="repo-count-rows"> DevBuddy may count rows in the app's database (read-only)</label>
     <div class="repo-actions">
-      <button type="button" class="btn" id="repo-start-btn">Start App</button>
+      <button type="button" class="btn" id="repo-start-btn" title="Runs the start command shown. A Flask or Django app is also loaded a second time for a moment, to read its page list.">Start App</button>
       <button type="button" class="btn" id="repo-attach-btn">Attach</button>
       <button type="button" class="btn" id="repo-stop-btn" disabled>Stop</button>
       <button type="button" class="btn btn-primary" id="repo-check-btn">Run Quick Check</button>
