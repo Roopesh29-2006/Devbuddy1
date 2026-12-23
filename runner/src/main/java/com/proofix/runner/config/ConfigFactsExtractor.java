@@ -10,6 +10,8 @@ import com.proofix.runner.detect.model.Detection;
 import com.proofix.runner.detect.model.Role;
 import com.proofix.runner.detect.model.Stack;
 import com.proofix.runner.facts.model.Endpoint;
+import com.proofix.runner.facts.model.Fact;
+import com.proofix.runner.facts.model.FactEvidence;
 import com.proofix.runner.facts.model.FactStatus;
 import com.proofix.runner.facts.model.FactEntry;
 import com.proofix.runner.graph.GraphBuilder;
@@ -111,6 +113,7 @@ public final class ConfigFactsExtractor {
         SourceFacts.Result source = SourceFacts.extract(ctx, detection, modules, facts, env, maxParsedSources);
         List<Endpoint> endpoints = withPages(source.endpoints(), pages);
         facts.addAll(SpringConfigFacts.envFacts(env));
+        if (modules.isEmpty()) otherStackDatabases(ctx, facts);
 
         Map<String, String> moduleStack = new HashMap<>();
         for (JavaSources.Module m : modules) moduleStack.put(m.dir(), m.stackPath());
@@ -120,6 +123,22 @@ public final class ConfigFactsExtractor {
         List<Warning> warnings = new ArrayList<>(ctx.warnings());
         warnings.addAll(graph.warnings());
         return new Result(facts, warnings, endpoints, source.complete(), graph);
+    }
+
+    static final String RULE_DRIVER = "database-driver";
+
+    /** The databases of a repository without Java, from the drivers its Python, Node or Go app uses. */
+    private static void otherStackDatabases(ConfigContext ctx, List<FactEntry> facts) {
+        com.proofix.runner.polyglot.RepoAnalysis app;
+        try {
+            app = com.proofix.runner.polyglot.PolyglotAnalyzer.analyze(ctx.scan().root());
+        } catch (java.io.IOException e) {
+            return;
+        }
+        for (String kind : app.database().datastoreKinds()) {
+            FactEvidence at = new FactEvidence(RULE_DRIVER, app.appPath(), null, ctx.scan().git().commitSha(), null);
+            facts.add(new Fact("service", kind, FactStatus.KNOWN, Fact.VERIFIED, app.appPath(), null, null, List.of(at), null, null, null));
+        }
     }
 
     static final String GIVEN = "given on the command line, not found in the source";

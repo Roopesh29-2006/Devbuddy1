@@ -115,6 +115,15 @@ public record DatabaseUse(String name, String driver) {
         return driver.isEmpty() ? name : name + " (" + driver + ")";
     }
 
+    /** The code map's kinds for {@code name}; none for SQLite, which the map and the findings do not know. */
+    public List<String> datastoreKinds() {
+        List<String> out = new ArrayList<>();
+        if (name.contains(POSTGRES)) out.add("POSTGRESQL");
+        if (name.contains(MYSQL)) out.add("MYSQL");
+        if (name.contains(MONGO)) out.add("MONGODB");
+        return out;
+    }
+
     private static void pythonDriver(String deps, String code, String pkg, String db, Set<String> names, Set<String> drivers) {
         if (hasWord(deps, pkg) || hasWord(deps, pkg + "-binary") || imports(code, pkg)) {
             names.add(db);
