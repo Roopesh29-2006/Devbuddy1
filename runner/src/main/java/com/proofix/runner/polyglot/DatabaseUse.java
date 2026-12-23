@@ -26,6 +26,9 @@ public record DatabaseUse(String name, String driver) {
     private static final String SQLITE = "SQLite";
     private static final String MONGO = "MongoDB";
 
+    /** Stands for an SQLAlchemy address that starts with sqlite:// in the code; the rest of it is not kept. */
+    static final String SQLITE_ADDRESS = "#sqlite-address";
+
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final Pattern DJANGO_ENGINE = Pattern.compile("django\\.(?:contrib\\.gis\\.)?db\\.backends\\.(\\w+)");
     private static final Pattern PRISMA_PROVIDER = Pattern.compile("(?s)datasource\\s+\\w+\\s*\\{[^}]*?provider\\s*=\\s*\"(\\w+)\"");
@@ -56,6 +59,7 @@ public record DatabaseUse(String name, String driver) {
             names.add(SQLITE);
             drivers.add("sqlite3");
         }
+        if (code.contains(SQLITE_ADDRESS) && names.isEmpty()) names.add(SQLITE);
         if (hasWord(d, "sqlalchemy") || hasWord(d, "flask-sqlalchemy") || imports(code, "sqlalchemy") || imports(code, "flask_sqlalchemy")) {
             drivers.add("SQLAlchemy");
         }
@@ -115,12 +119,13 @@ public record DatabaseUse(String name, String driver) {
         return driver.isEmpty() ? name : name + " (" + driver + ")";
     }
 
-    /** The code map's kinds for {@code name}; none for SQLite, which the map and the findings do not know. */
+    /** The code map's kinds for {@code name}. */
     public List<String> datastoreKinds() {
         List<String> out = new ArrayList<>();
         if (name.contains(POSTGRES)) out.add("POSTGRESQL");
         if (name.contains(MYSQL)) out.add("MYSQL");
         if (name.contains(MONGO)) out.add("MONGODB");
+        if (name.contains(SQLITE)) out.add("SQLITE");
         return out;
     }
 

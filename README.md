@@ -104,6 +104,7 @@ Setup: one laptop; demo shop (Spring Boot + PostgreSQL in Docker); POST /checkou
 Backlog
 
 - MANY_DB_CALLS counts database calls only, so many different queries look like an N+1 too. It could compare a hash of the normalized query shape to tell repeated queries from different ones.
+- Express: checks said that about 75% of the time can't be explained. Those runs used a stand-in PostgreSQL with one connection, so it may be waiting for a connection. Recheck with the real PostgreSQL of the demo apps before changing any rule.
 
 Test any Spring app (devbuddy.yml)
 

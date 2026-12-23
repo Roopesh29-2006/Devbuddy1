@@ -59,7 +59,8 @@ public final class SpanMatcher {
             "mysql", "MYSQL",
             "mariadb", "MARIADB",
             "mongodb", "MONGODB",
-            "redis", "REDIS");
+            "redis", "REDIS",
+            "sqlite", "SQLITE"); // only maps of apps without Java have this node
 
     /** The allowlisted fields of one span; nothing else is ever kept. Missing values are null. */
     public record Span(String traceId, String spanId, String parentId, int kind, long startNanos, long endNanos,

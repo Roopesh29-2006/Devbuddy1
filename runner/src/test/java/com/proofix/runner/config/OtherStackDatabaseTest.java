@@ -40,6 +40,16 @@ class OtherStackDatabaseTest {
     }
 
     @Test
+    void sqliteIsOnTheMapOnlyWithoutJava() throws Exception {
+        Files.writeString(dir.resolve("requirements.txt"), "flask\nFlask-SQLAlchemy\n");
+        Files.writeString(dir.resolve("app.py"), "from flask import Flask\nURI = \"sqlite:///x.db\"\n");
+        assertEquals(List.of("Datastore:SQLITE"), stores());
+        Files.writeString(dir.resolve("pom.xml"), "<project><modelVersion>4.0.0</modelVersion><groupId>a</groupId><artifactId>b</artifactId><version>1</version>"
+                + "<dependencies><dependency><groupId>org.xerial</groupId><artifactId>sqlite-jdbc</artifactId><version>3.46.0.0</version></dependency></dependencies></project>");
+        assertEquals(List.of(), stores(), "a Java app's SQLite driver is still not a database on the map");
+    }
+
+    @Test
     void aJavaAppIsReadAsBefore() throws Exception {
         Files.writeString(dir.resolve("requirements.txt"), "flask\npsycopg2-binary\n");
         Files.writeString(dir.resolve("app.py"), "from flask import Flask\n");

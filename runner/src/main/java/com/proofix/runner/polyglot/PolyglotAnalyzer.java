@@ -550,6 +550,7 @@ public final class PolyglotAnalyzer {
         own.stream().filter(f -> f.fileName().endsWith(".py") && !isPythonTest(f)).limit(MAX_CODE_FILES).forEach(f -> {
             String text = readTextSafe(repoRoot.resolve(f.path()));
             if (django && (f.fileName().contains("settings") || f.path().contains("settings/"))) sb.append(text).append('\n');
+            if (text.contains("\"sqlite:///") || text.contains("'sqlite:///")) sb.append(DatabaseUse.SQLITE_ADDRESS).append('\n');
             Matcher m = IMPORT_LINE.matcher(text);
             while (m.find()) sb.append(m.group()).append('\n');
         });
