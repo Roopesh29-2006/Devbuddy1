@@ -160,7 +160,9 @@ public final class Findings {
      * "GET /status" -> "status", no word -> "request"): the runner's noun, a plain plural "s" dropped.
      */
     static String per(String endpoint) {
-        String noun = PlainSummary.noun(endpoint.contains(" ") ? endpoint.substring(endpoint.indexOf(' ') + 1) : endpoint);
+        String path = endpoint.contains(" ") ? endpoint.substring(endpoint.indexOf(' ') + 1) : endpoint;
+        // the variable parts of Flask, Django ("<int:id>") and Express (":id") pages are not words
+        String noun = PlainSummary.noun(path.replaceAll("/(?:<[^/]*>|:[^/]+)(?=/|$)", ""));
         if (noun.equals("the endpoint")) return "request";
         if (noun.length() > 3 && noun.endsWith("s") && !noun.endsWith("ss") && !noun.endsWith("us") && !noun.endsWith("is")) {
             return noun.substring(0, noun.length() - 1);

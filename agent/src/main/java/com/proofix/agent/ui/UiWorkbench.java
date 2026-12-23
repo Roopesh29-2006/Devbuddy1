@@ -1,13 +1,16 @@
 package com.proofix.agent.ui;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.proofix.agent.approval.Approver;
 import com.proofix.agent.polyglot.AppStarter;
 import com.proofix.agent.polyglot.GitCloneService;
+import com.proofix.agent.polyglot.InsideLook;
 import com.proofix.agent.polyglot.LoginGate;
 import com.proofix.agent.polyglot.PolyglotRepoService;
 import com.proofix.agent.proof.PrProofCard;
 import com.proofix.agent.settings.ExperimentKnobs;
 import com.proofix.runner.angio.AngioException;
+import com.proofix.runner.angio.LoadGenerator;
 import com.proofix.runner.angio.LoopbackGuard;
 import com.proofix.runner.polyglot.PolyglotEndpoint;
 import com.proofix.runner.polyglot.RepoAnalysis;
@@ -54,6 +57,9 @@ public final class UiWorkbench implements AutoCloseable {
     private volatile PrProofCard.Card latestCard;
     private volatile int lastTargetP95Ms = 1000;
     private volatile String confirmedTestCommand = "";
+    private volatile Approver approver;
+    private volatile InsideLook inside;
+    private final AtomicBoolean starting = new AtomicBoolean(false);
 
     public UiWorkbench(Events events, TelemetryCollector telemetry) {
         this(events, telemetry, new PolyglotRepoService());
@@ -77,6 +83,11 @@ public final class UiWorkbench implements AutoCloseable {
                 }
             });
         }
+    }
+
+    /** Who is asked before tracing packages are installed (the page's buttons). */
+    void approver(Approver approver) {
+        this.approver = approver;
     }
 
     public Map<String, Object> state() {
@@ -106,6 +117,7 @@ public final class UiWorkbench implements AutoCloseable {
         emitProgress("Analyzing stack, runtime, and endpoints in " + handle.name() + "...");
         RepoAnalysis analysis = repoService.analyzeRepo(handle.localPath());
         currentAnalysis = analysis;
+        inside = null;
         confirmedTestCommand = "";
         baselineCheck = null;
         latestCheck = null;
@@ -137,13 +149,30 @@ public final class UiWorkbench implements AutoCloseable {
     public Map<String, Object> startOrAttach(boolean attachOnly, String command, String baseUrl, String healthPath,
                                              String testCommand, boolean countRows) {
         RepoAnalysis before = currentAnalysis;
-        if (attachOnly || !notJava()) return startOrAttach(attachOnly, command, baseUrl, healthPath);
+        if (attachOnly || !notJava()) {
+            inside = attachOnly && notJava() ? InsideLook.off("DevBuddy didn't start this app, so it can't look inside its requests") : null;
+            return startOrAttach(attachOnly, command, baseUrl, healthPath);
+        }
+        if (!starting.compareAndSet(false, true)) {
+            return Map.of("ok", false, "why", "The app is already being started. If DevBuddy asked you something in the chat, answer that first.");
+        }
+        try {
+            return startOther(before, command, baseUrl, healthPath, testCommand, countRows);
+        } finally {
+            starting.set(false);
+        }
+    }
+
+    private Map<String, Object> startOther(RepoAnalysis before, String command, String baseUrl, String healthPath,
+                                           String testCommand, boolean countRows) {
         confirmedTestCommand = testCommand == null ? "" : testCommand.strip();
         AppStarter.Started s = AppStarter.start(repoService, before, command,
                 baseUrl == null || baseUrl.isBlank() ? before.suggestedBaseUrl() : baseUrl.strip(),
                 healthPath == null || healthPath.isBlank() ? before.healthPath() : healthPath.strip(),
-                countRows, line -> emitProgress("app: " + line));
+                countRows, line -> emitProgress("app: " + line), approver);
         currentAnalysis = s.analysis();
+        inside = s.failure() != null ? null : s.notTraced() != null ? InsideLook.off(s.notTraced())
+                : InsideLook.on(repoService.paths(), s.analysis());
         if (events != null) {
             events.emit("repo_app", Map.of("app", s.app()));
             if (s.failure() != null) events.emit("error", Map.of("text", s.failure()));
@@ -859,6 +888,8 @@ public final class UiWorkbench implements AutoCloseable {
             events.emit("progress", Map.of("tag", "stepup", "state", "warmup", "page", pageLabel, "users", req.levels().get(0)));
         }
         try {
+            InsideLook look = notJava() ? inside : null;
+            PolyglotRepoService.LevelRun levelRun = look == null ? new LoadGenerator()::run : look.open(req.method(), req.path());
             PolyglotRepoService.QuickCheckResult result = repoService.runQuickCheck(req, prog -> {
                 double errPct = prog.requests() > 0 ? (prog.errors() * 100.0) / prog.requests() : 0.0;
                 double p50Est = prog.avgMs() * 0.85;
@@ -879,7 +910,8 @@ public final class UiWorkbench implements AutoCloseable {
                     pe.put("p95Ms", prog.p95Ms());
                     events.emit("progress", pe);
                 }
-            });
+            }, levelRun);
+            InsideLook.Seen seen = look == null || result.levels().isEmpty() ? InsideLook.NOTHING : look.seen();
 
             if (baselineCheck == null) baselineCheck = result;
             latestCheck = result;
@@ -925,9 +957,14 @@ public final class UiWorkbench implements AutoCloseable {
                         "peakRps", result.peakRps(),
                         "baselineP95Ms", result.baselineP95Ms(),
                         "peakP95Ms", result.peakP95Ms(),
-                        "summary", result.summaryText()));
+                        "summary", result.summaryText(),
+                        "inside", seen.text(),
+                        "findings", com.proofix.agent.findings.Finding.json(seen.findings())));
                 if (fromChat) {
-                    events.emit("agent", Map.of("text", formatChatSummary(result, req, targetMs)));
+                    events.emit("agent", Map.of("text", formatChatSummary(result, req, targetMs)
+                            + (seen.text().isEmpty() ? "" : "\n" + seen.text())));
+                } else if (!seen.text().isEmpty()) {
+                    events.emit("notice", Map.of("text", pageLabel + ": " + seen.text()));
                 }
             }
         } catch (AngioException | RuntimeException e) {

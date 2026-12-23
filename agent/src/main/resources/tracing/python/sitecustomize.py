@@ -1,0 +1,171 @@
+"""DevBuddy's tracing for one start of a Flask or Django app. Python loads this file by itself through PYTHONPATH.
+
+It records requests and database calls with OpenTelemetry and appends them to DevBuddy's own trace file, the
+same file and format the Java agent writes. Only the fields DevBuddy's rules read are written: never
+SQL text, values, headers or addresses. The app's files, packages and settings files are not changed.
+If anything here fails, the app starts without tracing.
+"""
+import os
+import sys
+
+SERVICE = "angio-target"  # the name the Java agent uses
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+def note(text):
+    """One line for DevBuddy: what is traced, or why not."""
+    try:
+        with open(STATUS, "a", encoding="utf-8") as f:
+            f.write(text + "\n")
+    except OSError:
+        pass
+
+
+def install(trace_file, sample, lib):
+    import importlib.util
+    import json
+    import threading
+
+    if importlib.util.find_spec("opentelemetry") is not None:
+        note("own")  # the app traces itself; a second copy would mix with it
+        return
+    sys.path.append(lib)  # after the app's own packages, so the app's versions win
+
+    from opentelemetry.sdk.resources import Resource
+    from opentelemetry.sdk.trace import TracerProvider
+    from opentelemetry.sdk.trace.export import BatchSpanProcessor, SpanExporter, SpanExportResult
+    from opentelemetry.sdk.trace.sampling import ParentBased, TraceIdRatioBased
+    from wrapt import register_post_import_hook
+
+    drivers = set()  # database systems whose driver is traced: SQLAlchemy's span of the same call is left out
+    lock = threading.Lock()
+
+    def attribute(key, value):
+        return {"key": key, "value": {"stringValue": str(value)}}
+
+    def convert(span):
+        a = span.attributes or {}
+        kind = span.kind.value + 1  # OTLP numbers
+        out = []
+        method = a.get("http.request.method") or a.get("http.method")
+        if method:
+            out.append(attribute("http.request.method", method))
+            route = a.get("http.route")
+            if route is not None:
+                out.append(attribute("http.route", "/" + readable(str(route)).lstrip("/")))
+            elif kind == 2:
+                out.append(attribute("url.path", str(a.get("url.path") or a.get("http.target") or "").split("?")[0]))
+        system = a.get("db.system.name") or a.get("db.system")
+        if system:
+            if a.get("db.query.text") or a.get("db.statement"):  # looked at, never written
+                if "sqlalchemy" in span.instrumentation_scope.name and system in drivers:
+                    return None
+                out.append(attribute("db.system.name", system))
+            else:
+                kind = 1  # opening a connection is not a database call
+        parent = span.parent
+        return {
+            "traceId": format(span.context.trace_id, "032x"),
+            "spanId": format(span.context.span_id, "016x"),
+            "parentSpanId": format(parent.span_id, "016x") if parent else "",
+            "kind": kind,
+            "startTimeUnixNano": str(span.start_time),
+            "endTimeUnixNano": str(span.end_time),
+            "attributes": out,
+        }
+
+    class FileExporter(SpanExporter):
+        def export(self, spans):
+            kept = [s for s in map(convert, spans) if s is not None]
+            if not kept:
+                return SpanExportResult.SUCCESS
+            line = json.dumps({"resourceSpans": [{"resource": {"attributes": [attribute("service.name", SERVICE)]}, "scopeSpans": [{"spans": kept}]}]}, separators=(",", ":")) + "\n"
+            try:
+                with lock, open(trace_file, "ab", buffering=0) as f:
+                    f.write(line.encode("ascii"))
+            except OSError:
+                return SpanExportResult.FAILURE
+            return SpanExportResult.SUCCESS
+
+    provider = TracerProvider(resource=Resource({"service.name": SERVICE}),
+                              sampler=ParentBased(TraceIdRatioBased(sample)))
+    provider.add_span_processor(BatchSpanProcessor(FileExporter(), max_queue_size=200000,
+                                                   schedule_delay_millis=500, max_export_batch_size=4096))
+
+    def turn_on(name, module, cls, system=None):
+        try:
+            tracer = getattr(__import__(module, fromlist=[cls]), cls)()
+            tracer.instrument(tracer_provider=provider)
+            if not tracer.is_instrumented_by_opentelemetry:
+                note("unsupported " + name)
+                return
+            if system:
+                drivers.add(system)
+            note("on " + name)
+        except Exception as e:
+            if name == "sqlalchemy" and isinstance(e, ImportError):
+                note("on sqlalchemy")  # all but its async part, which needs a package the app does not have
+            else:
+                note("failed " + name + " " + type(e).__name__)
+
+    def when_imported(name, cls, system=None):
+        base = "opentelemetry.instrumentation." + name
+        register_post_import_hook(lambda _m: turn_on(name, base, cls, system), name)
+
+    when_imported("flask", "FlaskInstrumentor")
+    when_imported("psycopg2", "Psycopg2Instrumentor", "postgresql")
+    when_imported("psycopg", "PsycopgInstrumentor", "postgresql")
+    when_imported("pymysql", "PyMySQLInstrumentor", "mysql")
+    when_imported("sqlite3", "SQLite3Instrumentor", "sqlite")
+    when_imported("sqlalchemy", "SQLAlchemyInstrumentor")
+    when_imported("requests", "RequestsInstrumentor")
+
+    def django(handlers):  # its settings are ready only when the handler loads the middleware
+        original = handlers.BaseHandler.load_middleware
+
+        def load_middleware(self, *args, **kwargs):
+            handlers.BaseHandler.load_middleware = original
+            turn_on("django", "opentelemetry.instrumentation.django", "DjangoInstrumentor")
+            return original(self, *args, **kwargs)
+
+        handlers.BaseHandler.load_middleware = load_middleware
+
+    register_post_import_hook(django, "django.core.handlers.base")
+    note("ready")
+
+
+def start():
+    trace_file = os.environ.pop("DEVBUDDY_TRACE_FILE", None)
+    sample = os.environ.pop("DEVBUDDY_TRACE_SAMPLE", "")
+    lib = os.environ.pop("DEVBUDDY_TRACE_LIB", None)
+    # programs the app starts are not traced
+    rest = [p for p in os.environ.get("PYTHONPATH", "").split(os.pathsep) if p and os.path.abspath(p) != HERE]
+    if rest:
+        os.environ["PYTHONPATH"] = os.pathsep.join(rest)
+    else:
+        os.environ.pop("PYTHONPATH", None)
+    if trace_file and lib:
+        try:
+            install(trace_file, float(sample), lib)
+        except Exception as e:
+            note("failed setup " + type(e).__name__)
+
+
+STATUS = os.environ.pop("DEVBUDDY_TRACE_STATUS", os.devnull)
+sys.path[:] = [p for p in sys.path if os.path.abspath(p or ".") != HERE]
+try:
+    import importlib.util as _u
+    _spec = _u.spec_from_file_location("devbuddy_pages", os.path.join(HERE, "devbuddy_pages.py"))
+    _pages = _u.module_from_spec(_spec)
+    _spec.loader.exec_module(_pages)
+    readable = _pages.readable  # the page list and the traces name a page the same way
+    start()
+except Exception as _e:
+    note("failed setup " + type(_e).__name__)
+
+# the environment's own sitecustomize, which this file stood in front of
+sys.modules.pop("sitecustomize", None)
+try:
+    import sitecustomize  # noqa: F401
+except ImportError:
+    pass

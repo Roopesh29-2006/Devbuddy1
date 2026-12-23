@@ -1,0 +1,128 @@
+package com.proofix.agent.polyglot;
+
+import com.proofix.agent.findings.Findings;
+import com.proofix.runner.angio.AngioPaths;
+import com.proofix.runner.angio.LiveSettings;
+import com.proofix.runner.polyglot.PolyglotAnalyzer;
+import com.proofix.runner.polyglot.PolyglotEndpoint;
+import com.proofix.runner.polyglot.RepoAnalysis;
+import com.sun.net.httpserver.HttpServer;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/** A Quick Check of a Python app gets its findings from the traces the app leaves, by the rules used for Java. */
+class TracedCheckTest {
+
+    @TempDir
+    Path dir;
+
+    /** What DevBuddy's Python and Node exporters write for one request. */
+    private static String line(int n, String route, int calls) {
+        String trace = String.format("%032x", n + 1);
+        long start = System.currentTimeMillis() * 1_000_000L;
+        StringBuilder s = new StringBuilder("{\"resourceSpans\":[{\"scopeSpans\":[{\"spans\":[");
+        for (int i = 0; i < calls; i++) {
+            s.append(String.format("{\"traceId\":\"%s\",\"spanId\":\"%016x\",\"parentSpanId\":\"%016x\",\"kind\":3,\"startTimeUnixNano\":\"%d\","
+                    + "\"endTimeUnixNano\":\"%d\",\"attributes\":[{\"key\":\"db.system.name\",\"value\":{\"stringValue\":\"postgresql\"}}]},",
+                    trace, i + 2, 1, start + i * 100_000L, start + i * 100_000L + 50_000));
+        }
+        return s.append(String.format("{\"traceId\":\"%s\",\"spanId\":\"%016x\",\"parentSpanId\":\"\",\"kind\":2,\"startTimeUnixNano\":\"%d\","
+                + "\"endTimeUnixNano\":\"%d\",\"attributes\":[{\"key\":\"http.request.method\",\"value\":{\"stringValue\":\"GET\"}},"
+                + "{\"key\":\"http.route\",\"value\":{\"stringValue\":\"%s\"}}]}", trace, 1, start, start + 5_000_000, route))
+                .append("]}]}]}\n").toString();
+    }
+
+    private InsideLook.Seen check(int calls) throws Exception {
+        Path repo = Files.createDirectories(dir.resolve("repo"));
+        Files.writeString(repo.resolve("requirements.txt"), "flask\npsycopg2-binary\n");
+        Files.writeString(repo.resolve("app.py"), "from flask import Flask\napp = Flask(__name__)\n@app.get(\"/people/<int:n>\")\ndef people(n):\n    return {}\n");
+        RepoAnalysis analysis = PolyglotAnalyzer.analyze(repo);
+        AngioPaths paths = new AngioPaths(dir.resolve("data"));
+        Files.createDirectories(paths.live());
+        Files.writeString(paths.live().resolve(LiveSettings.AGENT_SETTINGS), LiveSettings.agentSettingsJson(0.05));
+
+        AtomicInteger n = new AtomicInteger();
+        HttpServer app = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+        app.createContext("/", x -> {
+            int i = n.incrementAndGet();
+            if (calls >= 0 && i % 20 == 0) {
+                synchronized (n) {
+                    Files.write(paths.liveTraces(), line(i, "/people/<int:n>", calls).getBytes(StandardCharsets.US_ASCII),
+                            StandardOpenOption.CREATE, StandardOpenOption.APPEND);
+                }
+            }
+            try {
+                Thread.sleep(2);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            x.sendResponseHeaders(200, -1);
+            x.close();
+        });
+        app.start();
+        try (PolyglotRepoService service = new PolyglotRepoService(dir.resolve("ws"))) {
+            InsideLook look = InsideLook.on(paths, analysis);
+            PolyglotRepoService.QuickCheckResult r = service.runQuickCheck(new PolyglotRepoService.QuickCheckRequest(
+                    "http://127.0.0.1:" + app.getAddress().getPort(), "GET", "/people/<int:n>", null, List.of(2), 1), null,
+                    look.open("GET", "/people/<int:n>"));
+            assertTrue(r.totalRequests() > 20);
+            return look.seen();
+        } finally {
+            app.stop(0);
+        }
+    }
+
+    @Test
+    void manyDatabaseCallsAreFoundByTheSameRule() throws Exception {
+        InsideLook.Seen seen = check(21);
+        assertEquals(List.of(Findings.MANY_DB_CALLS), seen.findings().stream().map(f -> f.kind()).toList(), seen.text());
+        assertTrue(seen.text().contains("about 21 database calls each"), seen.text());
+        assertTrue(seen.text().contains("per people - possible N+1 pattern"), "the variable part is not a word: " + seen.text());
+    }
+
+    @Test
+    void fewCallsGiveNoCause() throws Exception {
+        InsideLook.Seen seen = check(2);
+        assertEquals(List.of(), seen.findings());
+        assertTrue(seen.text().contains("No known cause"), seen.text());
+    }
+
+    @Test
+    void withoutTracesItIsTimingOnly() throws Exception {
+        InsideLook.Seen seen = check(-1);
+        assertEquals(List.of(), seen.findings());
+        assertTrue(seen.text().startsWith("Timing only: none of the "), seen.text());
+        assertTrue(seen.text().contains("(about 5% of them are)"), seen.text());
+        InsideLook off = InsideLook.off("some reason");
+        off.open("GET", "/");
+        assertEquals("Timing only: some reason. DevBuddy doesn't guess a cause.", off.seen().text());
+    }
+
+    @Test
+    void anAddressFindsItsPage() {
+        PolyglotEndpoint one = new PolyglotEndpoint("GET", "/people/<int:id>/", "", 0, "django", "");
+        PolyglotEndpoint two = new PolyglotEndpoint("GET", "/people/new/", "", 0, "django", "");
+        PolyglotEndpoint node = new PolyglotEndpoint("GET", "/api/:kind/:id", "", 0, "express", "");
+        List<PolyglotEndpoint> pages = List.of(one, two, node);
+        assertEquals(one, TracedCheck.page(pages, "GET", "/people/7/"));
+        assertEquals(two, TracedCheck.page(pages, "GET", "/people/new/"));
+        assertEquals(node, TracedCheck.page(pages, "get", "/api/a/1?x=2"));
+        assertNull(TracedCheck.page(pages, "GET", "/people/7"), "another address: the slash counts");
+        assertNull(TracedCheck.page(pages, "POST", "/people/7/"));
+        assertFalse(TracedCheck.timingOnly("x").isEmpty());
+    }
+}

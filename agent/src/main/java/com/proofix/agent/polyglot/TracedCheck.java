@@ -1,0 +1,154 @@
+package com.proofix.agent.polyglot;
+
+import com.proofix.agent.findings.Finding;
+import com.proofix.agent.findings.Findings;
+import com.proofix.agent.setup.InitDetector;
+import com.proofix.runner.angio.AngioException;
+import com.proofix.runner.angio.AngioPaths;
+import com.proofix.runner.angio.LiveSettings;
+import com.proofix.runner.angio.LoadGenerator;
+import com.proofix.runner.angio.Measurement;
+import com.proofix.runner.angio.RunMapper;
+import com.proofix.runner.graph.store.DyeAim;
+import com.proofix.runner.graph.store.GraphQueries;
+import com.proofix.runner.graph.store.GraphStore;
+import com.proofix.runner.graph.store.RunQueries;
+import com.proofix.runner.polyglot.PolyglotEndpoint;
+import com.proofix.runner.polyglot.RepoAnalysis;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.UUID;
+
+/**
+ * A Quick Check that also looks inside the requests: the same load, measured, mapped and judged by the code the
+ * Java step-up test uses ({@link Measurement}, {@link RunMapper}, {@link Findings}).
+ */
+public final class TracedCheck implements PolyglotRepoService.LevelRun {
+
+    private final AngioPaths paths;
+    private final Path graph;
+    private final DyeAim.Aim aim;
+    private final Path folder;
+    private final double sample;
+    private long requests;
+    private long traced;
+    private double dbCalls;
+    private String runId;
+    private String why;
+
+    private TracedCheck(AngioPaths paths, Path graph, DyeAim.Aim aim, Path folder) {
+        this.paths = paths;
+        this.graph = graph;
+        this.aim = aim;
+        this.folder = folder;
+        this.sample = LiveSettings.read(paths.live()).sampleRatio();
+    }
+
+    /** The app's code map with the pages it has now, in DevBuddy's own folder. */
+    static Path map(AngioPaths paths, RepoAnalysis analysis) throws IOException {
+        Path out = paths.root().resolve("polyglot").resolve("maps").resolve(UUID.randomUUID() + ".rl");
+        InitDetector.writeGraph(analysis.repoPath(), out, analysis.endpoints().stream()
+                .filter(p -> !p.path().contains(" ")).map(p -> p.method().toUpperCase(Locale.ROOT) + " " + p.path()).distinct().toList());
+        return out;
+    }
+
+    static TracedCheck open(AngioPaths paths, Path graph, PolyglotEndpoint page) throws IOException, AngioException {
+        try {
+            DyeAim.Aim aim = DyeAim.aim(graph, page.method().toUpperCase(Locale.ROOT), page.path());
+            Files.createDirectories(paths.stepups());
+            return new TracedCheck(paths, graph, aim, Measurement.newRunDir(paths.stepups(), System.currentTimeMillis()));
+        } catch (DyeAim.AimException | GraphStore.GraphStoreException e) {
+            throw new AngioException("the page is not on the code map");
+        }
+    }
+
+    /**
+     * The page an address belongs to: the same text, or the only page whose variable parts
+     * ({@code <int:id>}, {@code :id}, {@code {id}}) fit it. Null when there is none or more than one.
+     */
+    static PolyglotEndpoint page(List<PolyglotEndpoint> pages, String method, String address) {
+        List<PolyglotEndpoint> fit = new ArrayList<>();
+        for (PolyglotEndpoint p : pages) {
+            if (!p.method().equalsIgnoreCase(method)) continue;
+            if (p.path().equals(address)) return p;
+            if (fits(p.path(), address)) fit.add(p);
+        }
+        return fit.size() == 1 ? fit.get(0) : null;
+    }
+
+    private static boolean fits(String page, String address) {
+        String[] a = page.split("/", -1);
+        String[] b = address.split("[?#]", 2)[0].split("/", -1);
+        if (a.length != b.length) return false;
+        for (int i = 0; i < a.length; i++) {
+            boolean variable = a[i].startsWith(":") || a[i].contains("<") || a[i].contains("{");
+            if (variable ? b[i].isEmpty() : !a[i].equals(b[i])) return false;
+        }
+        return true;
+    }
+
+    @Override
+    public LoadGenerator.Result run(LoadGenerator.Spec spec, LoadGenerator.Progress progress) throws AngioException {
+        Measurement.Measured m;
+        try {
+            m = Measurement.measureLevel(spec, aim, paths.liveTraces(), LiveSettings.read(paths.live()),
+                    started -> Files.createDirectory(folder.resolve(String.format(Locale.ROOT, "users-%03d", spec.users()))), progress);
+        } catch (IOException e) {
+            throw new AngioException("the measurement could not be saved in DevBuddy's folder");
+        }
+        requests += m.level().load().requests();
+        long here = m.level().trace().tracedRequests();
+        if (here > 0) {
+            dbCalls = (dbCalls * traced + m.level().trace().dbCallsAvg() * here) / (traced + here);
+            traced += here;
+            try {
+                runId = RunMapper.map(graph, m.dir(), paths).run().id();
+            } catch (AngioException | GraphStore.GraphStoreException | DyeAim.AimException | RuntimeException e) {
+                why = "the traces couldn't be put on the code map";
+            }
+        }
+        return m.level().load();
+    }
+
+    /** The findings of the last level that was traced (the most users). */
+    public List<Finding> findings() {
+        if (runId == null) return List.of();
+        try {
+            Map<String, Object> answer = RunQueries.hotspots(graph, aim.method(), aim.path(), runId);
+            return Findings.from(answer);
+        } catch (GraphStore.GraphStoreException | GraphQueries.QuestionException e) {
+            why = "the traces couldn't be read back";
+            return List.of();
+        }
+    }
+
+    /** What was seen inside the requests, in plain words. */
+    public String text(List<Finding> findings) {
+        if (traced == 0) {
+            return timingOnly("none of the " + requests + " requests was traced (about " + percent(sample)
+                    + " of them are). A longer check may show more");
+        }
+        if (runId == null || why != null && findings.isEmpty()) return timingOnly(why);
+        StringBuilder s = new StringBuilder("Inside the requests (").append(traced).append(" of ").append(requests).append(" traced): ");
+        s.append("about ").append(Math.round(dbCalls)).append(" database calls each.");
+        if (dbCalls == 0) s.append(" If the page uses a database, its driver isn't one DevBuddy can trace.");
+        if (findings.isEmpty()) return s.append(" No known cause of slowness was found.").toString();
+        for (Finding f : findings) s.append("\n- ").append(f.text());
+        return s.toString();
+    }
+
+    public static String timingOnly(String why) {
+        return "Timing only: " + why + ". DevBuddy doesn't guess a cause.";
+    }
+
+    private static String percent(double ratio) {
+        double p = ratio * 100;
+        return (p == Math.rint(p) ? String.valueOf((long) p) : String.valueOf(Math.round(p * 10) / 10.0)) + "%";
+    }
+}

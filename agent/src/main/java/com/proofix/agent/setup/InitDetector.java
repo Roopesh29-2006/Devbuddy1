@@ -55,10 +55,15 @@ public final class InitDetector {
 
     /** Writes the code map of {@code repo} (what the chat's read tools use) to {@code out}. */
     public static void writeGraph(Path repo, Path out) throws IOException {
+        writeGraph(repo, out, List.of());
+    }
+
+    /** The same, with {@code pages} ("METHOD /path") on the map even when no source declares them. */
+    public static void writeGraph(Path repo, Path out, List<String> pages) throws IOException {
         if (!Files.isDirectory(repo)) throw new IOException("not a folder");
         ScanResult scan = Scanner.forRepo(Limits.DEFAULTS).scan(repo);
         Detection d = new StackDetector(Limits.DEFAULTS.maxMarkerBytes()).detect(scan);
-        ConfigFactsExtractor.Result r = ConfigFactsExtractor.extract(scan, d, new MarkerReader(scan.root(), Limits.DEFAULTS.maxMarkerBytes()));
+        ConfigFactsExtractor.Result r = ConfigFactsExtractor.extract(scan, d, new MarkerReader(scan.root(), Limits.DEFAULTS.maxMarkerBytes()), pages);
         Files.createDirectories(out.toAbsolutePath().getParent());
         try {
             com.proofix.runner.graph.store.GraphStore.write(r.graph(), out);

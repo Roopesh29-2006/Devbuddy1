@@ -1,6 +1,8 @@
 package com.proofix.agent.polyglot;
 
 import com.proofix.agent.app.CommandWords;
+import com.proofix.agent.app.ReadyCheck;
+import com.proofix.agent.approval.Approver;
 import com.proofix.runner.polyglot.PolyglotEndpoint;
 import com.proofix.runner.polyglot.RepoAnalysis;
 
@@ -8,6 +10,7 @@ import java.nio.file.Path;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
@@ -23,11 +26,19 @@ public final class AppStarter {
     /** A largest table below this is too small to show slowdowns that grow with the data. */
     static final int FEW_ROWS = 100;
 
-    /** {@code analysis}: with the new page list when there is one. {@code failure}: null when the app is up. */
-    public record Started(PolyglotRepoService.RunningApp app, RepoAnalysis analysis, List<String> notes, String failure) {}
+    /** {@code analysis}: with the new page list when there is one. {@code failure}: null when the app is up.
+     * {@code notTraced}: null when its requests are traced, else the plain reason. */
+    public record Started(PolyglotRepoService.RunningApp app, RepoAnalysis analysis, List<String> notes, String failure,
+                          String notTraced) {}
 
     public static Started start(PolyglotRepoService service, RepoAnalysis analysis, String command, String baseUrl,
                                 String healthPath, boolean countRows, Consumer<String> output) {
+        return start(service, analysis, command, baseUrl, healthPath, countRows, output, null);
+    }
+
+    /** {@code approver}: asked before tracing packages are installed; null: nothing is installed. */
+    public static Started start(PolyglotRepoService service, RepoAnalysis analysis, String command, String baseUrl,
+                                String healthPath, boolean countRows, Consumer<String> output, Approver approver) {
         PolyglotRepoService.StartAppRequest asked = PolyglotRepoService.StartAppRequest.custom(
                 analysis.repoPath(), command == null || command.isBlank() ? analysis.startCommandDisplay() : command, baseUrl, healthPath);
         List<String> notes = new ArrayList<>();
@@ -47,31 +58,48 @@ public final class AppStarter {
                 python ? SafeStart.env(analysis.primaryFramework()) : Map.of());
 
         Deque<String> printed = new ArrayDeque<>();
-        PolyglotRepoService.RunningApp app = service.startApp(req, line -> {
+        Consumer<String> keep = line -> {
             synchronized (printed) {
                 if (printed.size() == KEPT_LINES) printed.removeFirst();
                 printed.addLast(line);
             }
             if (output != null) output.accept(line);
-        });
+        };
+        Tracers.Setup tracing = tracing(service, analysis, req, approver, keep);
+        PolyglotRepoService.RunningApp app = service.startApp(tracing.on() ? withEnv(req, tracing.env()) : req, keep);
+        String notTraced = Tracers.notTraced(tracing);
+        if (tracing.on() && !app.ready() && app.message().startsWith("App exited")) { // is it the tracing? then without it
+            synchronized (printed) {
+                printed.clear();
+            }
+            app = service.startApp(req, keep);
+            notTraced = "the app didn't start with tracing on, so DevBuddy started it without";
+        }
         List<String> lines;
         synchronized (printed) {
             lines = List.copyOf(printed);
         }
         if (!app.ready()) {
             // without a log file the app never ran (no command, port busy, program not found): the message says it all
-            return new Started(app, analysis, notes, app.logFile() == null ? app.message() : StartFailure.text(app.message(), lines));
+            return new Started(app, analysis, notes, app.logFile() == null ? app.message() : StartFailure.text(app.message(), lines), notTraced);
         }
         if (lines.stream().anyMatch(l -> l.contains("unapplied migration"))) {
             notes.add("Migrations not run: Django says some are not applied. Pages that need those tables will fail.");
         }
+        if (notTraced != null) {
+            notes.add(TracedCheck.timingOnly(notTraced));
+        } else {
+            List<String> missed = Tracers.untraced(tracing);
+            notes.add("Tracing is on for this start: a Quick Check also looks inside the requests."
+                    + (missed.isEmpty() ? "" : " Not traced, for example because of their version: " + String.join(", ", missed) + "."));
+        }
         String framework = analysis.primaryFramework();
-        if (!framework.equals("flask") && !framework.equals("django")) return new Started(app, analysis, notes, null);
+        if (!framework.equals("flask") && !framework.equals("django")) return new Started(app, analysis, notes, null, notTraced);
 
         PageLister.Listing listing = service.listPages(req, analysis, countRows);
         if (listing.pages() == null) {
             notes.add("Page list: " + analysis.pagesText() + ". The app couldn't be asked: " + listing.why());
-            return new Started(app, analysis, notes, null);
+            return new Started(app, analysis, notes, null, notTraced);
         }
         List<PolyglotEndpoint> pages = listing.pages();
         RepoAnalysis known = analysis.withPages(pages, RepoAnalysis.FROM_RUNNING_APP);
@@ -79,7 +107,32 @@ public final class AppStarter {
                 + (listing.leftOut() > 0 ? (framework.equals("django") ? " Left out: the admin site." : " Left out: static files.") : ""));
         String rows = rowsNote(listing.rows());
         if (rows != null) notes.add(rows);
-        return new Started(app, known, notes, null);
+        return new Started(app, known, notes, null, notTraced);
+    }
+
+    /** Flask, Django and Node apps are traced; the rest is timed. */
+    private static Tracers.Setup tracing(PolyglotRepoService service, RepoAnalysis analysis, PolyglotRepoService.StartAppRequest req,
+                                         Approver approver, Consumer<String> say) {
+        String language = analysis.primaryLanguage();
+        String framework = analysis.primaryFramework();
+        boolean python = language.equals("python");
+        if (!python && !language.equals("javascript") && !language.equals("typescript")) {
+            return Tracers.Setup.off("DevBuddy has no tracing for " + language + " yet");
+        }
+        if (python && !framework.equals("flask") && !framework.equals("django")) {
+            return Tracers.Setup.off("DevBuddy's Python tracing covers Flask and Django");
+        }
+        if (req.startCommand().isEmpty() || ReadyCheck.portBusy(req.baseUrl())) return Tracers.Setup.off("the app wasn't started");
+        String own = python && !analysis.startCommand().isEmpty()
+                ? CommandWords.resolveIn(analysis.startCommand(), req.repoPath()).get(0) : "python";
+        return new Tracers(service.paths()).prepare(python ? Tracers.PYTHON : Tracers.NODE, req.startCommand(), own, System.getenv(),
+                approver, say);
+    }
+
+    private static PolyglotRepoService.StartAppRequest withEnv(PolyglotRepoService.StartAppRequest r, Map<String, String> more) {
+        Map<String, String> env = new HashMap<>(r.env());
+        env.putAll(more);
+        return new PolyglotRepoService.StartAppRequest(r.repoPath(), r.startCommand(), r.baseUrl(), r.healthPath(), r.readyTimeoutSeconds(), env);
     }
 
     /** What the row counts mean; null when they were not asked for or are fine. */

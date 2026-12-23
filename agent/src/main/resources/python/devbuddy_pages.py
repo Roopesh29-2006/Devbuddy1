@@ -76,10 +76,12 @@ def django_pages():
 
 
 def django_text(pattern):
+    return readable(str(pattern))
+
+
+def readable(text):
     """The address part in readable form: a path() part as written, a re_path() part with <name> for its groups."""
-    from django.urls.resolvers import RegexPattern
-    text = str(pattern)
-    if not isinstance(pattern, RegexPattern):
+    if not re.search(r"[\\^$()?*+]", text):
         return text
     out, i = [], 0
     while i < len(text):

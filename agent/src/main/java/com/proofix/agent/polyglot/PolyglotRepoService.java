@@ -179,7 +179,13 @@ public final class PolyglotRepoService implements AutoCloseable {
             double baselineP95Ms,
             double peakP95Ms) {}
 
+    /** Sends one level's load; {@link TracedCheck} also reads the traces it leaves. */
+    public interface LevelRun {
+        LoadGenerator.Result run(LoadGenerator.Spec spec, LoadGenerator.Progress progress) throws AngioException;
+    }
+
     private final Path workspaceRoot;
+    private final AngioPaths paths;
     private final GitCloneService gitCloneService;
     private final Object appLock = new Object();
     private Process managedProcess;
@@ -187,14 +193,32 @@ public final class PolyglotRepoService implements AutoCloseable {
     private final Thread shutdownHook;
 
     public PolyglotRepoService() {
-        this(defaultWorkspaceRoot());
+        this(defaultWorkspaceRoot(), defaultPaths());
     }
 
     public PolyglotRepoService(Path workspaceRoot) {
+        this(workspaceRoot, new AngioPaths(workspaceRoot));
+    }
+
+    private PolyglotRepoService(Path workspaceRoot, AngioPaths paths) {
+        this.paths = paths;
         this.workspaceRoot = workspaceRoot.toAbsolutePath().normalize();
         this.gitCloneService = new GitCloneService(this.workspaceRoot.resolve("clones"));
         this.shutdownHook = new Thread(this::stopApp, "devbuddy-polyglot-stop");
         Runtime.getRuntime().addShutdownHook(this.shutdownHook);
+    }
+
+    private static AngioPaths defaultPaths() {
+        try {
+            return AngioPaths.fromSystem();
+        } catch (AngioException e) {
+            return new AngioPaths(defaultWorkspaceRoot());
+        }
+    }
+
+    /** DevBuddy's data folder: tracing packages, traces and runs. */
+    public AngioPaths paths() {
+        return paths;
     }
 
     private static Path defaultWorkspaceRoot() {
@@ -432,6 +456,12 @@ public final class PolyglotRepoService implements AutoCloseable {
      */
     public QuickCheckResult runQuickCheck(QuickCheckRequest request, Consumer<QuickCheckProgress> progressListener)
             throws AngioException {
+        return runQuickCheck(request, progressListener, new LoadGenerator()::run);
+    }
+
+    /** The same check with every level sent by {@code levelRun}. */
+    public QuickCheckResult runQuickCheck(QuickCheckRequest request, Consumer<QuickCheckProgress> progressListener, LevelRun levelRun)
+            throws AngioException {
         String baseUrl = normalizeBaseUrl(request.baseUrl());
         String effectivePath = sanitizePathParams(request.path());
         LoopbackGuard.check(baseUrl);
@@ -454,7 +484,6 @@ public final class PolyglotRepoService implements AutoCloseable {
         byte[] bodyBytes = (effectiveBody == null || effectiveBody.isEmpty())
                 ? null : effectiveBody.getBytes(StandardCharsets.UTF_8);
         Duration perLevel = Duration.ofSeconds(request.secondsPerLevel());
-        LoadGenerator generator = new LoadGenerator();
 
         List<StepUp.Level> rawLevels = new ArrayList<>();
         List<LevelSummary> summaries = new ArrayList<>();
@@ -469,7 +498,7 @@ public final class PolyglotRepoService implements AutoCloseable {
 
             LoadGenerator.Spec spec = new LoadGenerator.Spec(
                     baseUrl, request.method(), effectivePath, bodyBytes, users, perLevel, Duration.ZERO);
-            LoadGenerator.Result res = generator.run(spec, snap -> {
+            LoadGenerator.Result res = levelRun.run(spec, snap -> {
                 double sec = Math.max(0.1, snap.elapsedMillis() / 1000.0);
                 emitProgress(progressListener, new QuickCheckProgress(
                         levelIdx + 1, totalLevels, snap.users(), snap.elapsedMillis(),

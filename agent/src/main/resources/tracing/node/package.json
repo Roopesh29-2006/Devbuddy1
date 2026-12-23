@@ -1,0 +1,1 @@
+{"name":"devbuddy-tracer-node","version":"1.0.0","private":true,"dependencies":{"@opentelemetry/api":"1.9.0","@opentelemetry/auto-instrumentations-node":"0.81.2","@opentelemetry/core":"2.12.0","@opentelemetry/sdk-trace-node":"2.12.0"}}

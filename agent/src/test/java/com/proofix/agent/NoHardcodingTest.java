@@ -26,9 +26,12 @@ class NoHardcodingTest {
     /** Gemini's schema keyword, nothing else: .items( , "items" , \"items\" , {@code items} */
     static final Pattern SCHEMA_ITEMS = Pattern.compile("\\.items\\(|\\\\?\"items\\\\?\"|\\{@code items\\}");
 
+    /** The checksums of the pinned tracing packages: random letters and digits. */
+    static final Pattern CHECKSUM = Pattern.compile("sha512-[A-Za-z0-9+/]{86}==|--hash=sha256:[0-9a-f]{64}");
+
     static List<String> offenders(String line) {
         List<String> found = new ArrayList<>();
-        Matcher m = DEMO.matcher(SCHEMA_ITEMS.matcher(line).replaceAll(" "));
+        Matcher m = DEMO.matcher(CHECKSUM.matcher(SCHEMA_ITEMS.matcher(line).replaceAll(" ")).replaceAll(" "));
         while (m.find()) found.add(m.group());
         return found;
     }
@@ -57,6 +60,8 @@ class NoHardcodingTest {
         assertEquals(List.of("53", "89.7"), offenders("About 53 calls, 89.7% waiting"));
         assertEquals(List.of("shoppers", "QuickCart"), offenders("100 shoppers on QuickCart"));
         assertEquals(List.of(), offenders("Schema.builder().items(ref()) if (!s.has(\"items\")) {@code items}"));
+        assertEquals(List.of(), offenders("--hash=sha256:" + "a53b".repeat(16)));
+        assertEquals(List.of("53"), offenders("--hash=sha256:" + "a53b".repeat(16) + " 53"));
         assertEquals(List.of(), offenders("needs \\\"items\\\" here"));
         assertEquals(List.of(), offenders("1537 ms, 0.53 share, 153 users, CartesianProduct"));
     }
