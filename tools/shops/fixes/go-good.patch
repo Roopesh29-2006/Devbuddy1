@@ -1,0 +1,58 @@
+diff --git a/shop.go b/shop.go
+index 44556e4..ea5f27d 100644
+--- a/shop.go
++++ b/shop.go
+@@ -22,44 +22,24 @@ type line struct {
+ 	PriceCents int    `json:"priceCents"`
+ }
+ 
+-type cartItem struct {
+-	productID, quantity int
+-}
+-
+-// cartItems lists the cart's items in the order they were added.
+-func cartItems(ctx context.Context, db *sql.DB, cartID int) ([]cartItem, error) {
+-	rows, err := db.QueryContext(ctx, "SELECT product_id, quantity FROM cart_items WHERE cart_id = $1 ORDER BY id", cartID)
+-	if err != nil {
+-		return nil, err
+-	}
+-	defer rows.Close()
+-	var items []cartItem
+-	for rows.Next() {
+-		var it cartItem
+-		if err := rows.Scan(&it.productID, &it.quantity); err != nil {
+-			return nil, err
+-		}
+-		items = append(items, it)
+-	}
+-	return items, rows.Err()
+-}
+-
+-// cartLines returns every item of the cart with its product.
++// cartLines returns every item of the cart with its product, in the order they were added.
+ func cartLines(ctx context.Context, db *sql.DB, cartID int) ([]line, error) {
+-	items, err := cartItems(ctx, db, cartID)
++	// all in one call
++	rows, err := db.QueryContext(ctx, `SELECT p.name, i.quantity, p.price_cents FROM cart_items i
++		JOIN products p ON p.id = i.product_id WHERE i.cart_id = $1 ORDER BY i.id`, cartID)
+ 	if err != nil {
+ 		return nil, err
+ 	}
++	defer rows.Close()
+ 	lines := []line{}
+-	for _, it := range items { // SLOW (N+1): one database call per item
+-		l := line{Quantity: it.quantity}
+-		if err := db.QueryRowContext(ctx, "SELECT name, price_cents FROM products WHERE id = $1", it.productID).
+-			Scan(&l.Product, &l.PriceCents); err != nil {
++	for rows.Next() {
++		var l line
++		if err := rows.Scan(&l.Product, &l.Quantity, &l.PriceCents); err != nil {
+ 			return nil, err
+ 		}
+ 		lines = append(lines, l)
+ 	}
+-	return lines, nil
++	return lines, rows.Err()
+ }
+ 
+ func routes(db *sql.DB) http.Handler {

@@ -4,3 +4,7 @@ runner/src/test/resources/fixtures/** -text
 tools/*.sh text eol=lf
 packaging/devbuddy text eol=lf
 packaging/devbuddy.cmd text eol=crlf
+
+# ---- Practice shops: the fixes are patches, so line endings must not change ----
+demo/*-shop/** text eol=lf
+tools/shops/fixes/*.patch text eol=lf
