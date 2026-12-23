@@ -96,13 +96,15 @@ class LoadProgressTest {
         }
         live.record(5_000_000_000L, 429); // rate-limited: counted, never timed
         double exact = LatencyStats.of(nanos).p95Nanos() / 1e6;
-        double approx = live.p95Ms();
+        double approx = live.percentileMs(0.95);
         assertTrue(approx >= exact && approx <= exact * LoadGenerator.Live.BASE * 1.001, approx + " vs exact " + exact);
         LoadGenerator.Snapshot s = live.snapshot(10, 2_000_000_000L);
         assertEquals(1001, s.requests());
         assertEquals(1, s.rateLimited());
         assertEquals(0, s.errors());
         assertEquals(500.5, s.avgMs(), 0.001);
+        assertEquals(500, s.p50Ms(), 25.5);
+        assertEquals(990, s.p99Ms(), 50);
         assertEquals(2000, s.elapsedMillis());
     }
 

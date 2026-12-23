@@ -105,11 +105,9 @@ Backlog
 
 - MANY_DB_CALLS counts database calls only, so many different queries look like an N+1 too. It could compare a hash of the normalized query shape to tell repeated queries from different ones.
 - Express: checks said that about 75% of the time can't be explained. Those runs used a stand-in PostgreSQL with one connection, so it may be waiting for a connection. Recheck with the real PostgreSQL of the demo apps before changing any rule.
-- The breaking point rule (p95 doubles) gives false positives on very fast endpoints: from 12.6 to 27.0 ms counts as breaking. Consider also requiring a minimum absolute rise. Tests against fast stubs that sometimes fail, listed here as one shared cause (seen directly in the first; likely, not proven, in the others):
-  - agent: `StepUpRateLimitEndToEndTest.theLimiterIsCountedAsRateLimitedNotAsTheAppBreaking` (failed in a full run and in 4 of 5 runs alone on 2026-12-23, laptop on battery)
-  - agent: `RateToolTest.theTargetRateMeasuredIsLabelledMeasured` (failed once in a partial run, stopping after 2 of 4 levels; passed in the next full run)
-  - agent: `ConfigChatTest.theModelRunsTheRateTestAfterTheYes`
-  - runner: `RateStepUpTest.stopsWhenTheTargetRateWasMeasured`
+- The breaking point rule now needs p95 to more than double and to rise by at least 50 ms (`Slowdown`). 50 ms is a choice based on two false alarms (rises of 14 and 22 ms); check it again with real apps.
+- A slow first level (an app still warming up) can hide a real breaking point, because every level is compared with it.
+- runner: `RateStepUpTest.stopsWhenTheTargetRateWasMeasured` still fails sometimes, but not because of the breaking point rule: the test machine sends some requests late (26 to 500 ms), so the level counts as limited by the test machine. Its scenario missed the target in 3 of 15 runs on 2026-12-23. Its levels last 1 s and have no warm-up; other timing tests can fail the same way on a busy machine.
 - Record whether a measurement ran on battery, in a power-saving mode or on a busy machine, and warn about it next to the result.
 
 Test any Spring app (devbuddy.yml)

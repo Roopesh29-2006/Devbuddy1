@@ -507,7 +507,7 @@ public final class UiWorkbench implements AutoCloseable {
                     PolyglotRepoService.QuickCheckResult res = repoService.runQuickCheck(qReq, prog -> {
                         double errPct = prog.requests() > 0 ? (prog.errors() * 100.0) / prog.requests() : 0.0;
                         telemetry.updateLiveLoad(epLabel, prog.users(), prog.rps(), prog.avgMs(),
-                                prog.avgMs() * 0.85, prog.p95Ms(), prog.p95Ms() * 1.25,
+                                prog.p50Ms(), prog.p95Ms(), prog.p99Ms(),
                                 errPct, prog.requests(), prog.errors(), "loading");
                     });
                     double p95 = res.peakP95Ms();
@@ -892,9 +892,7 @@ public final class UiWorkbench implements AutoCloseable {
             PolyglotRepoService.LevelRun levelRun = look == null ? new LoadGenerator()::run : look.open(req.method(), req.path());
             PolyglotRepoService.QuickCheckResult result = repoService.runQuickCheck(req, prog -> {
                 double errPct = prog.requests() > 0 ? (prog.errors() * 100.0) / prog.requests() : 0.0;
-                double p50Est = prog.avgMs() * 0.85;
-                double p99Est = prog.p95Ms() * 1.25;
-                telemetry.updateLiveLoad(pageLabel, prog.users(), prog.rps(), prog.avgMs(), p50Est, prog.p95Ms(), p99Est,
+                telemetry.updateLiveLoad(pageLabel, prog.users(), prog.rps(), prog.avgMs(), prog.p50Ms(), prog.p95Ms(), prog.p99Ms(),
                         errPct, prog.requests(), prog.errors(), prog.phase());
                 if (events != null) {
                     Map<String, Object> pe = new LinkedHashMap<>();
@@ -907,7 +905,9 @@ public final class UiWorkbench implements AutoCloseable {
                     pe.put("requests", prog.requests());
                     pe.put("errors", prog.errors());
                     pe.put("avgMs", prog.avgMs());
+                    pe.put("p50Ms", prog.p50Ms());
                     pe.put("p95Ms", prog.p95Ms());
+                    pe.put("p99Ms", prog.p99Ms());
                     events.emit("progress", pe);
                 }
             }, levelRun);

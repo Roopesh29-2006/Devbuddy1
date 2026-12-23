@@ -379,7 +379,9 @@ java -jar runner\target\devbuddy-runner.jar angio verify-agent [<agent.jar>]
      `stepup-summary.json` gets `mapped: false` and a fixed `mapReason`.
   5. Writes `stepup-summary.json` next to the level folders and prints the result.
   - **Breaking point rule** (printed with the reason): the first level where the slowest 5% (p95)
-    is more than 2x the first level's p95, or where errors are at least 1% of requests. Errors on
+    is more than 2x the first level's p95 and at least 50 ms above it, or where errors are at least
+    1% of requests. A smaller rise on a fast page is noted as "Got slower ... but still fast: not a
+    breaking point" (from 10 ms up). The rate test uses the same rule (`Slowdown`). Errors on
     the first level count too. A level where no request finished is a breaking point. If no
     level matches: "No breaking point found up to N users."
   - **Early stop:** when a level hits the 1,000,000-request cap, more than 20% of its requests

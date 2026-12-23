@@ -31,7 +31,7 @@ class RateReportTest {
         return new RateLoadGenerator.LevelResult(rate, sent, sent, sent, sent - err, 0, 0,
                 Map.of("timeout", 0L, "4xx", 0L, "5xx", err, "connection", 0L), Map.of(), rate, thr, thr * (1 - errShare), ns, ns,
                 (long) (p95Ms * 1e6), (long) (p95Ms * 1.5e6), (long) (p95Ms * 2e6),
-                List.of(new RateLoadGenerator.PageResult("GET /accounts", sent, sent - err, err, new LatencyStats(sent, ns, ns, (long) (p95Ms * 1e6), ns))),
+                List.of(new RateLoadGenerator.PageResult("GET /accounts", sent, sent - err, err, new LatencyStats(sent, ns, ns, (long) (p95Ms * 1e6), ns, ns))),
                 new RateLoadGenerator.Health(1, 2, 0.1, 0.3, 0, limited, limited ? "the test machine sent late" : null), null, 60_000_000_000L, 0);
     }
 

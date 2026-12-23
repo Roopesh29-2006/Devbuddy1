@@ -45,13 +45,13 @@ class RateStepUpTest {
         assertNull(RateStepUp.knee(List.of(lvl(200, 200, 18, 0, false), lvl(800, 800, 20, 0, false), fell)));
         assertTrue(RateStepUp.machineOverloaded(fell).contains("overloaded"));
         // late and merely slower: still the test machine's level, left out
-        assertNull(RateStepUp.knee(List.of(lvl(200, 200, 18, 0, false), lvl(800, 790, 60, 0, true))));
+        assertNull(RateStepUp.knee(List.of(lvl(200, 200, 18, 0, false), lvl(800, 790, 90, 0, true))));
     }
 
     @Test
     void kneeOnLatencyThroughputOrErrors() {
         assertNull(RateStepUp.knee(List.of(lvl(25, 25, 10, 0, false), lvl(50, 50, 12, 0, false), lvl(100, 99, 15, 0, false))));
-        RateStepUp.Knee k = RateStepUp.knee(List.of(lvl(25, 25, 10, 0, false), lvl(50, 50, 12, 0, false), lvl(100, 99, 25, 0, false)));
+        RateStepUp.Knee k = RateStepUp.knee(List.of(lvl(25, 25, 10, 0, false), lvl(50, 50, 12, 0, false), lvl(100, 99, 61, 0, false)));
         assertEquals(2, k.index());
         assertTrue(k.reason().contains("slowest 5%"));
         k = RateStepUp.knee(List.of(lvl(25, 25, 10, 0, false), lvl(50, 50, 12, 0, false), lvl(100, 54, 14, 0, false)));
@@ -59,6 +59,21 @@ class RateStepUpTest {
         assertTrue(k.reason().contains("throughput stopped rising"), k.reason());
         k = RateStepUp.knee(List.of(lvl(25, 25, 10, 0, false), lvl(50, 50, 12, 0.02, false)));
         assertTrue(k.reason().contains("errors reached 2.0%"), k.reason());
+    }
+
+    @Test
+    void aFastAppThatGetsALittleSlowerGetsANoteNotAKnee() throws Exception {
+        List<RateLoadGenerator.LevelResult> ls = List.of(lvl(25, 25, 12.6, 0, false), lvl(50, 50, 27, 0, false), lvl(100, 100, 90, 0, true));
+        assertNull(RateStepUp.knee(ls));
+        assertEquals("Got slower at 50 requests per second (slowest 5% went from 12.6 ms to 27.0 ms) but still fast: not a breaking point.",
+                RateStepUp.gotSlower(ls), "the level limited by the test machine is left out");
+        // and it neither re-runs the level nor stops before the target
+        RateStepUp.Outcome o = RateStepUp.run(script(lvl(25, 25, 12.6, 0, false), lvl(50, 50, 27, 0, false), lvl(100, 100, 27, 0, false)),
+                onePage(), new RateStepUp.Plan(25, 100, 2000, Duration.ofSeconds(1), Duration.ofMinutes(5), Duration.ZERO, Duration.ZERO, 1.0), CAPS, null);
+        assertNull(o.recheck());
+        assertTrue(o.targetMeasured());
+        // a fast app that stops keeping up is still caught by its throughput
+        assertNotNull(RateStepUp.knee(List.of(lvl(25, 25, 10, 0, false), lvl(50, 26, 24, 0, false))));
     }
 
     @Test
@@ -226,7 +241,7 @@ class RateStepUpTest {
 
     @Test
     void headroomSaysWhereItStartsSlowing() throws Exception {
-        RateStepUp.Outcome o = RateStepUp.run(script(fine(400), fine(800), fine(1000), lvl(1500, 1500, 1500, 60, 0, 0, 0, false, null)),
+        RateStepUp.Outcome o = RateStepUp.run(script(fine(400), fine(800), fine(1000), lvl(1500, 1500, 1500, 90, 0, 0, 0, false, null)),
                 onePage(), plan(400, 1000), CAPS, null);
         assertEquals(RateStepUp.HeadroomKind.SLOWS, o.headroom().kind());
         assertTrue(o.headroom().text().startsWith("starts slowing at 1,500 requests per second (1.5x the target)"), o.headroom().text());

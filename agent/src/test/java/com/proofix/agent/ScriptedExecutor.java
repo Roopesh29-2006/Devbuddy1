@@ -47,7 +47,7 @@ public final class ScriptedExecutor implements StepUpExecutor {
         long ms = 1_000_000L;
         return new LoadGenerator.Result(0, Duration.ofSeconds(30).toNanos(), answered + rateLimited, answered - errors, errors,
                 errors == 0 ? Map.of() : Map.of("500", errors),
-                new LatencyStats(answered, avgMs * ms, avgMs * ms, p95Ms * ms, 2 * p95Ms * ms), (answered + rateLimited) / 30.0,
+                new LatencyStats(answered, avgMs * ms, avgMs * ms, p95Ms * ms, 2 * p95Ms * ms, 2 * p95Ms * ms), (answered + rateLimited) / 30.0,
                 false, rateLimited, rateLimited == 0 ? Map.of() : Map.of("429", rateLimited));
     }
 
@@ -79,11 +79,12 @@ public final class ScriptedExecutor implements StepUpExecutor {
             LoadGenerator.Result result = level.apply(users);
             if (liveSnapshots) {
                 listener.second(new LoadGenerator.Snapshot(users, r.perLevel().toMillis() / 2, result.requests() / 2, result.errors() / 2,
-                        result.rateLimited() / 2, result.latency().avgNanos() / 1e6, result.latency().p95Nanos() / 1e6));
+                        result.rateLimited() / 2, result.latency().avgNanos() / 1e6,
+                        result.latency().p50Nanos() / 1e6, result.latency().p95Nanos() / 1e6, result.latency().p99Nanos() / 1e6));
             }
             clock.advance(r.perLevel().plus(levelOverrun));
             StepUp.Level l = new StepUp.Level(users, result, new TraceFile.Measure(100, 53, 53, 53,
-                    new LatencyStats(0, 0, 0, 0, 0), 0, 0));
+                    new LatencyStats(0, 0, 0, 0, 0, 0), 0, 0));
             String f = String.format("users-%03d", users);
             measured.add(l);
             folders.add(f);

@@ -60,6 +60,30 @@ class TelemetryAndWorkbenchTest {
         }
     }
 
+    /** p50 and p99 are the measured ones of the event, and 0 without them: never worked out from the average or the p95. */
+    @Test
+    void thePercentilesOfTheLiveTilesAreMeasuredNeverEstimated() {
+        Events events = new Events();
+        try (TelemetryCollector tc = new TelemetryCollector(0)) {
+            tc.attachEvents(events);
+            for (String type : java.util.List.of("progress", "level")) {
+                Map<String, Object> e = new java.util.HashMap<>(Map.of("tag", "stepup", "state", "live", "page", "GET /a", "users", 5,
+                        "requests", 100, "errors", 0, "avgMs", 20.0, "p95Ms", 40.0));
+                e.putAll(Map.of("p50Ms", 7.0, "p99Ms", 310.0));
+                events.emit(type, e);
+                Map<?, ?> load = (Map<?, ?>) tc.sampleNow().get("load");
+                assertEquals(7.0, load.get("p50Ms"), type);
+                assertEquals(310.0, load.get("p99Ms"), type);
+                e.remove("p50Ms");
+                e.remove("p99Ms");
+                events.emit(type, e);
+                load = (Map<?, ?>) tc.sampleNow().get("load");
+                assertEquals(0.0, load.get("p50Ms"), type);
+                assertEquals(0.0, load.get("p99Ms"), type);
+            }
+        }
+    }
+
     @Test
     void pageServesTelemetrySnapshotSseProofCardAndKnobs() throws Exception {
         ByteArrayOutputStream sink = new ByteArrayOutputStream();

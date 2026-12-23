@@ -144,7 +144,9 @@ public final class PolyglotRepoService implements AutoCloseable {
             long errors,
             long rateLimited,
             double avgMs,
+            double p50Ms,
             double p95Ms,
+            double p99Ms,
             double rps,
             String phase) {}
 
@@ -494,7 +496,7 @@ public final class PolyglotRepoService implements AutoCloseable {
             int users = request.levels().get(i);
             int levelIdx = i;
             emitProgress(progressListener, new QuickCheckProgress(
-                    levelIdx + 1, totalLevels, users, 0, 0, 0, 0, 0, 0, 0, "running"));
+                    levelIdx + 1, totalLevels, users, 0, 0, 0, 0, 0, 0, 0, 0, 0, "running"));
 
             LoadGenerator.Spec spec = new LoadGenerator.Spec(
                     baseUrl, request.method(), effectivePath, bodyBytes, users, perLevel, Duration.ZERO);
@@ -503,7 +505,7 @@ public final class PolyglotRepoService implements AutoCloseable {
                 emitProgress(progressListener, new QuickCheckProgress(
                         levelIdx + 1, totalLevels, snap.users(), snap.elapsedMillis(),
                         snap.requests(), snap.errors(), snap.rateLimited(),
-                        round2(snap.avgMs()), round2(snap.p95Ms()), round2(snap.requests() / sec), "running"));
+                        round2(snap.avgMs()), round2(snap.p50Ms()), round2(snap.p95Ms()), round2(snap.p99Ms()), round2(snap.requests() / sec), "running"));
             });
 
             StepUp.Level level = new StepUp.Level(users, res, null);
@@ -513,7 +515,7 @@ public final class PolyglotRepoService implements AutoCloseable {
             double errPct = res.answered() == 0 ? 0.0 : (100.0 * res.errors() / res.answered());
             double p95Ms = lat.p95Nanos() / 1e6;
             double maxMs = lat.maxNanos() / 1e6;
-            double p99Ms = lat.count() < 100 ? maxMs : (p95Ms + (maxMs - p95Ms) * 0.65);
+            double p99Ms = lat.p99Nanos() / 1e6;
             summaries.add(new LevelSummary(
                     users,
                     res.requests(),
@@ -558,7 +560,7 @@ public final class PolyglotRepoService implements AutoCloseable {
         emitProgress(progressListener, new QuickCheckProgress(
                 summaries.size(), totalLevels,
                 summaries.isEmpty() ? 0 : summaries.get(summaries.size() - 1).users(),
-                0, totalReqs, totalErrs, 0, 0, peakP95, peakRps, "done"));
+                0, totalReqs, totalErrs, 0, 0, 0, peakP95, 0, peakRps, "done"));
 
         return new QuickCheckResult(
                 baseUrl,

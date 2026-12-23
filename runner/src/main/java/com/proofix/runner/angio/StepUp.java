@@ -9,10 +9,10 @@ import java.util.Locale;
  * The step-up test's rules, kept free of I/O so they can be tested on synthetic results: which
  * levels are allowed, when to stop early, where the breaking point is, and the plain-English text.
  *
- * <p><b>Breaking point:</b> the first level whose slowest 5% (client p95) is more than
- * {@link #P95_FACTOR} times the first level's, or whose errors are at least {@link #ERROR_SHARE}
+ * <p><b>Breaking point:</b> the first level whose slowest 5% (client p95) rose too much over the
+ * first level's ({@link Slowdown#breaks}), or whose errors are at least {@link #ERROR_SHARE}
  * of its requests (the first level counts too). A level where no request finished is a breaking
- * point as well.
+ * point as well. A page that only got a little slower gets a note instead ({@link #gotSlower}).
  *
  * <p><b>Rate limits:</b> responses from the app's rate limiter ({@link LoadGenerator.Result#rateLimited})
  * are never errors and never a breaking point: the error share and the p95 cover only the requests
@@ -29,7 +29,6 @@ public final class StepUp {
     public static final int MAX_LEVELS = 10;
     /** All levels plus the warm-up. */
     public static final Duration MAX_TOTAL = Duration.ofMinutes(30);
-    public static final double P95_FACTOR = 2.0;
     public static final double ERROR_SHARE = 0.01;
     public static final double STOP_ERROR_SHARE = 0.20;
 
@@ -112,7 +111,7 @@ public final class StepUp {
             }
             List<String> why = new ArrayList<>();
             long p95 = l.load().latency().p95Nanos();
-            if (i > base && p95 > P95_FACTOR * baseP95) {
+            if (i > base && Slowdown.breaks(baseP95, p95)) {
                 why.add("slowest 5% went from " + PlainSummary.time(baseP95) + " to " + PlainSummary.time(p95));
             }
             if (l.errorShare() >= ERROR_SHARE) {
@@ -121,6 +120,27 @@ public final class StepUp {
             if (!why.isEmpty()) return new BreakingPoint(i, l.users(), String.join(" and ", why));
         }
         return null;
+    }
+
+    /**
+     * The note for a page whose slowest 5% rose, but too little for a breaking point ({@link Slowdown#onlySlower}), at
+     * the slowest such level. Null when there is none, or when there is a breaking point.
+     */
+    public static String gotSlower(List<Level> levels) {
+        if (breakingPoint(levels) != null) return null;
+        long base = -1;
+        Level worst = null;
+        for (Level l : levels) {
+            if (l.load().answered() == 0) continue; // the limiter answered, not the app
+            long p95 = l.load().latency().p95Nanos();
+            if (base < 0) {
+                base = p95;
+            } else if (Slowdown.onlySlower(base, p95) && (worst == null || p95 > worst.load().latency().p95Nanos())) {
+                worst = l;
+            }
+        }
+        return worst == null ? null
+                : Slowdown.note(users(worst.users()), base, worst.load().latency().p95Nanos(), PlainSummary::time);
     }
 
     /**
@@ -166,6 +186,8 @@ public final class StepUp {
         } else {
             int top = levels.isEmpty() ? 0 : levels.get(levels.size() - 1).users();
             s.append("No breaking point found up to ").append(users(top)).append('.');
+            String slower = gotSlower(levels);
+            if (slower != null) s.append(' ').append(slower);
         }
         s.append(' ').append(dbCalls(thing, levels));
         Integer limitedAt = rateLimitedFrom(levels);

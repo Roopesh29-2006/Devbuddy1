@@ -326,6 +326,9 @@ public final class TestCommand {
             if (r.outcome().knee() != null) {
                 sout.println("Breaking point (MEASURED): about " + com.proofix.agent.rate.Fmt.rate(r.outcome().knee().rate())
                         + " requests per second: " + r.outcome().knee().reason() + ".");
+            } else if (!r.outcome().inconclusive()) {
+                String slower = RateStepUp.gotSlower(r.outcome().levels());
+                if (slower != null) sout.println(slower);
             }
             if (r.outcome().headroom() != null) {
                 sout.println("Headroom past the target" + (r.outcome().headroom().kind() == RateStepUp.HeadroomKind.NOT_RUN ? "" : " (MEASURED)")

@@ -12,7 +12,7 @@ import java.util.Locale;
  * in the total time cap. A short warm-up at the start rate runs first and is not counted.
  *
  * <p><b>Knee</b> (the first level where the app stops keeping up; levels limited by the test machine never count):
- * the slowest 5% is more than {@value #P95_FACTOR}x the first level's, or throughput rose less than
+ * the slowest 5% rose too much over the first level's ({@link Slowdown#breaks}), or throughput rose less than
  * {@value #MIN_GAIN} while the sent rate rose at least {@value #MIN_RATE_RISE}, or more than
  * {@value #ERROR_SHARE} of the answers were errors.
  *
@@ -26,7 +26,6 @@ import java.util.Locale;
 public final class RateStepUp {
     private RateStepUp() {}
 
-    public static final double P95_FACTOR = 2.0;
     public static final double MIN_GAIN = 0.10;
     public static final double MIN_RATE_RISE = 0.50;
     public static final double ERROR_SHARE = 0.01;
@@ -219,7 +218,7 @@ public final class RateStepUp {
             List<String> why = new ArrayList<>();
             if (base == null) {
                 base = l;
-            } else if (l.p95Nanos() > P95_FACTOR * base.p95Nanos()) {
+            } else if (Slowdown.breaks(base.p95Nanos(), l.p95Nanos())) {
                 why.add("the slowest 5% went from " + ms(base.p95Nanos()) + " to " + ms(l.p95Nanos()));
             }
             if (prev != null && l.sentRate() >= (1 + MIN_RATE_RISE) * prev.sentRate()
@@ -237,6 +236,26 @@ public final class RateStepUp {
             prev = l;
         }
         return null;
+    }
+
+    /**
+     * The note for an app whose slowest 5% rose, but too little for a knee ({@link Slowdown#onlySlower}), at the slowest
+     * such level. Null when there is none, or when there is a knee. Levels limited by the test machine never count.
+     */
+    public static String gotSlower(List<RateLoadGenerator.LevelResult> levels) {
+        if (knee(levels) != null) return null;
+        RateLoadGenerator.LevelResult base = null;
+        RateLoadGenerator.LevelResult worst = null;
+        for (RateLoadGenerator.LevelResult l : levels) {
+            if (machineWhy(l) != null) continue;
+            if (base == null) {
+                base = l;
+            } else if (Slowdown.onlySlower(base.p95Nanos(), l.p95Nanos()) && (worst == null || l.p95Nanos() > worst.p95Nanos())) {
+                worst = l;
+            }
+        }
+        return worst == null ? null : Slowdown.note(String.format(Locale.ROOT, "%,.0f requests per second", worst.offeredRate()),
+                base.p95Nanos(), worst.p95Nanos(), RateStepUp::ms);
     }
 
     /** Total time a level costs: its duration plus the drain allowance. */
