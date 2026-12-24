@@ -279,6 +279,30 @@ class RepoProofTest {
         assertTrue(r.getMessage().contains("a copy would still use extra from your folder"), r.getMessage());
     }
 
+    /** Debug toolbars turn a redirect to the login into a normal page with a link. */
+    @Test
+    void aHeldBackLoginRedirectIsSeen() {
+        String flask = "<html><head>\n<title>Redirect intercepted</title></head><p>Location: <a href=\"%s\">x</a>";
+        String django = "<title>Django Debug Toolbar Redirects Panel: 302 Found</title><a id=\"redirect_to\" href=\"%s\">x</a>";
+        for (String page : List.of(flask, django)) {
+            assertTrue(LoginGate.asksForLogin(200, null, page.formatted("/auth/login?a=1&amp;next=%2Fadmin")));
+            assertFalse(LoginGate.asksForLogin(200, null, page.formatted("/basket/")));
+        }
+        assertFalse(LoginGate.asksForLogin(200, null, "<title>Shop</title><a href=\"/login\">Log in</a>"), "a page with a login link");
+        assertTrue(LoginGate.asksForLogin(302, "/login", ""));
+    }
+
+    @Test
+    void aNewPythonEnvironmentIsNoChange() throws Exception {
+        TempRepo repo = new TempRepo(dir.resolve("fresh"));
+        com.proofix.agent.proof.Git git = new com.proofix.agent.proof.Git(repo.dir, dir.resolve("hooks"), System.getenv());
+        assertEquals(List.of(), com.proofix.agent.proof.Copies.changed(git, repo.dir));
+        Files.writeString(Files.createDirectories(repo.dir.resolve("env1")).resolve("pyvenv.cfg"), "");
+        assertEquals(List.of(), com.proofix.agent.proof.Copies.changed(git, repo.dir));
+        Files.writeString(repo.dir.resolve("notes.txt"), "x");
+        assertEquals(List.of("notes.txt"), com.proofix.agent.proof.Copies.changed(git, repo.dir));
+    }
+
     /** Known security tokens are taken out; everything around them is still compared, also far down a long page. */
     @Test
     void securityTokensAreNotAChange() {

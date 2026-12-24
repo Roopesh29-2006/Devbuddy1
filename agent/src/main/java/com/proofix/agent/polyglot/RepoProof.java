@@ -78,6 +78,7 @@ public final class RepoProof {
                 s.append(" These local files are not in git, so DevBuddy copies them into the two copies and deletes those copies afterwards: ")
                         .append(String.join(", ", files)).append('.');
             }
+            if (tests) s.append(" Your tests run with your own settings: be sure they use a test database.");
             return s.append(" The copies use the same settings and database server as your app. Your folder is not changed. [y/n] ").toString();
         }
     }
@@ -100,7 +101,14 @@ public final class RepoProof {
 
     public RepoProof(PolyglotRepoService service, Approver approver, Consumer<String> say, Map<String, String> env, Clock clock) {
         this.service = service;
-        this.approver = approver;
+        boolean[] noPackages = {false}; // the copies are started up to four times: a no to the packages is asked for once
+        this.approver = approver == null ? null : ask -> {
+            boolean packages = ask instanceof Approver.InstallProposal;
+            if (packages && noPackages[0]) return false;
+            boolean yes = approver.approve(ask);
+            if (packages && !yes) noPackages[0] = true;
+            return yes;
+        };
         this.say = say;
         this.env = env;
         this.clock = clock;
@@ -147,7 +155,15 @@ public final class RepoProof {
         Path data = service.paths().root();
         Path worktrees = data.resolve("worktrees");
         Git git = new Git(folder, worktrees.resolve(".no-hooks"), env);
-        Copies.Plan plan = Copies.check(git, folder, q.ref());
+        Copies.Plan plan;
+        try {
+            plan = Copies.check(git, folder, q.ref());
+        } catch (Copies.Refused e) {
+            if (!e.getMessage().equals(Copies.DIRTY)) throw e;
+            List<String> changedNow = Copies.changed(git, git.toplevel());
+            throw new Refused(Copies.DIRTY + " Changed: " + String.join(", ", changedNow.subList(0, Math.min(3, changedNow.size())))
+                    + (changedNow.size() > 3 ? " and " + (changedNow.size() - 3) + " more" : ""));
+        }
         String what = ProveTool.what(q.ref(), plan.after());
         out.put("what", what);
         out.put("ref", plan.ref());
@@ -265,7 +281,8 @@ public final class RepoProof {
             if (s.failure() != null) {
                 say.accept("Proof: " + name + " did not start: " + s.failure()); // with the app's last lines and paths: for the page only
                 String reason = s.failure().lines().findFirst().orElse("").strip().replaceAll("[.:]+$", "");
-                if (!fix) throw new Refused("your current code did not start from its copy (" + reason + ")");
+                if (!fix) throw new Refused("your current code did not start from its copy (" + reason + "). A copy has only "
+                        + "what is in git, .env files and SQLite databases: does the app need another local file?");
                 afterProblem = "the app did not start from " + what + " (" + reason + ")";
                 break;
             }

@@ -565,10 +565,11 @@ public final class UiWorkbench implements AutoCloseable {
                         rb.method("GET", HttpRequest.BodyPublishers.noBody());
                     }
                     long t0 = System.nanoTime();
-                    HttpResponse<Void> resp = client.send(rb.build(), HttpResponse.BodyHandlers.discarding());
+                    HttpResponse<java.io.InputStream> resp = client.send(rb.build(), HttpResponse.BodyHandlers.ofInputStream());
+                    String beginning = LoginGate.beginning(resp.body());
                     probeMs = Math.round(((System.nanoTime() - t0) / 1_000_000.0) * 10.0) / 10.0;
                     httpCode = resp.statusCode();
-                    login = loginRules && LoginGate.asksForLogin(httpCode, resp.headers().firstValue("Location").orElse(null));
+                    login = loginRules && LoginGate.asksForLogin(httpCode, resp.headers().firstValue("Location").orElse(null), beginning);
                     if (login) {
                         status = "AUTH";
                         probeMs = 0.0; // the time of a login redirect is not the page's time

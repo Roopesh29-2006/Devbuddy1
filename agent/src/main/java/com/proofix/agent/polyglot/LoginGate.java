@@ -4,11 +4,15 @@ import com.proofix.runner.angio.AngioException;
 import com.proofix.runner.angio.LoopbackGuard;
 
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /** Recognises a page that asks for a login, so the login redirect is never timed as if it were the page. */
@@ -32,6 +36,30 @@ public final class LoginGate {
         }
     }
 
+    private static final Pattern HELD_BACK = Pattern.compile("(?is)<title>\\s*(?:Redirect intercepted|Django Debug Toolbar Redirects Panel:[^<]*)</title>.*?<a\\b[^>]*\\bhref=\"([^\"]*)\"");
+    private static final int BEGINNING = 8192;
+
+    /**
+     * Whether an answer asks for a login. Flask's and Django's debug toolbars can hold back a redirect: the page is then a
+     * normal one (200) with a link to the address.
+     */
+    public static boolean asksForLogin(int status, String location, String beginning) {
+        if (status == 200 && beginning != null) {
+            Matcher m = HELD_BACK.matcher(beginning);
+            return m.find() && asksForLogin(302, m.group(1).replace("&amp;", "&"));
+        }
+        return asksForLogin(status, location);
+    }
+
+    /** The first part of an answer as text; the rest is read too, so its time counts. */
+    public static String beginning(InputStream body) throws IOException {
+        try (body) {
+            String s = new String(body.readNBytes(BEGINNING), StandardCharsets.UTF_8);
+            body.transferTo(OutputStream.nullOutputStream());
+            return s;
+        }
+    }
+
     /** More than half of the pages that got a request. */
     public static boolean most(int needLogin, int asked) {
         return needLogin * 2 > asked;
@@ -43,9 +71,9 @@ public final class LoginGate {
                 .followRedirects(HttpClient.Redirect.NEVER).proxy(HttpClient.Builder.NO_PROXY).build()) {
             String url = baseUrl.replaceAll("/+$", "") + PolyglotRepoService.sanitizePathParams(path);
             LoopbackGuard.check(url);
-            HttpResponse<Void> r = client.send(HttpRequest.newBuilder(URI.create(url)).timeout(Duration.ofSeconds(5)).GET().build(),
-                    HttpResponse.BodyHandlers.discarding());
-            return asksForLogin(r.statusCode(), r.headers().firstValue("Location").orElse(null));
+            HttpResponse<InputStream> r = client.send(HttpRequest.newBuilder(URI.create(url)).timeout(Duration.ofSeconds(5)).GET().build(),
+                    HttpResponse.BodyHandlers.ofInputStream());
+            return asksForLogin(r.statusCode(), r.headers().firstValue("Location").orElse(null), beginning(r.body()));
         } catch (IOException | AngioException | IllegalArgumentException e) {
             return false;
         } catch (InterruptedException e) {
