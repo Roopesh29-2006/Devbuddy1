@@ -139,5 +139,22 @@ const DBCards = (() => {
     }
   });
 
+  const SETTING_BAND = { "HELPED": "good", "MADE IT WORSE": "bad" };
+
+  DB.on("setting_test", e => {
+    const body = card("setting-card", "Setting test (DevBuddy)", e.page);
+    const head = el("div", "card-result-row");
+    head.appendChild(el("span", "card-what mono", e.setting + ": " + (e.current === undefined ? "" : e.current + " -> ") + e.value));
+    head.appendChild(el("span", "card-badge " + (SETTING_BAND[e.result] || "neutral"), e.result || ""));
+    body.appendChild(head);
+    if (e.why) body.appendChild(el("div", "card-line", e.why));
+    if (typeof e.beforeP95Ms === "number" && typeof e.afterP95Ms === "number") {
+      body.appendChild(el("div", "card-sub small secondary", "Slowest 5% at " + e.comparedAtUsers + " users"));
+      body.appendChild(bars([{ label: "now (" + e.current + ")", value: e.beforeP95Ms },
+        { label: "with " + e.value, value: e.afterP95Ms }], e.targetP95Ms));
+    }
+    for (const line of e.lines || []) body.appendChild(el("div", "card-line", line));
+  });
+
   return { handlesReports: true, el: el };
 })();

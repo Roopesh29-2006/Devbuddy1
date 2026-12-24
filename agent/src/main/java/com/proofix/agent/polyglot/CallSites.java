@@ -25,7 +25,7 @@ import java.util.Set;
  * same query, the line of the app's own code that makes them, and the wait for a pooled connection. Makes the rules' answers
  * ({@link Findings}) exact; without these extras (Node) it changes nothing.
  */
-record CallSites(long traced, double calls, List<Repeated> repeated, boolean known, double waitMs, double serverMs, boolean waitMeasured) {
+record CallSites(long traced, double calls, List<Repeated> repeated, boolean known, double waitMs, double serverMs, boolean waitMeasured, Integer poolSize) {
 
     /** A query run at least this often in one request counts as repeated. */
     static final int REPEATS = 5;
@@ -58,6 +58,7 @@ record CallSites(long traced, double calls, List<Repeated> repeated, boolean kno
         Map<String, Map<Call, Integer>> byTrace = new HashMap<>();
         Map<String, Long> waits = new HashMap<>();
         Map<String, Long> server = new HashMap<>();
+        Map<String, Integer> sizes = new HashMap<>();
         Map<Call, Call> same = new HashMap<>();
         try (BufferedReader r = Files.newBufferedReader(traces, StandardCharsets.UTF_8)) {
             String line;
@@ -70,13 +71,13 @@ record CallSites(long traced, double calls, List<Repeated> repeated, boolean kno
                 }
                 for (JsonNode rs : root.path("resourceSpans")) {
                     for (JsonNode ss : rs.path("scopeSpans")) {
-                        for (JsonNode span : ss.path("spans")) read(span, method, route, byTrace, waits, server, same);
+                        for (JsonNode span : ss.path("spans")) read(span, method, route, byTrace, waits, server, sizes, same);
                     }
                 }
             }
         }
         long n = server.size();
-        if (n == 0) return new CallSites(0, 0, List.of(), false, 0, 0, false);
+        if (n == 0) return new CallSites(0, 0, List.of(), false, 0, 0, false, null);
         double calls = 0;
         boolean known = false;
         Map<Site, double[]> places = new HashMap<>();
@@ -102,17 +103,20 @@ record CallSites(long traced, double calls, List<Repeated> repeated, boolean kno
         repeated.sort(Comparator.comparingDouble(Repeated::calls).reversed().thenComparing(x -> String.valueOf(x.site())));
         double wait = server.keySet().stream().mapToLong(t -> waits.getOrDefault(t, 0L)).sum() / 1e6 / n;
         double took = server.values().stream().mapToLong(Long::longValue).sum() / 1e6 / n;
-        return new CallSites(n, calls / n, List.copyOf(repeated), known, wait, took, server.keySet().stream().anyMatch(waits::containsKey));
+        return new CallSites(n, calls / n, List.copyOf(repeated), known, wait, took, server.keySet().stream().anyMatch(waits::containsKey),
+                server.keySet().stream().map(sizes::get).filter(java.util.Objects::nonNull).max(Integer::compare).orElse(null));
     }
 
     private static void read(JsonNode span, String method, String route, Map<String, Map<Call, Integer>> byTrace,
-                             Map<String, Long> waits, Map<String, Long> server, Map<Call, Call> same) {
+                             Map<String, Long> waits, Map<String, Long> server, Map<String, Integer> sizes, Map<Call, Call> same) {
         String trace = span.path("traceId").asText("");
         if (trace.isEmpty()) return;
         Map<String, String> a = new HashMap<>();
         for (JsonNode x : span.path("attributes")) a.put(x.path("key").asText(""), x.path("value").path("stringValue").asText(""));
         String wait = a.get("devbuddy.pool.ns");
         if (wait != null && wait.matches("\\d{1,18}")) waits.merge(trace, Long.parseLong(wait), Long::sum);
+        String size = a.get("devbuddy.pool.size");
+        if (size != null && size.matches("\\d{1,6}")) sizes.put(trace, Integer.valueOf(size));
         int kind = span.path("kind").asInt();
         if (kind == 3 && a.containsKey("db.system.name")) {
             Place at = Place.of(a.get("devbuddy.site"));
@@ -170,6 +174,11 @@ record CallSites(long traced, double calls, List<Repeated> repeated, boolean kno
                     List.of(new Finding.Evidence(runId, "poolWaitMs", null)), Map.of("poolWaitMs", waitMs, "serverMs", serverMs)));
         }
         return out;
+    }
+
+    /** The repeated queries and their place in words; null when there is no N+1 pattern. */
+    String repeatedCause() {
+        return known && nPlusOne() ? repeatedText() : null;
     }
 
     private String repeatedText() {

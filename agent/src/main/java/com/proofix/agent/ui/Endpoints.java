@@ -167,6 +167,19 @@ public final class Endpoints {
                 boolean accepted = Boolean.TRUE.equals(res.get("accepted"));
                 UiServer.json(x, accepted ? 202 : 409, res);
             });
+            server.endpoint("/repo/settings", x -> {
+                if (!x.getRequestMethod().equals("GET")) {
+                    UiServer.send(x, 405, "text/plain; charset=utf-8", "method not allowed");
+                    return;
+                }
+                UiServer.json(x, 200, workbench.settings());
+            });
+            server.endpoint("/repo/setting", x -> {
+                JsonNode b = post(x);
+                if (b == null) return;
+                Map<String, Object> res = workbench.startSettingTest(b);
+                UiServer.json(x, Boolean.TRUE.equals(res.get("accepted")) ? 202 : 409, res);
+            });
             server.endpoint("/repo/check-all", x -> {
                 JsonNode b = post(x);
                 if (b == null) return;

@@ -7,6 +7,8 @@ import com.proofix.agent.polyglot.GitCloneService;
 import com.proofix.agent.polyglot.InsideLook;
 import com.proofix.agent.polyglot.LoginGate;
 import com.proofix.agent.polyglot.PolyglotRepoService;
+import com.proofix.agent.polyglot.PoolSetting;
+import com.proofix.agent.polyglot.PoolTest;
 import com.proofix.agent.polyglot.RepoProof;
 import com.proofix.agent.proof.Git;
 import com.proofix.agent.proof.PrProofCard;
@@ -61,7 +63,7 @@ public final class UiWorkbench implements AutoCloseable {
     private volatile StartArgs lastStart;
     /** A proof starts and stops the copies itself: stopping or starting something meanwhile would be blamed on the fix. */
     private volatile boolean proving;
-    static final String PROVING = "A proof is running. Wait until it is finished.";
+    static final String PROVING = "DevBuddy is testing your app. Wait until it is finished.";
     private volatile int lastTargetP95Ms = 1000;
     private volatile String confirmedTestCommand = "";
     private volatile Approver approver;
@@ -237,26 +239,66 @@ public final class UiWorkbench implements AutoCloseable {
                 textOr(body, "path", "/"), addresses, levels, seconds, target, textOr(body, "command", a.startCommandDisplay()),
                 textOr(body, "baseUrl", a.suggestedBaseUrl()).strip(), textOr(body, "healthPath", a.healthPath()), textOr(body, "testCommand", ""));
         proving = true;
-        runner.submit(() -> runProof(a, q));
+        runner.submit(() -> withoutOwnApp("proof", "Proving " + q.ref() + "...", stop ->
+                new RepoProof(repoService, approver, this::emitProgress, System.getenv(), java.time.Clock.systemUTC()).run(a, q, stop)));
         return Map.of("accepted", true);
     }
 
-    private void runProof(RepoAnalysis a, RepoProof.Request q) {
+    /** The pool sizes of the opened repo, for "Test a setting"; {@code why}: in words, when none can be tested. */
+    Map<String, Object> settings() {
+        RepoAnalysis a = currentAnalysis;
+        List<PoolSetting> all = a == null ? List.of() : PoolTest.settings(a, System.getenv());
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("settings", all.stream().filter(s -> s.variable() != null).map(PoolSetting::toJson).toList());
+        PoolSetting fixed = all.stream().filter(s -> s.variable() == null).findFirst().orElse(null);
+        String why = null;
+        if (all.stream().noneMatch(s -> s.variable() != null)) {
+            why = fixed != null ? "The pool size is written in the code (" + fixed.current() + ", " + fixed.file() + " line " + fixed.line()
+                    + "). To test another one, let the app read it from an environment variable."
+                    : "DevBuddy found no connection pool size in this app's code.";
+        }
+        out.put("why", why);
+        return out;
+    }
+
+    /** "Test a setting" for the opened repo; the question comes before anything runs. */
+    Map<String, Object> startSettingTest(JsonNode body) {
+        RepoAnalysis a = currentAnalysis;
+        if (a == null || !notJava()) return Map.of("accepted", false, "why", "Open a Flask or Django repo first.");
+        if (!body.path("value").isInt()) return Map.of("accepted", false, "why", "Give the new value as a whole number.");
+        if (!checkRunning.compareAndSet(false, true)) return Map.of("accepted", false, "why", "DevBuddy is still busy with a check or a proof.");
+        if (starting.get()) {
+            checkRunning.set(false);
+            return Map.of("accepted", false, "why", "The app is being started. Wait until it runs.");
+        }
+        int target = body.path("targetP95Ms").isInt() ? Math.max(50, Math.min(60_000, body.path("targetP95Ms").asInt())) : lastTargetP95Ms;
+        int seconds = body.path("secondsPerLevel").isInt() ? Math.max(2, Math.min(30, body.path("secondsPerLevel").asInt())) : RepoProof.SECONDS;
+        PoolTest.Request q = new PoolTest.Request(textOr(body, "variable", ""), body.path("value").asInt(),
+                textOr(body, "method", "GET").toUpperCase(java.util.Locale.ROOT), textOr(body, "path", "/"),
+                parseLevels(body).stream().distinct().sorted().toList(), seconds, target, textOr(body, "command", a.startCommandDisplay()),
+                textOr(body, "baseUrl", a.suggestedBaseUrl()).strip(), textOr(body, "healthPath", a.healthPath()));
+        proving = true;
+        runner.submit(() -> withoutOwnApp("setting_test", "Testing " + q.variable() + " = " + q.value() + "...", stop ->
+                new PoolTest(repoService, approver, this::emitProgress, System.getenv()).run(a, q, stop)));
+        return Map.of("accepted", true);
+    }
+
+    /** Runs {@code work} with the person's own app stopped once it asks for that, and starts the app again afterwards. */
+    private void withoutOwnApp(String event, String busy, java.util.function.Function<Runnable, Map<String, Object>> work) {
         StartArgs again = lastStart;
         boolean[] stopped = {false};
         try {
-            RepoProof proof = new RepoProof(repoService, approver, this::emitProgress, System.getenv(), java.time.Clock.systemUTC());
-            Map<String, Object> result = proof.run(a, q, () -> {
-                if (events != null) events.emit("busy", Map.of("busy", true, "text", "Proving " + q.ref() + "..."));
+            Map<String, Object> result = work.apply(() -> {
+                if (events != null) events.emit("busy", Map.of("busy", true, "text", busy));
                 boolean mine = repoService.activeApp().map(PolyglotRepoService.RunningApp::managed).orElse(false);
                 if (mine) {
                     stopNow();
                     stopped[0] = true;
                 }
             });
-            if (events != null) events.emit("proof", result);
+            if (events != null) events.emit(event, result);
         } catch (RuntimeException e) {
-            if (events != null) events.emit("error", Map.of("text", "The proof failed: " + e.getClass().getSimpleName()));
+            if (events != null) events.emit("error", Map.of("text", "The test failed: " + e.getClass().getSimpleName()));
         } finally {
             if (stopped[0] && again != null) {
                 emitProgress("Starting your own app again...");

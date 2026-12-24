@@ -212,7 +212,7 @@ public final class RepoProof {
     }
 
     /** A stopped app's port can look busy for a moment longer; false when it still is after 10 s. */
-    private static boolean portFree(String baseUrl) {
+    static boolean portFree(String baseUrl) {
         for (int i = 0; ReadyCheck.portBusy(baseUrl); i++) {
             if (i == 50) return false;
             try {

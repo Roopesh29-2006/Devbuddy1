@@ -43,6 +43,7 @@ public final class TracedCheck implements PolyglotRepoService.LevelRun {
     private double dbCalls;
     private String runId;
     private CallSites sites;
+    private final Map<Integer, CallSites> perLevel = new java.util.HashMap<>();
     private String why;
 
     private TracedCheck(AngioPaths paths, Path graph, DyeAim.Aim aim, Path folder, Path checkBegins) {
@@ -120,6 +121,7 @@ public final class TracedCheck implements PolyglotRepoService.LevelRun {
             traced += here;
             try {
                 sites = CallSites.read(m.dir().resolve("traces.jsonl"), aim.method(), aim.path());
+                perLevel.put(spec.users(), sites);
             } catch (IOException | RuntimeException e) {
                 sites = null; // the counts stay
             }
@@ -135,6 +137,11 @@ public final class TracedCheck implements PolyglotRepoService.LevelRun {
     @Override
     public TraceFile.Measure trace() {
         return trace;
+    }
+
+    /** What the traces of one level say; null when it left none. */
+    CallSites sites(int users) {
+        return perLevel.get(users);
     }
 
     Double dbCalls() {

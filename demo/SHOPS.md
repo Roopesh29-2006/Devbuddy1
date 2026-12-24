@@ -28,6 +28,15 @@ For Flask and Django, DevBuddy names the repeated query's function, file and lin
 database connection. To see the wait: set `DB_POOL_SIZE=2` before starting a shop on PostgreSQL and check the slow page with
 20 users. DevBuddy saves a fingerprint of each query, never its text or values.
 
+## Test a setting
+
+"Test a setting" tries another connection pool size of a Flask or Django app without changing a file: DevBuddy starts the app
+four times (old, new, new, old), gives it the same load, and says HELPED, NO REAL CHANGE or MADE IT WORSE. It finds the
+setting when the code reads it from an environment variable, and refuses when the value doesn't reach the app's real pool.
+
+On PostgreSQL with `DB_POOL_SIZE=2`, testing 10 on the slow page removes most of the waiting, but the page doesn't get
+faster: its 52 calls are the real problem.
+
 ## Prove a fix
 
 Open the practice repository on the page, choose the slow page, then under "Test a fix" choose a branch and give up to 5

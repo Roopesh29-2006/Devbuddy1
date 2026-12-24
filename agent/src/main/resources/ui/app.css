@@ -508,6 +508,7 @@ a { color: var(--accent); }
 /* "Test a fix" */
 .fix { display: flex; gap: var(--s2); padding: 0 var(--s4) var(--s3); }
 .fix > * { align-self: center; }
+.fix[hidden], .fix > [hidden] { display: none; }
 .fix-label { font-size: 13px; font-weight: 600; color: var(--text-2); white-space: nowrap; }
 .fix select, .fix input {
   font: 13px var(--font);

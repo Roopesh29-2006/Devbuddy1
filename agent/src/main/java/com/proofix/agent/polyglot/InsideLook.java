@@ -76,6 +76,10 @@ public final class InsideLook {
         return check == null ? null : check.dbCalls();
     }
 
+    synchronized CallSites sites(int users) {
+        return check == null ? null : check.sites(users);
+    }
+
     public synchronized Seen seen() {
         if (check == null) return new Seen(TracedCheck.timingOnly(why), List.of());
         List<Finding> findings = check.findings();

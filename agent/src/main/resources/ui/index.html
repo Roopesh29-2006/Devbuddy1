@@ -78,6 +78,13 @@
       <input type="text" id="fix-addresses" maxlength="1600" hidden placeholder="addresses to compare, e.g. /users/1 /users/2" title="Up to 5 addresses of the chosen page; the first one is load tested" aria-label="Addresses to compare">
       <button type="submit" class="btn" id="fix-send">Prove</button>
     </form>
+    <form class="fix" id="setting-form" autocomplete="off" hidden>
+      <span class="fix-label">Test a setting</span>
+      <span class="secondary small" id="setting-why" hidden></span>
+      <select id="setting-name" aria-label="Setting"></select>
+      <input type="number" id="setting-value" min="1" max="80" placeholder="new value" aria-label="New value">
+      <button type="submit" class="btn" id="setting-send">Test</button>
+    </form>
   </section>
 
   <section class="pane results" aria-label="Results">

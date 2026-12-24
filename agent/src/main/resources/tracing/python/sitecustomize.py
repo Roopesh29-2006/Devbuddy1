@@ -76,6 +76,8 @@ def install(trace_file, sample, lib, round_file, calls):
                 kind = 1  # opening a connection is not a database call
         if "devbuddy.pool.ns" in a:
             out.append(attribute("devbuddy.pool.ns", a["devbuddy.pool.ns"]))
+            if "devbuddy.pool.size" in a:
+                out.append(attribute("devbuddy.pool.size", a["devbuddy.pool.size"]))
         parent = span.parent
         return {
             "traceId": format(span.context.trace_id, "032x"),

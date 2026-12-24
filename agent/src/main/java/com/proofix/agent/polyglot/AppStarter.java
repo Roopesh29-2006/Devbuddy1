@@ -43,6 +43,12 @@ public final class AppStarter {
     /** {@code approver}: asked before tracing packages are installed; null: nothing is installed. */
     public static Started start(PolyglotRepoService service, RepoAnalysis analysis, String command, String baseUrl,
                                 String healthPath, boolean countRows, Consumer<String> output, Approver approver) {
+        return start(service, analysis, command, baseUrl, healthPath, countRows, output, approver, Map.of());
+    }
+
+    /** {@code more}: environment variables for this one start. */
+    static Started start(PolyglotRepoService service, RepoAnalysis analysis, String command, String baseUrl, String healthPath,
+                         boolean countRows, Consumer<String> output, Approver approver, Map<String, String> more) {
         PolyglotRepoService.StartAppRequest asked = PolyglotRepoService.StartAppRequest.custom(
                 analysis.repoPath(), command == null || command.isBlank() ? analysis.startCommandDisplay() : command, baseUrl, healthPath);
         List<String> notes = new ArrayList<>();
@@ -57,9 +63,9 @@ public final class AppStarter {
             }
             words = CommandWords.resolveIn(words, dir);
         }
-        PolyglotRepoService.StartAppRequest req = new PolyglotRepoService.StartAppRequest(dir, words, asked.baseUrl(),
+        PolyglotRepoService.StartAppRequest req = withEnv(new PolyglotRepoService.StartAppRequest(dir, words, asked.baseUrl(),
                 asked.healthPath(), asked.readyTimeoutSeconds(),
-                python ? SafeStart.env(analysis.primaryFramework()) : Map.of());
+                python ? SafeStart.env(analysis.primaryFramework()) : Map.of()), more);
 
         Deque<String> printed = new ArrayDeque<>();
         Consumer<String> keep = line -> {

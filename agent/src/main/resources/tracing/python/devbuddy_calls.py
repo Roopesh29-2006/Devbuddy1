@@ -120,41 +120,44 @@ def mark(span):
         span.set_attribute("devbuddy.template", "yes")
 
 
-def waited(nanos):
+def waited(nanos, size):
     """Adds to the wait of the request that runs now; 0 says: this pool's waits are measured."""
     from opentelemetry import trace
     span = trace.get_current_span()
     if span.is_recording():
         before = int((getattr(span, "attributes", None) or {}).get("devbuddy.pool.ns", 0))
         span.set_attribute("devbuddy.pool.ns", before + nanos)
+        if size:
+            span.set_attribute("devbuddy.pool.size", int(size))
 
 
-def timed(original, waits):
+def timed(original, waits, size):
     def call(self, *args, **kwargs):
         if not waits(args, kwargs):
-            waited(0)
+            waited(0, size(self))
             return original(self, *args, **kwargs)
         begun = time.perf_counter_ns()
         try:
             return original(self, *args, **kwargs)
         finally:
-            waited(time.perf_counter_ns() - begun)
+            waited(time.perf_counter_ns() - begun, size(self))
     return call
 
 
 def sqlalchemy_pool(module):
     """SQLAlchemy's pool blocks in its queue only when every connection is in use."""
-    module.Queue.get = timed(module.Queue.get, lambda args, kwargs: args[0] if args else kwargs.get("block", True))
+    module.Queue.get = timed(module.Queue.get, lambda args, kwargs: args[0] if args else kwargs.get("block", True),
+                             lambda queue: getattr(queue, "maxsize", 0))
 
 
 def psycopg_pool(module):
     """psycopg's pool (Django's own pool option) waits in WaitingClient when no connection is free."""
-    module.WaitingClient.wait = timed(module.WaitingClient.wait, lambda args, kwargs: True)
+    module.WaitingClient.wait = timed(module.WaitingClient.wait, lambda args, kwargs: True, lambda client: 0)
     module.ConnectionPool.getconn = noted(module.ConnectionPool.getconn)
 
 
 def noted(original):
     def getconn(self, *args, **kwargs):
-        waited(0)
+        waited(0, getattr(self, "max_size", 0))
         return original(self, *args, **kwargs)
     return getconn

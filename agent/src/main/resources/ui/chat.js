@@ -67,6 +67,7 @@
     $("fix-addresses").hidden = !fixRepo;
     controls();
     loadBranches();
+    loadSettings(e.detail);
   });
 
   DB.on("budget", e => setBudget(e.testsLeft, e.tests));
@@ -101,6 +102,7 @@
     $("ask-send").disabled = askOff;
     const fixOff = askOff || !(fixAllowed || fixRepo);
     for (const id of ["fix-branch", "fix-ref", "fix-addresses", "fix-send"]) $(id).disabled = fixOff;
+    for (const id of ["setting-name", "setting-value", "setting-send"]) $(id).disabled = busy || sending;
     $("fix-form").title = !(fixAllowed || fixRepo) ? fixWhy : "";
   }
 
@@ -111,6 +113,42 @@
     status.classList.toggle("on", busy);
     controls();
   });
+
+  /** "Test a setting" is shown for Flask and Django: the pool sizes the app reads, or why there is none to test. */
+  async function loadSettings(analysis) {
+    const form = $("setting-form");
+    form.hidden = !["flask", "django"].includes(analysis.primaryFramework);
+    if (form.hidden) return;
+    let r = { settings: [], why: "The app's settings couldn't be read." };
+    try {
+      r = await DB.get("/repo/settings");
+    } catch (err) {
+      // the text above is shown
+    }
+    const select = $("setting-name");
+    select.textContent = "";
+    for (const s of r.settings) {
+      const o = document.createElement("option");
+      o.value = s.variable;
+      o.textContent = s.variable + " (now " + (s.current === null ? "unknown" : s.current) + ")";
+      select.appendChild(o);
+    }
+    $("setting-why").textContent = r.why || "";
+    $("setting-why").hidden = !r.why;
+    for (const id of ["setting-name", "setting-value", "setting-send"]) $(id).hidden = !!r.why;
+  }
+
+  async function testSetting() {
+    const value = parseInt($("setting-value").value, 10);
+    const repo = DBRepo.getProof();
+    if (!value || !repo || busy || sending) return;
+    sending = true;
+    controls();
+    const r = await DB.post("/repo/setting", Object.assign(repo, { variable: $("setting-name").value, value: value }));
+    sending = false;
+    controls();
+    if (r.status !== 202) add(el("div", "error", (r.json && r.json.why) || "The test was not started."));
+  }
 
   async function prove() {
     const ref = $("fix-ref").value.trim() || $("fix-branch").value;
@@ -270,6 +308,7 @@
   document.addEventListener("DOMContentLoaded", () => {
     log = $("chat-log");
     $("ask-form").addEventListener("submit", ev => { ev.preventDefault(); send(); });
+    $("setting-form").addEventListener("submit", ev => { ev.preventDefault(); testSetting(); });
     $("fix-form").addEventListener("submit", ev => { ev.preventDefault(); prove(); });
     fixEnabled(false, "");
     $("ask-text").addEventListener("keydown", ev => {
