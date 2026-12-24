@@ -79,8 +79,18 @@ def django_text(pattern):
     return readable(str(pattern))
 
 
+def spans(group):
+    """Whether a group of a regular expression can take a "/", so more than one part of an address."""
+    without = re.sub(r"\[\^[^\]]*\]", "", group)
+    if any("/" not in c for c in re.findall(r"\[\^([^\]]*)\]", group)) or re.search(r"\\[SDW]", without):
+        return True
+    without = re.sub(r"\\.", "", without)
+    return "/" in without or re.search(r"\.[*+{]", without) is not None
+
+
 def readable(text):
-    """The address part in readable form: a path() part as written, a re_path() part with <name> for its groups."""
+    """The address part in readable form: a path() part as written, a re_path() part with <name> for its groups, and
+    <path:name> for a group that takes any address below it."""
     if not re.search(r"[\\^$()?*+]", text):
         return text
     out, i = [], 0
@@ -101,9 +111,9 @@ def readable(text):
             group = text[i:j + 1]
             name = re.match(r"\(\?P<(\w+)>", group)
             if name:
-                out.append("<" + name.group(1) + ">")
+                out.append(("<path:" if spans(group) else "<") + name.group(1) + ">")
             elif not group.startswith("(?"):
-                out.append("<value>")
+                out.append("<path:value>" if spans(group) else "<value>")
             i = j + 1
         elif c == "\\" and i + 1 < len(text):
             if text[i + 1] not in "AZbB":

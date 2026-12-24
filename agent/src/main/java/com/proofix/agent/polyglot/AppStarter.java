@@ -7,6 +7,7 @@ import com.proofix.agent.approval.Approver;
 import com.proofix.runner.polyglot.PolyglotEndpoint;
 import com.proofix.runner.polyglot.RepoAnalysis;
 
+import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -46,7 +47,7 @@ public final class AppStarter {
         return start(service, analysis, command, baseUrl, healthPath, countRows, output, approver, Map.of());
     }
 
-    /** {@code more}: environment variables for this one start. */
+    /** {@code more}: environment variables for this one start; its PYTHONPATH goes before the app's own. */
     static Started start(PolyglotRepoService service, RepoAnalysis analysis, String command, String baseUrl, String healthPath,
                          boolean countRows, Consumer<String> output, Approver approver, Map<String, String> more) {
         PolyglotRepoService.StartAppRequest asked = PolyglotRepoService.StartAppRequest.custom(
@@ -65,7 +66,7 @@ public final class AppStarter {
         }
         PolyglotRepoService.StartAppRequest req = withEnv(new PolyglotRepoService.StartAppRequest(dir, words, asked.baseUrl(),
                 asked.healthPath(), asked.readyTimeoutSeconds(),
-                python ? SafeStart.env(analysis.primaryFramework()) : Map.of()), more);
+                python ? SafeStart.env(analysis.primaryFramework()) : Map.of()), pathFirst(more, System.getenv("PYTHONPATH")));
 
         Deque<String> printed = new ArrayDeque<>();
         Consumer<String> keep = line -> {
@@ -76,7 +77,7 @@ public final class AppStarter {
             if (output != null) output.accept(line);
         };
         Tracers.Setup tracing = tracing(service, analysis, req, approver, keep);
-        PolyglotRepoService.RunningApp app = service.startApp(tracing.on() ? withEnv(req, tracing.env()) : req, keep);
+        PolyglotRepoService.RunningApp app = service.startApp(tracing.on() ? withEnv(req, pathAfterBoot(tracing.env(), more, req.env())) : req, keep);
         String notTraced = Tracers.notTraced(tracing);
         if (tracing.on() && !app.ready() && app.message().startsWith("App exited")) { // is it the tracing? then without it
             synchronized (printed) {
@@ -161,6 +162,23 @@ public final class AppStarter {
                 ? CommandWords.resolveIn(analysis.startCommand(), req.repoPath()).get(0) : "python";
         return new Tracers(service.paths()).prepare(python ? Tracers.PYTHON : Tracers.NODE, req.startCommand(), own, System.getenv(),
                 approver, say);
+    }
+
+    private static Map<String, String> pathFirst(Map<String, String> more, String own) {
+        String first = more.get("PYTHONPATH");
+        if (first == null || own == null || own.isBlank()) return more;
+        Map<String, String> out = new HashMap<>(more);
+        out.put("PYTHONPATH", first + File.pathSeparator + own);
+        return out;
+    }
+
+    /** The tracing's own folder stays first, then what this start asked for. */
+    static Map<String, String> pathAfterBoot(Map<String, String> tracing, Map<String, String> more, Map<String, String> start) {
+        String boot = tracing.get("PYTHONPATH");
+        if (boot == null || !more.containsKey("PYTHONPATH")) return tracing;
+        Map<String, String> out = new HashMap<>(tracing);
+        out.put("PYTHONPATH", boot.split(java.util.regex.Pattern.quote(File.pathSeparator), 2)[0] + File.pathSeparator + start.get("PYTHONPATH"));
+        return out;
     }
 
     private static PolyglotRepoService.StartAppRequest withEnv(PolyglotRepoService.StartAppRequest r, Map<String, String> more) {

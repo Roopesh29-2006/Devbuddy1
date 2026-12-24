@@ -28,6 +28,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /**
  * Proofs of an opened repo. The end-to-end cases use a Go repo whose start command is a one-file Java server, so they need
@@ -234,9 +235,92 @@ class RepoProofTest {
         String python = Files.createDirectories(env.resolve("Scripts")).resolve("python.exe").toString();
         Path site = Files.createDirectories(env.resolve("Lib/site-packages"));
         Files.writeString(site.resolve("other.pth"), "C:\\somewhere\\else\n");
-        assertDoesNotThrow(() -> RepoProof.refuseEditable(python, top));
-        Files.writeString(site.resolve("__editable___app_finder.py"), "MAPPING = {'app': '" + top.toString().replace("\\", "\\\\") + "\\\\src'}");
-        assertThrows(RepoProof.Refused.class, () -> RepoProof.refuseEditable(python, top));
+        Files.writeString(site.resolve("env.pth"), site + "\n");
+        assertEquals(List.of(), LinkedInstall.find(python, top).roots(), "the environment itself is inside the folder");
+
+        String sep = java.io.File.separator;
+        String mine = top.toString().replace("\\", "\\\\");
+        String in = java.io.File.separator.replace("\\", "\\\\");
+        Files.writeString(site.resolve("__editable__.app.pth"), top + sep + "src\n");
+        LinkedInstall linked = LinkedInstall.find(python, top);
+        assertEquals(List.of(Path.of("src")), linked.roots());
+        Path copy = dir.resolve("copy");
+        assertEquals(copy.resolve("src").toString(), linked.first(copy));
+        assertEquals(copy.resolve("src") + java.io.File.pathSeparator + "own", linked.env(copy, Map.of("PYTHONPATH", "own")).get("PYTHONPATH"));
+
+        Files.writeString(site.resolve("__editable___app_finder.py"), "MAPPING: dict[str, str] = {'app': '" + mine + in + "lib" + in + "app'}");
+        assertEquals(java.util.Set.of(Path.of("src"), Path.of("lib")), java.util.Set.copyOf(LinkedInstall.find(python, top).roots()));
+        Files.writeString(site.resolve("__editable___app_finder.py"), "MAPPING = {'app': '" + mine + in + "code'}");
+        assertThrows(RepoProof.Refused.class, () -> LinkedInstall.find(python, top), "the folder has another name than the package");
+    }
+
+    /** With a real Python: the copy's code is used, and a module only the person's folder has is refused. */
+    @Test
+    void pythonIsAskedWhereItFindsTheCode() throws Exception {
+        Path top = Files.createDirectories(dir.resolve("mine"));
+        Path copy = Files.createDirectories(dir.resolve("copied"));
+        for (Path p : List.of(top, copy)) Files.writeString(Files.createDirectories(p.resolve("src/shop")).resolve("__init__.py"), "");
+        try {
+            assumeTrue(new ProcessBuilder("python", "-m", "venv", "--without-pip", top.resolve(".venv").toString()).start().waitFor() == 0);
+        } catch (java.io.IOException e) {
+            assumeTrue(false, "no Python on this computer");
+        }
+        boolean windows = java.io.File.separatorChar == '\\';
+        Path python = top.resolve(windows ? ".venv/Scripts/python.exe" : ".venv/bin/python");
+        Path site;
+        try (var all = Files.walk(top.resolve(".venv"), 5)) {
+            site = all.filter(p -> p.endsWith("site-packages")).findFirst().orElseThrow();
+        }
+        Files.writeString(site.resolve("shop.pth"), top.resolve("src") + "\n");
+        LinkedInstall linked = LinkedInstall.find(python.toString(), top);
+        assertDoesNotThrow(() -> linked.check(copy, copy, System.getenv()));
+        Files.writeString(top.resolve("src/extra.py"), "");
+        RepoProof.Refused r = assertThrows(RepoProof.Refused.class, () -> linked.check(copy, copy, System.getenv()));
+        assertTrue(r.getMessage().contains("a copy would still use extra from your folder"), r.getMessage());
+    }
+
+    /** Known security tokens are taken out; everything around them is still compared, also far down a long page. */
+    @Test
+    void securityTokensAreNotAChange() {
+        for (String t : List.of("<input type=\"hidden\" name=\"csrfmiddlewaretoken\" value=\"%s\">", "<input id='csrf_token' value='%s' name='csrf_token'/>",
+                "<meta name=\"csrf-token\" content=\"%s\" />", "<body hx-headers='{\"X-CSRFToken\": \"%s\"}'>", "<script nonce=\"%s\">")) {
+            String one = AnswerCheck.withoutTokens(t.formatted("aB1"));
+            assertEquals(one, AnswerCheck.withoutTokens(t.formatted("zZ9")), t);
+            assertFalse(one.contains("aB1"), one);
+            assertFalse(one.equals(AnswerCheck.withoutTokens(t.formatted(""))), "a lost token is a change");
+        }
+        for (String t : List.of("<input name=\"total\" value=\"10\">", "<input name=\"reset_token_count\" value=\"10\">", "<p>csrf_token 10</p>")) {
+            assertEquals(t, AnswerCheck.withoutTokens(t));
+        }
+        String page = "<input name=\"csrf_token\" value=\"%s\"><b>%s</b>";
+        assertFalse(AnswerCheck.withoutTokens(page.formatted("a", "10")).equals(AnswerCheck.withoutTokens(page.formatted("b", "9"))), "the same line");
+    }
+
+    /** Found on django-oscar, whose pages show the minute they were made. */
+    @Test
+    void onlyATimeOrADateMayBeAClock() throws Exception {
+        String page = "<meta name='created' content='%s'><b>%s</b>";
+        AnswerCheck.Answers old = html(page.formatted("24th Dec 2026 04:29", "10"), false);
+        AnswerCheck.Answers later = html(page.formatted("24th Dec 2026 04:31", "10"), false);
+        assertEquals(java.util.Set.of("text line 2"), AnswerCheck.clockOnly(old, later));
+        assertFalse(AnswerCheck.compare(old, later).same(), "on its own it stays a change");
+        assertTrue(AnswerCheck.compare(old.without(AnswerCheck.clockOnly(old, later)), later).same());
+        assertEquals(java.util.Set.of(), AnswerCheck.clockOnly(old, html(page.formatted("24th Dec 2026 04:31", "9"), false)), "more than the time changed");
+        assertEquals(java.util.Set.of(), AnswerCheck.clockOnly(old, old));
+        for (String[] t : new String[][] {{"2026-12-24T04:29:01.5Z", "2026-12-25T00:01:02Z"}, {"Dec. 24, 2026, 4:29 p.m.", "Dec. 25, 2026, 4:30 a.m."},
+                {"24/12/2026", "25/12/2026"}, {"1 minute ago", "3 minutes ago"}}) {
+            assertEquals(1, AnswerCheck.clockOnly(html(t[0], false), html(t[1], false)).size(), t[0]);
+        }
+        for (String[] t : new String[][] {{"10.50", "10.60"}, {"Total 10", "Total 9"}, {"3 minutes", "4 minutes"}, {"1.2.3", "1.2.4"}}) {
+            assertEquals(0, AnswerCheck.clockOnly(html(t[0], false), html(t[1], false)).size(), t[0]);
+        }
+    }
+
+    @Test
+    void theEndOfALongPageIsCompared() throws Exception {
+        String many = "<p>row</p>\n".repeat(3000);
+        AnswerCheck.Diff d = AnswerCheck.compare(html(many + "<p>Total 10</p>", false), html(many + "<p>Total 9</p>", false));
+        assertEquals("changed: values changed: text line 3002", d.line());
     }
 
     /** HTML pages are compared line by line; a line with a new token every time doesn't count, a changed total does. */

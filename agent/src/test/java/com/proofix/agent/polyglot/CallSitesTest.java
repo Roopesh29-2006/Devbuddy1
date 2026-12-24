@@ -176,6 +176,8 @@ class CallSitesTest {
                 assert f("SELECT a FROM t WHERE id IN (%%s, %%s)") == f("SELECT a FROM t WHERE id IN (%%s, %%s, %%s)")
                 assert f("SELECT a FROM t1") != f("SELECT a FROM t2")
                 assert f("SELECT a FROM t WHERE id = ?") != f("SELECT b FROM t WHERE id = ?")
+                assert d.debug_only("SELECT QUOTE(?)") and d.debug_only("SELECT QUOTE(?), QUOTE(?)")
+                assert not d.debug_only("SELECT QUOTE(?), a FROM t") and not d.debug_only("SELECT 1")
                 assert "canary" not in f("canary") and len(f("canary")) == 16
                 print("fine")
                 """.formatted(dir, pkg));

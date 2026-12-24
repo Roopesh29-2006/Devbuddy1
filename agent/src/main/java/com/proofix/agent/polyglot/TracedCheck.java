@@ -25,6 +25,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * A Quick Check that also looks inside the requests: the same load, measured, mapped and judged by the code the
@@ -74,25 +76,73 @@ public final class TracedCheck implements PolyglotRepoService.LevelRun {
 
     /**
      * The page an address belongs to: the same text, or the only page whose variable parts
-     * ({@code <int:id>}, {@code :id}, {@code {id}}) fit it. Null when there is none or more than one.
+     * ({@code <int:id>}, {@code :id}, {@code {id}}) fit it. A page for any address below it ({@code <path:page>}) comes
+     * last, the one with the most fixed parts first. Null when there is none or more than one.
      */
     static PolyglotEndpoint page(List<PolyglotEndpoint> pages, String method, String address) {
-        List<PolyglotEndpoint> fit = new ArrayList<>();
+        Map<String, PolyglotEndpoint> fit = new java.util.LinkedHashMap<>();
+        Map<String, PolyglotEndpoint> wide = new java.util.LinkedHashMap<>();
         for (PolyglotEndpoint p : pages) {
             if (!p.method().equalsIgnoreCase(method)) continue;
             if (p.path().equals(address)) return p;
-            if (fits(p.path(), address)) fit.add(p);
+            if (p.path().contains("<path:")) {
+                if (fitsWide(p.path().split("/", -1), 0, parts(address), 0)) wide.putIfAbsent(p.path(), p);
+            } else if (fits(p.path(), address)) {
+                fit.putIfAbsent(p.path(), p);
+            }
         }
-        return fit.size() == 1 ? fit.get(0) : null;
+        if (!fit.isEmpty()) return fit.size() == 1 ? fit.values().iterator().next() : null;
+        int most = wide.keySet().stream().mapToInt(TracedCheck::fixedParts).max().orElse(0);
+        List<PolyglotEndpoint> best = wide.values().stream().filter(p -> fixedParts(p.path()) == most).toList();
+        return best.size() == 1 ? best.get(0) : null;
+    }
+
+    private static String[] parts(String address) {
+        return address.split("[?#]", 2)[0].split("/", -1);
+    }
+
+    private static int fixedParts(String page) {
+        return (int) java.util.Arrays.stream(page.split("/", -1)).filter(s -> !s.isEmpty() && !variable(s)).count();
+    }
+
+    private static boolean variable(String part) {
+        return part.startsWith(":") || part.contains("<") || part.contains("{");
+    }
+
+    private static final Pattern VARIABLE = Pattern.compile("<(?:(\\w+)(?:\\([^)]*\\))?:)?[^<>]*>|\\{[^{}]*}");
+
+    /** One part of an address: "7" fits {@code <int:id>} but not {@code <int:id>-<slug>}, which needs "7-name". */
+    private static boolean partFits(String part, String given) {
+        if (!variable(part)) return part.equals(given);
+        if (given.isEmpty()) return false;
+        if (part.startsWith(":")) return true;
+        StringBuilder rule = new StringBuilder();
+        Matcher m = VARIABLE.matcher(part);
+        int at = 0;
+        while (m.find()) {
+            rule.append(Pattern.quote(part.substring(at, m.start()))).append("int".equals(m.group(1)) ? "\\d+" : ".+");
+            at = m.end();
+        }
+        return at == 0 || Pattern.matches(rule + Pattern.quote(part.substring(at)), given);
+    }
+
+    /** As {@link #fits}, but a {@code <path:page>} part takes any number of the address's parts. */
+    private static boolean fitsWide(String[] page, int i, String[] address, int j) {
+        if (i == page.length) return j == address.length;
+        if (page[i].contains("<path:")) {
+            for (int next = j; next <= address.length; next++) if (fitsWide(page, i + 1, address, next)) return true;
+            return false;
+        }
+        if (j == address.length) return false;
+        return partFits(page[i], address[j]) && fitsWide(page, i + 1, address, j + 1);
     }
 
     private static boolean fits(String page, String address) {
         String[] a = page.split("/", -1);
-        String[] b = address.split("[?#]", 2)[0].split("/", -1);
+        String[] b = parts(address);
         if (a.length != b.length) return false;
         for (int i = 0; i < a.length; i++) {
-            boolean variable = a[i].startsWith(":") || a[i].contains("<") || a[i].contains("{");
-            if (variable ? b[i].isEmpty() : !a[i].equals(b[i])) return false;
+            if (!partFits(a[i], b[i])) return false;
         }
         return true;
     }

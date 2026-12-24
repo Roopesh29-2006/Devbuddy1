@@ -160,4 +160,31 @@ class TracedCheckTest {
         assertNull(TracedCheck.page(pages, "POST", "/people/7/"));
         assertFalse(TracedCheck.timingOnly("x").isEmpty());
     }
+
+    /** FlaskBB has every page twice: with and without the name in its address. */
+    @Test
+    void theTextInsideAPartCounts() {
+        PolyglotEndpoint plain = new PolyglotEndpoint("GET", "/forum/<int:id>", "", 0, "flask", "");
+        PolyglotEndpoint named = new PolyglotEndpoint("GET", "/forum/<int:id>-<slug>", "", 0, "flask", "");
+        PolyglotEndpoint file = new PolyglotEndpoint("GET", "/file/{name}.{kind}", "", 0, "fastapi", "");
+        List<PolyglotEndpoint> pages = List.of(plain, named, file);
+        assertEquals(plain, TracedCheck.page(pages, "GET", "/forum/1"));
+        assertEquals(named, TracedCheck.page(pages, "GET", "/forum/1-general-talk"));
+        assertNull(TracedCheck.page(pages, "GET", "/forum/general"));
+        assertEquals(file, TracedCheck.page(pages, "GET", "/file/a.txt"));
+        assertNull(TracedCheck.page(pages, "GET", "/file/a"));
+    }
+
+    /** Wagtail and other content systems have one page for every address below it. */
+    @Test
+    void aCatchAllPageComesLast() {
+        PolyglotEndpoint all = new PolyglotEndpoint("GET", "/<path:value>", "", 0, "django", "");
+        PolyglotEndpoint docs = new PolyglotEndpoint("GET", "/docs/<path:file>", "", 0, "django", "");
+        PolyglotEndpoint one = new PolyglotEndpoint("GET", "/docs/<int:id>", "", 0, "django", "");
+        List<PolyglotEndpoint> pages = List.of(all, docs, one, all);
+        for (String a : List.of("/", "/breads/", "/breads/rye/dark/?page=2")) assertEquals(all, TracedCheck.page(pages, "GET", a), a);
+        assertEquals(docs, TracedCheck.page(pages, "GET", "/docs/a/b.pdf"), "the more exact one");
+        assertEquals(one, TracedCheck.page(pages, "GET", "/docs/7"));
+        assertNull(TracedCheck.page(List.of(docs), "GET", "/other/a"));
+    }
 }

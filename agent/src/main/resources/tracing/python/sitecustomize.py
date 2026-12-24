@@ -65,6 +65,8 @@ def install(trace_file, sample, lib, round_file, calls):
         system = a.get("db.system.name") or a.get("db.system")
         if system:
             if a.get("db.query.text") or a.get("db.statement"):  # looked at, never written
+                if calls.debug_only(a.get("db.query.text") or a.get("db.statement")):
+                    return None
                 if "sqlalchemy" in span.instrumentation_scope.name and system in drivers:
                     return None
                 out.append(attribute("db.system.name", system))

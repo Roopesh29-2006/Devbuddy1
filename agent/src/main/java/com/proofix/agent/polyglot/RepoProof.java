@@ -19,12 +19,7 @@ import com.proofix.runner.polyglot.RepoAnalysis;
 
 import java.io.IOException;
 import java.net.URI;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.FileVisitResult;
-import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.SimpleFileVisitor;
-import java.nio.file.attribute.BasicFileAttributes;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -163,7 +158,7 @@ public final class RepoProof {
         Path appDir = folder.resolve(app.appPath()).normalize();
         List<String> start = split(q.startCommand().isBlank() ? app.startCommandDisplay() : q.startCommand(), "start");
         List<String> tests = q.testCommand().isBlank() ? null : split(q.testCommand(), "test");
-        if (python) refuseEditable(CommandWords.resolveIn(start, appDir).get(0), plan.top());
+        LinkedInstall linked = LinkedInstall.find(python ? CommandWords.resolveIn(start, appDir).get(0) : "", plan.top());
         List<String> files = LocalFiles.find(folder, git.ignored());
         if (files.size() > LocalFiles.MAX_FILES || LocalFiles.bytes(folder, files) > LocalFiles.MAX_BYTES) {
             throw new Refused("the app's local files (.env and SQLite databases) are too many or too big to copy");
@@ -192,7 +187,7 @@ public final class RepoProof {
                 made.addAll(LocalFiles.copy(folder, files, copies.before()));
                 made.addAll(LocalFiles.copy(folder, files, copies.after()));
             }
-            measure(app, q, addresses, plan, what, copies, appDir, start, tests, data.resolve("apps"), id, out);
+            measure(app, q, addresses, plan, what, copies, appDir, start, tests, linked, data.resolve("apps"), id, out);
         } finally {
             if (!cleanUp(copies, made)) {
                 String left = "DevBuddy could not delete every temporary copy. Please delete " + worktrees.resolve(id + "-before") + " and "
@@ -236,17 +231,19 @@ public final class RepoProof {
     }
 
     private void measure(RepoAnalysis app, Request q, List<String> addresses, Copies.Plan plan, String what, Copies copies, Path appDir,
-                         List<String> start, List<String> tests, Path logs, String id, Map<String, Object> out)
+                         List<String> start, List<String> tests, LinkedInstall linked, Path logs, String id, Map<String, Object> out)
             throws Refused, AngioException {
+        linked.check(copies.before(), copies.before().resolve(app.appPath()).normalize(), env);
+        linked.check(copies.after(), copies.after().resolve(app.appPath()).normalize(), env);
         TestCommand.Result tb = null;
         TestCommand.Result ta = null;
         if (tests != null) {
             say.accept("Proof: running your tests on your current code...");
-            tb = test(tests, app, appDir, copies.before(), copies.beforeRoot(), logs.resolve(id + "-tests-before.log"));
+            tb = test(tests, app, linked, appDir, copies.before(), copies.beforeRoot(), logs.resolve(id + "-tests-before.log"));
             say.accept("Proof: your tests on your current code: " + tb.describe(TEST_LIMIT) + ".");
             if (!tb.finished()) throw new Refused("your tests on your current code " + tb.describe(TEST_LIMIT) + ", so there is nothing to compare the fix with");
             say.accept("Proof: running your tests on " + what + "...");
-            ta = test(tests, app, appDir, copies.after(), copies.afterRoot(), logs.resolve(id + "-tests-after.log"));
+            ta = test(tests, app, linked, appDir, copies.after(), copies.afterRoot(), logs.resolve(id + "-tests-after.log"));
             say.accept("Proof: your tests on " + what + ": " + ta.describe(TEST_LIMIT) + ".");
             out.put("testsBefore", tb.toJson(TEST_LIMIT));
             out.put("testsAfter", ta.toJson(TEST_LIMIT));
@@ -256,13 +253,15 @@ public final class RepoProof {
         List<Side> after = new ArrayList<>();
         String afterProblem = null;
         boolean broke = false;
+        List<Set<String>> clocks = addresses.stream().map(a -> Set.<String>of()).toList(); // lines that show the time now
         for (boolean fix : new boolean[] {false, true, true, false}) {
             if (fix && broke) continue; // its answers are wrong already: no more load
             String name = fix ? what : "your current code";
             Path copy = fix ? copies.after() : copies.before();
             say.accept("Proof: starting " + name + " (run " + ((fix ? after : before).size() + 1) + " of 2)...");
             RepoAnalysis there = in(app, copy, appDir, start);
-            AppStarter.Started s = AppStarter.start(service, there, line(there.startCommand()), q.baseUrl(), q.healthPath(), false, x -> { }, approver);
+            AppStarter.Started s = AppStarter.start(service, there, line(there.startCommand()), q.baseUrl(), q.healthPath(), false, x -> { }, approver,
+                    linked.roots().isEmpty() ? Map.of() : Map.of("PYTHONPATH", linked.first(copy)));
             if (s.failure() != null) {
                 say.accept("Proof: " + name + " did not start: " + s.failure()); // with the app's last lines and paths: for the page only
                 String reason = s.failure().lines().findFirst().orElse("").strip().replaceAll("[.:]+$", "");
@@ -273,9 +272,16 @@ public final class RepoProof {
             Side side = side(q, addresses, s, fix, !broke);
             service.stopApp();
             portFree(q.baseUrl());
-            boolean same = before.isEmpty() || answersDiff(addresses, before.get(0).answers(), side.answers()).same();
+            AnswerCheck.Diff diff = null;
+            if (!before.isEmpty()) {
+                // a line that differs only in a time: whether it is a clock is known after the second run of the old code
+                List<Set<String>> times = clocks(before.get(0).answers(), side.answers());
+                diff = answersDiff(addresses, without(before.get(0).answers(), times), side.answers());
+                if (!fix) clocks = times;
+            }
+            boolean same = diff == null || diff.same();
             if (!fix && !same) {
-                throw new Refused("your current code's own answers changed during the proof, so the data is changing and the fix can't be judged fairly. "
+                throw new Refused("your current code's own answers changed during the proof (" + diff.line().replaceFirst("^changed: ", "") + "), so the data is changing and the fix can't be judged fairly. "
                         + "Try again with data that stays the same");
             }
             if (fix && !same) broke = true;
@@ -287,7 +293,7 @@ public final class RepoProof {
         }
         AnswerCheck.Diff answers = null;
         for (Side a : after) {
-            answers = answersDiff(addresses, before.get(0).answers(), a.answers());
+            answers = answersDiff(addresses, without(before.get(0).answers(), clocks), a.answers());
             if (!answers.same()) break;
         }
         List<Map<String, Object>> bl = levels(before);
@@ -303,6 +309,8 @@ public final class RepoProof {
             if (l.startsWith("Runs: before none, after none")) continue;
             lines.add(l.equals("Tests not run: no --test-cmd") ? "Tests not run: there is no test command." : l);
         }
+        int times = clocks.stream().mapToInt(Set::size).sum();
+        if (times > 0) lines.add("Not compared: " + times + (times == 1 ? " line that shows" : " lines that show") + " the current time (it changed for your current code too).");
         Double cb = calls(before);
         Double ca = calls(after);
         if (cb != null && ca != null) {
@@ -348,9 +356,9 @@ public final class RepoProof {
         return new Side(r.levels(), answers, look.dbCalls(), s.notTraced() == null);
     }
 
-    private TestCommand.Result test(List<String> words, RepoAnalysis app, Path appDir, Path copy, Path root, Path log) {
+    private TestCommand.Result test(List<String> words, RepoAnalysis app, LinkedInstall linked, Path appDir, Path copy, Path root, Path log) {
         Path dir = copy.resolve(app.appPath()).normalize();
-        return new TestCommand(words(words, appDir, dir), TEST_LIMIT, env, clock).run(dir, root, log);
+        return new TestCommand(words(words, appDir, dir), TEST_LIMIT, linked.env(copy, env), clock).run(dir, root, log);
     }
 
     /**
@@ -421,6 +429,18 @@ public final class RepoProof {
         return sides.stream().mapToDouble(Side::dbCalls).average().orElse(0);
     }
 
+    private static List<Set<String>> clocks(List<AnswerCheck.Answers> a, List<AnswerCheck.Answers> b) {
+        List<Set<String>> out = new ArrayList<>();
+        for (int i = 0; i < a.size(); i++) out.add(AnswerCheck.clockOnly(a.get(i), b.get(i)));
+        return out;
+    }
+
+    private static List<AnswerCheck.Answers> without(List<AnswerCheck.Answers> answers, List<Set<String>> paths) {
+        List<AnswerCheck.Answers> out = new ArrayList<>();
+        for (int i = 0; i < answers.size(); i++) out.add(answers.get(i).without(paths.get(i)));
+        return out;
+    }
+
     /** All addresses as one comparison; the first that changed is named. */
     static AnswerCheck.Diff answersDiff(List<String> addresses, List<AnswerCheck.Answers> before, List<AnswerCheck.Answers> after) {
         AnswerCheck.Diff first = null;
@@ -482,47 +502,6 @@ public final class RepoProof {
                         + "result could be wrong. Prove the code change on a branch without it");
             }
         }
-    }
-
-    /** "pip install -e": Python would load the code from the person's folder, also in a copy. */
-    static void refuseEditable(String python, Path top) throws Refused {
-        Path exe;
-        try {
-            exe = Path.of(python);
-        } catch (IllegalArgumentException e) {
-            return;
-        }
-        if (!exe.isAbsolute() || exe.getParent() == null || exe.getParent().getParent() == null) return;
-        Path env = exe.getParent().getParent();
-        if (!Files.exists(env.resolve("pyvenv.cfg"))) return;
-        String mine = plain(top.toString());
-        boolean[] found = {false};
-        try {
-            Files.walkFileTree(env, Set.of(), 5, new SimpleFileVisitor<>() {
-                @Override
-                public FileVisitResult visitFile(Path f, BasicFileAttributes a) throws IOException {
-                    String n = f.getFileName().toString();
-                    boolean link = n.endsWith(".pth") || n.endsWith(".egg-link") || n.startsWith("__editable__");
-                    if (link && a.size() < 1_000_000 && plain(Files.readString(f, StandardCharsets.ISO_8859_1)).contains(mine)) found[0] = true;
-                    return found[0] ? FileVisitResult.TERMINATE : FileVisitResult.CONTINUE;
-                }
-
-                @Override
-                public FileVisitResult visitFileFailed(Path f, IOException e) {
-                    return FileVisitResult.CONTINUE;
-                }
-            });
-        } catch (IOException e) {
-            return;
-        }
-        if (found[0]) {
-            throw new Refused("your app is installed in its Python environment as a link to your folder (pip install -e), so the copies would "
-                    + "run your folder's code instead of the fix. Run \"pip uninstall\" for it, or use an environment without it");
-        }
-    }
-
-    private static String plain(String path) {
-        return path.replace('\\', '/').replaceAll("/+", "/").toLowerCase(Locale.ROOT);
     }
 
     private static List<String> split(String command, String what) throws Refused {

@@ -23,6 +23,15 @@ _NUMBER = re.compile(r"(?<![\w$%:])-?\d+(?:\.\d+)?\b")
 _LIST = re.compile(r"\(\s*(?:\?|%s|%\(\w+\)s|\$\d+|:\w+)(?:\s*,\s*(?:\?|%s|%\(\w+\)s|\$\d+|:\w+))*\s*\)")
 
 
+_QUOTE = re.compile(r"SELECT QUOTE\(\?\)(?:, QUOTE\(\?\))*")
+
+
+def debug_only(sql):
+    """With DEBUG on and SQLite, Django sends this once more for every query with values, to write the query to its
+    debug log. The app didn't ask for it and it doesn't happen in production, so it isn't one of the app's calls."""
+    return _QUOTE.fullmatch(str(sql).strip()) is not None
+
+
 @functools.lru_cache(maxsize=1000)  # in the app's memory only
 def fingerprint(sql):
     """The same for two calls that differ only in their values."""

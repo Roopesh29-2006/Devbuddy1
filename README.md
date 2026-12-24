@@ -110,6 +110,8 @@ Backlog
 - runner: `RateStepUpTest.stopsWhenTheTargetRateWasMeasured` still fails sometimes, but not because of the breaking point rule: the test machine sends some requests late (26 to 500 ms), so the level counts as limited by the test machine. Its scenario missed the target in 3 of 15 runs on 2026-12-23. Its levels last 1 s and have no warm-up; other timing tests can fail the same way on a busy machine.
 - agent: after a change in runner only, `agent package` can keep the old runner code in `devbuddy-agent.jar`, because Maven reuses the finished jar. Until the build is fixed, delete `agent/target/*.jar` before packaging.
 - A measurement on battery now says so for repos opened in the page (Quick Check, all pages, a fix, a setting). Still open: the same for the chat's own Java checks and `devbuddy.yml` runs, for a power-saving mode, and for a busy machine.
+- Found on real apps (django-oscar, Wagtail bakerydemo, FlaskBB), still open: a fix can't be tried when the app needs a local settings file that is not in git (only `.env` files and SQLite databases are copied); "uncommitted changes" doesn't name the file, often just `.venv`; a debug toolbar that hides a redirect to the login makes the page look like PASS; and DevBuddy should warn before it runs tests that reach a real database server.
+- A page that shows the current time: the proof of cloned apps leaves out lines that also changed for the old code. The proof of Java apps runs the old code only once, so there such a line can still look like a change.
 
 Test any Spring app (devbuddy.yml)
 
