@@ -22,7 +22,7 @@ public final class LoginGate {
     public static final String MOST = "These pages need login; login support isn't built yet.";
     public static final String ONE = "This page needs login; login support isn't built yet.";
 
-    private static final Pattern LOGIN_PATH = Pattern.compile("(?i)(?:^|[/_.-])(?:log-?_?in|sign-?_?in|sso|oauth2?|authorize)(?:$|[/_.-])");
+    private static final Pattern LOGIN_PATH = Pattern.compile("(?i)(?:^|[/_.-])(?:log-?_?in|sign-?_?in|re-?_?auth(?:enticate)?|sso|oauth2?|authorize)(?:$|[/_.-])");
 
     /** 401, 403, or a redirect whose address is a login page. */
     public static boolean asksForLogin(int status, String location) {

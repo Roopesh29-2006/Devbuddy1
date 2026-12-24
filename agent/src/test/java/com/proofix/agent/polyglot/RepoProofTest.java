@@ -290,6 +290,8 @@ class RepoProofTest {
         }
         assertFalse(LoginGate.asksForLogin(200, null, "<title>Shop</title><a href=\"/login\">Log in</a>"), "a page with a login link");
         assertTrue(LoginGate.asksForLogin(302, "/login", ""));
+        assertTrue(LoginGate.asksForLogin(302, "/auth/reauth?next=%2Fadmin", ""));
+        assertFalse(LoginGate.asksForLogin(302, "/authors/1", ""));
     }
 
     @Test
