@@ -71,6 +71,11 @@ public final class InsideLook {
         return check == null ? new LoadGenerator()::run : check;
     }
 
+    /** Database calls per traced request of the last check; null when none was traced. */
+    public synchronized Double dbCalls() {
+        return check == null ? null : check.dbCalls();
+    }
+
     public synchronized Seen seen() {
         if (check == null) return new Seen(TracedCheck.timingOnly(why), List.of());
         List<Finding> findings = check.findings();

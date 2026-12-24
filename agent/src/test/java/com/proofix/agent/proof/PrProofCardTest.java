@@ -10,11 +10,11 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** Unit tests for {@link PrProofCard}: Markdown, SVG, verdicts, and cloud scaling impact. */
+/** Unit tests for {@link PrProofCard}: Markdown, SVG, verdicts, and no claims about servers or money. */
 class PrProofCardTest {
 
     @Test
-    void generatesProvenMarkdownAndSvgWithCloudSavings() {
+    void generatesProvenMarkdownAndSvg() {
         PrProofCard.Input in = PrProofCard.fromLoadRun(
                 "branch fix/batch-query",
                 "POST /accounts",
@@ -30,8 +30,9 @@ class PrProofCardTest {
         PrProofCard.Card card = PrProofCard.generate(in);
         assertEquals("PROVEN", card.verdict());
         assertEquals(80.0, card.improvementPct(), 0.01);
-        assertTrue(card.cloudImpact().instancesSaved() >= 2, "4x RPS should save instances");
-        assertTrue(card.cloudImpact().monthlySavingsUsd() > 0);
+        assertTrue(card.note().contains("not with production"), card.note());
+        String all = (card.markdown() + card.svg() + card.toJson()).toLowerCase(java.util.Locale.ROOT);
+        for (String claim : List.of("instance", "saving", "/mo", "cloud", "capacity")) assertTrue(!all.contains(claim), "never measured: " + claim);
 
         // Markdown checks
         assertTrue(card.markdown().contains("PROVEN"));
@@ -39,7 +40,6 @@ class PrProofCardTest {
         assertTrue(card.markdown().contains("160 ms"));
         assertTrue(card.markdown().contains("-80% faster"));
         assertTrue(card.markdown().contains("42/42 passed"));
-        assertTrue(card.markdown().contains("Estimated Cloud Scaling Impact"));
 
         // SVG checks
         assertTrue(card.svg().startsWith("<svg "));
@@ -50,6 +50,16 @@ class PrProofCardTest {
         assertTrue(card.svg().contains("-80% faster"));
         assertTrue(card.svg().contains("42/42 passed"));
         assertTrue(card.svg().contains("#22c55e"), "PROVEN uses green accent");
+    }
+
+    /** A single check has no before: no verdict, no improvement and no savings. */
+    @Test
+    void oneMeasurementIsNeverAnImprovement() {
+        PrProofCard.Card card = PrProofCard.generate(PrProofCard.measured("shop (python)", "GET /a", 180, 500, 20, 90));
+        assertEquals("MEASURED", card.verdict());
+        assertEquals(null, card.improvementPct());
+        assertTrue(card.markdown().contains("no fix compared"), card.markdown());
+        assertTrue(card.markdown().contains("Nothing was compared"), card.markdown());
     }
 
     @Test
@@ -73,7 +83,7 @@ class PrProofCardTest {
     }
 
     @Test
-    void marksBrokeSomethingWhenTestsFailAndBlocksScalingSavings() {
+    void marksBrokeSomethingWhenTestsFailAndSaysNotToMerge() {
         PrProofCard.Input broken = PrProofCard.fromLoadRun(
                 "branch fix/broken-refactor",
                 "POST /payments",
@@ -88,8 +98,7 @@ class PrProofCardTest {
 
         PrProofCard.Card card = PrProofCard.generate(broken);
         assertEquals("BROKE SOMETHING", card.verdict());
-        assertEquals(0, card.cloudImpact().instancesSaved());
-        assertTrue(card.cloudImpact().summary().contains("Blocked"));
+        assertTrue(card.note().contains("Don't merge"), card.note());
         assertTrue(card.markdown().contains("What broke"));
         assertTrue(card.markdown().contains("2 of 42 tests failed"));
         assertTrue(card.svg().contains("#f87171"), "BROKE SOMETHING uses red accent");

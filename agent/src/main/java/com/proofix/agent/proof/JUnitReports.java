@@ -38,7 +38,15 @@ public final class JUnitReports {
     /** Test id ({@code class#name}) -> its status; null when no report was found. */
     public static Map<String, Status> read(Path root) {
         List<Path> files = find(root);
-        if (files.isEmpty()) return null;
+        return files.isEmpty() ? null : read(files);
+    }
+
+    /** The same from one report file; empty when it can't be read. */
+    static Map<String, Status> readFile(Path report) {
+        return read(List.of(report));
+    }
+
+    private static Map<String, Status> read(List<Path> files) {
         Map<String, Status> out = new TreeMap<>();
         DocumentBuilder parser = parser();
         for (Path f : files) {

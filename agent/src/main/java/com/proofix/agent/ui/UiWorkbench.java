@@ -7,6 +7,8 @@ import com.proofix.agent.polyglot.GitCloneService;
 import com.proofix.agent.polyglot.InsideLook;
 import com.proofix.agent.polyglot.LoginGate;
 import com.proofix.agent.polyglot.PolyglotRepoService;
+import com.proofix.agent.polyglot.RepoProof;
+import com.proofix.agent.proof.Git;
 import com.proofix.agent.proof.PrProofCard;
 import com.proofix.agent.settings.ExperimentKnobs;
 import com.proofix.runner.angio.AngioException;
@@ -50,11 +52,16 @@ public final class UiWorkbench implements AutoCloseable {
 
     private volatile PolyglotRepoService.RepoHandle currentHandle;
     private volatile RepoAnalysis currentAnalysis;
-    private volatile PolyglotRepoService.QuickCheckResult baselineCheck;
     private volatile PolyglotRepoService.QuickCheckResult latestCheck;
     private volatile List<Map<String, Object>> latestSweepRows = List.of();
     private volatile Map<String, Object> lastProofEvent;
     private volatile PrProofCard.Card latestCard;
+    /** The newest result is a proof (else a check). */
+    private volatile boolean cardFromProof;
+    private volatile StartArgs lastStart;
+    /** A proof starts and stops the copies itself: stopping or starting something meanwhile would be blamed on the fix. */
+    private volatile boolean proving;
+    static final String PROVING = "A proof is running. Wait until it is finished.";
     private volatile int lastTargetP95Ms = 1000;
     private volatile String confirmedTestCommand = "";
     private volatile Approver approver;
@@ -78,6 +85,7 @@ public final class UiWorkbench implements AutoCloseable {
             events.watch((type, ev) -> {
                 if ("proof".equals(type)) {
                     lastProofEvent = ev;
+                    cardFromProof = true;
                 } else if (("config".equals(type) || "target".equals(type)) && ev.get("targetP95Ms") instanceof Number n) {
                     lastTargetP95Ms = n.intValue();
                 }
@@ -108,6 +116,7 @@ public final class UiWorkbench implements AutoCloseable {
         if (source == null || source.isBlank()) {
             throw new IllegalArgumentException("Provide a Git URL or local repository path.");
         }
+        if (proving) throw new IllegalArgumentException(PROVING);
         String trimmed = source.strip();
         String refusal = GitCloneService.refusal(trimmed); // before the address is shown anywhere
         if (refusal != null) throw new IllegalArgumentException(refusal);
@@ -119,7 +128,9 @@ public final class UiWorkbench implements AutoCloseable {
         currentAnalysis = analysis;
         inside = null;
         confirmedTestCommand = "";
-        baselineCheck = null;
+        lastProofEvent = null;
+        cardFromProof = false;
+        lastStart = null;
         latestCheck = null;
         latestSweepRows = List.of();
         if (events != null) {
@@ -148,6 +159,7 @@ public final class UiWorkbench implements AutoCloseable {
      */
     public Map<String, Object> startOrAttach(boolean attachOnly, String command, String baseUrl, String healthPath,
                                              String testCommand, boolean countRows) {
+        if (proving) return Map.of("ok", false, "why", PROVING);
         RepoAnalysis before = currentAnalysis;
         if (attachOnly || !notJava()) {
             inside = attachOnly && notJava() ? InsideLook.off("DevBuddy didn't start this app, so it can't look inside its requests") : null;
@@ -166,6 +178,7 @@ public final class UiWorkbench implements AutoCloseable {
     private Map<String, Object> startOther(RepoAnalysis before, String command, String baseUrl, String healthPath,
                                            String testCommand, boolean countRows) {
         confirmedTestCommand = testCommand == null ? "" : testCommand.strip();
+        lastStart = new StartArgs(before, command, baseUrl, healthPath, testCommand, countRows);
         AppStarter.Started s = AppStarter.start(repoService, before, command,
                 baseUrl == null || baseUrl.isBlank() ? before.suggestedBaseUrl() : baseUrl.strip(),
                 healthPath == null || healthPath.isBlank() ? before.healthPath() : healthPath.strip(),
@@ -186,6 +199,73 @@ public final class UiWorkbench implements AutoCloseable {
         out.put("notes", s.notes());
         if (s.failure() != null) out.put("why", s.failure());
         return out;
+    }
+
+    /** How the person started the app, to start it the same way after a proof. */
+    private record StartArgs(RepoAnalysis analysis, String command, String baseUrl, String healthPath, String testCommand, boolean countRows) {}
+
+    /** The local branches of a cloned or opened repo that isn't Java, newest first; null when the chat's own list counts. */
+    List<String> branches() {
+        RepoAnalysis a = currentAnalysis;
+        if (a == null || !notJava()) return null;
+        try {
+            return new Git(a.repoPath(), repoService.paths().root().resolve("worktrees").resolve(".no-hooks"), System.getenv()).branches();
+        } catch (Git.GitException e) {
+            return List.of();
+        }
+    }
+
+    /** True when "Test a fix" is about the opened repo, not the chat's app. */
+    boolean provesHere() {
+        return currentAnalysis != null && notJava();
+    }
+
+    /** "Test a fix" for the opened repo; the question comes before anything runs. */
+    Map<String, Object> startProof(JsonNode body) {
+        RepoAnalysis a = currentAnalysis;
+        if (!checkRunning.compareAndSet(false, true)) return Map.of("accepted", false, "why", "DevBuddy is still busy with a check or a proof.");
+        if (starting.get()) {
+            checkRunning.set(false);
+            return Map.of("accepted", false, "why", "The app is being started. Wait until it runs.");
+        }
+        List<String> addresses = new ArrayList<>();
+        for (JsonNode n : body.path("addresses")) if (n.isTextual()) addresses.add(n.asText());
+        int target = body.path("targetP95Ms").isInt() ? Math.max(50, Math.min(60_000, body.path("targetP95Ms").asInt())) : lastTargetP95Ms;
+        List<Integer> levels = parseLevels(body).stream().distinct().sorted().toList();
+        int seconds = body.path("secondsPerLevel").isInt() ? Math.max(2, Math.min(30, body.path("secondsPerLevel").asInt())) : RepoProof.SECONDS;
+        RepoProof.Request q = new RepoProof.Request(textOr(body, "ref", ""), textOr(body, "method", "GET").toUpperCase(java.util.Locale.ROOT),
+                textOr(body, "path", "/"), addresses, levels, seconds, target, textOr(body, "command", a.startCommandDisplay()),
+                textOr(body, "baseUrl", a.suggestedBaseUrl()).strip(), textOr(body, "healthPath", a.healthPath()), textOr(body, "testCommand", ""));
+        proving = true;
+        runner.submit(() -> runProof(a, q));
+        return Map.of("accepted", true);
+    }
+
+    private void runProof(RepoAnalysis a, RepoProof.Request q) {
+        StartArgs again = lastStart;
+        boolean[] stopped = {false};
+        try {
+            RepoProof proof = new RepoProof(repoService, approver, this::emitProgress, System.getenv(), java.time.Clock.systemUTC());
+            Map<String, Object> result = proof.run(a, q, () -> {
+                if (events != null) events.emit("busy", Map.of("busy", true, "text", "Proving " + q.ref() + "..."));
+                boolean mine = repoService.activeApp().map(PolyglotRepoService.RunningApp::managed).orElse(false);
+                if (mine) {
+                    stopNow();
+                    stopped[0] = true;
+                }
+            });
+            if (events != null) events.emit("proof", result);
+        } catch (RuntimeException e) {
+            if (events != null) events.emit("error", Map.of("text", "The proof failed: " + e.getClass().getSimpleName()));
+        } finally {
+            if (stopped[0] && again != null) {
+                emitProgress("Starting your own app again...");
+                startOther(again.analysis(), again.command(), again.baseUrl(), again.healthPath(), again.testCommand(), again.countRows());
+            }
+            proving = false;
+            checkRunning.set(false);
+            if (events != null) events.emit("busy", Map.of("busy", false, "text", ""));
+        }
     }
 
     /** Starts the detected app (or custom command) or attaches to an already-running URL. */
@@ -220,6 +300,10 @@ public final class UiWorkbench implements AutoCloseable {
     }
 
     public Map<String, Object> stopApp() {
+        return proving ? Map.of("ok", false, "stopped", false, "why", PROVING) : stopNow();
+    }
+
+    private Map<String, Object> stopNow() {
         boolean stopped = repoService.stopApp();
         if (events != null) {
             Map<String, Object> ev = new LinkedHashMap<>();
@@ -914,8 +998,8 @@ public final class UiWorkbench implements AutoCloseable {
             InsideLook.Seen seen = look == null || measured.levels().isEmpty() ? InsideLook.NOTHING : look.seen();
             PolyglotRepoService.QuickCheckResult result = measured.labelled(targetMs, seen.problem());
 
-            if (baselineCheck == null) baselineCheck = result;
             latestCheck = result;
+            cardFromProof = false;
 
             for (PolyglotRepoService.LevelSummary lvl : result.levels()) {
                 telemetry.recordLevelPoint(new TelemetryCollector.LevelPoint(
@@ -1025,34 +1109,23 @@ public final class UiWorkbench implements AutoCloseable {
         return sb.toString().strip();
     }
 
-    /** Generates a PR Proof Card (Markdown + SVG) from explicit payload, latest proof event, or Quick Check runs. */
-    public Map<String, Object> generateProofCard(JsonNode body) {
-        PrProofCard.Input input = null;
-
-        if (body != null && body.has("beforeP95Ms") && body.has("afterP95Ms")) {
-            String title = textOr(body, "title", "Performance Fix Proof");
-            String page = textOr(body, "page", "GET /");
-            double beforeP95 = body.path("beforeP95Ms").asDouble();
-            double afterP95 = body.path("afterP95Ms").asDouble();
-            int targetMs = body.path("targetP95Ms").isInt() ? body.path("targetP95Ms").asInt() : lastTargetP95Ms;
-            int users = body.path("users").isInt() ? body.path("users").asInt() : 20;
-            Double beforeRps = body.path("beforeRps").isNumber() ? body.path("beforeRps").asDouble() : null;
-            Double afterRps = body.path("afterRps").isNumber() ? body.path("afterRps").asDouble() : null;
-            Integer passed = body.path("testsPassed").isInt() ? body.path("testsPassed").asInt() : null;
-            Integer total = body.path("testsTotal").isInt() ? body.path("testsTotal").asInt() : null;
-            input = PrProofCard.fromLoadRun(title, page, beforeP95, afterP95, targetMs, users, beforeRps, afterRps, passed, total);
-        } else if (lastProofEvent != null) {
-            input = PrProofCard.fromProofMap(lastProofEvent, lastTargetP95Ms);
-        } else if (latestCheck != null) {
-            PolyglotRepoService.QuickCheckResult before = baselineCheck != null ? baselineCheck : latestCheck;
-            PolyglotRepoService.QuickCheckResult after = latestCheck;
+    /**
+     * The card of the newest result: a proof's with its verdict, or a check's with what was measured and no verdict. One
+     * check, or two checks at different times, say nothing about a fix, so numbers sent by the page are not taken either.
+     */
+    public Map<String, Object> generateProofCard() {
+        PrProofCard.Input input;
+        Map<String, Object> proof = lastProofEvent;
+        if (cardFromProof && proof != null) {
+            if ("NOT RUN".equals(proof.get("result"))) {
+                return Map.of("ok", false, "why", "The last proof did not run" + (proof.get("why") instanceof String w && !w.isBlank() ? ": " + w.replaceAll("[.\\s]+$", "") + "." : "."));
+            }
+            int target = proof.get("targetP95Ms") instanceof Number n ? n.intValue() : lastTargetP95Ms;
+            input = PrProofCard.fromProofMap(proof, target);
+        } else if (latestCheck != null && !latestCheck.levels().isEmpty()) {
             String title = currentAnalysis != null ? currentAnalysis.repoName() + " (" + currentAnalysis.primaryLanguage() + ")" : "DevBuddy Load Check";
-            String page = after.method() + " " + after.path();
-            double beforeP95 = before == after ? Math.max(after.peakP95Ms(), after.baselineP95Ms()) : before.peakP95Ms();
-            double afterP95 = before == after ? after.baselineP95Ms() : after.peakP95Ms();
-            int users = after.levels().isEmpty() ? 1 : after.levels().get(after.levels().size() - 1).users();
-            input = PrProofCard.fromLoadRun(title, page, beforeP95, afterP95, lastTargetP95Ms, users,
-                    before.peakRps(), after.peakRps(), null, null);
+            PolyglotRepoService.LevelSummary top = latestCheck.levels().get(latestCheck.levels().size() - 1);
+            input = PrProofCard.measured(title, latestCheck.method() + " " + latestCheck.path(), top.p95Ms(), lastTargetP95Ms, top.users(), top.rps());
         } else {
             return Map.of("ok", false, "why", "No load check or proof run recorded yet. Run a Quick Check or Prove a Fix first.");
         }

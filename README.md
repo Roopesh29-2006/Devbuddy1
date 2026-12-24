@@ -103,7 +103,8 @@ Setup: one laptop; demo shop (Spring Boot + PostgreSQL in Docker); POST /checkou
 
 Backlog
 
-- MANY_DB_CALLS counts database calls only, so many different queries look like an N+1 too. It could compare a hash of the normalized query shape to tell repeated queries from different ones.
+- MANY_DB_CALLS counts database calls only for Java and Node, so many different queries look like an N+1 too. Flask and Django already compare a fingerprint of each query (`CallSites`); do the same for the others.
+- agent: `SignalsTest.aRecordingIsSummedUp` can hang forever on a busy machine: it waits 20 ms for another thread to take a lock, then takes the lock itself and waits for that thread.
 - Express: checks said that about 75% of the time can't be explained. Those runs used a stand-in PostgreSQL with one connection, so it may be waiting for a connection. Recheck with the real PostgreSQL of the demo apps before changing any rule.
 - The breaking point rule now needs p95 to more than double and to rise by at least 50 ms (`Slowdown`). 50 ms is a choice based on two false alarms (rises of 14 and 22 ms); check it again with real apps.
 - A slow first level (an app still warming up) can hide a real breaking point, because every level is compared with it.

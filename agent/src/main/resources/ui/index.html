@@ -75,6 +75,7 @@
       <span class="fix-label">Test a fix</span>
       <select id="fix-branch" aria-label="Your branch"><option value="">choose a branch</option></select>
       <input type="text" id="fix-ref" maxlength="200" placeholder="or a branch or commit" aria-label="Branch or commit">
+      <input type="text" id="fix-addresses" maxlength="1600" hidden placeholder="addresses to compare, e.g. /users/1 /users/2" title="Up to 5 addresses of the chosen page; the first one is load tested" aria-label="Addresses to compare">
       <button type="submit" class="btn" id="fix-send">Prove</button>
     </form>
   </section>
@@ -156,7 +157,7 @@
           <span class="proof-copy-msg" id="proof-copy-msg"></span>
         </div>
         <div class="proof-preview" id="proof-preview">
-          <p class="empty">Run a Quick Check or Prove a Fix, then click "Generate Proof Card" to export a PR-ready Markdown summary &amp; SVG card.</p>
+          <p class="empty">Prove a fix to get its card for a pull request (Markdown and SVG). A Quick Check alone only gives what was measured.</p>
         </div>
         <details class="proof-md-details" id="proof-md-details" hidden>
           <summary class="steps-summary">Preview PR Markdown</summary>

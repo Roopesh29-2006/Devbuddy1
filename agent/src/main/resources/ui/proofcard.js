@@ -28,34 +28,13 @@ const DBProofCard = (() => {
     const head = el("div", "proof-summary-row");
     head.appendChild(el("span", "card-badge " + (BAND[card.verdict] || "neutral"), card.verdict || "MEASURED"));
     if (typeof card.improvementPct === "number") {
-      const sign = card.improvementPct >= 0 ? "+" : "";
-      head.appendChild(el("span", "card-what mono", sign + card.improvementPct.toFixed(1) + "% p95 change"));
+      const pct = Math.round(Math.abs(card.improvementPct));
+      head.appendChild(el("span", "card-what mono", pct === 0 ? "same speed" : pct + "% " + (card.improvementPct > 0 ? "faster" : "slower")));
     }
-    if (card.cloudImpact && card.cloudImpact.summary) {
-      head.appendChild(el("span", "secondary", card.cloudImpact.summary));
+    if (card.note) {
+      head.appendChild(el("span", "secondary", card.note));
     }
     preview.appendChild(head);
-
-    if (card.cloudImpact) {
-      const ci = card.cloudImpact;
-      const grid = el("div", "proof-metric-grid");
-      const addMetric = (label, value) => {
-        const m = el("div", "proof-metric");
-        m.appendChild(el("div", "kpi-label", label));
-        m.appendChild(el("div", "calc-val mono", value));
-        grid.appendChild(m);
-      };
-      if (typeof ci.throughputMultiplier === "number") {
-        addMetric("Throughput Multiplier", ci.throughputMultiplier.toFixed(2) + "x");
-      }
-      if (typeof ci.estimatedInstancesBefore === "number" && typeof ci.estimatedInstancesAfter === "number") {
-        addMetric("Est. Cloud Instances", ci.estimatedInstancesBefore + " -> " + ci.estimatedInstancesAfter + " (saved " + (ci.instancesSaved || 0) + ")");
-      }
-      if (typeof ci.monthlySavingsUsd === "number") {
-        addMetric("Est. Monthly Savings", "$" + Math.round(ci.monthlySavingsUsd) + " / mo");
-      }
-      preview.appendChild(grid);
-    }
 
     if (mdPre && mdDetails) {
       mdPre.textContent = card.markdown || "";

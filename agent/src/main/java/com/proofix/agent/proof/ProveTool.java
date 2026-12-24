@@ -165,7 +165,7 @@ public final class ProveTool extends AgentTool {
     }
 
     /** "branch fix/x", or "commit 1a2b3c4" when the person named a commit id. */
-    static String what(String ref, String commit) {
+    public static String what(String ref, String commit) {
         return ref.matches("[0-9a-f]{7,64}") && commit.startsWith(ref) ? "commit " + commit.substring(0, 7) : "branch " + ref;
     }
 

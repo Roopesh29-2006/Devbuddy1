@@ -44,7 +44,8 @@ public final class Endpoints {
             }
             List<String> b;
             try {
-                b = branches.get();
+                b = workbench == null ? null : workbench.branches();
+                if (b == null) b = branches.get();
             } catch (RuntimeException e) {
                 b = List.of();
             }
@@ -59,6 +60,9 @@ public final class Endpoints {
                 UiServer.json(x, 409, Map.of("accepted", false, "why", "the chat has ended"));
             } else if (!com.proofix.agent.proof.Git.safeRef(ref)) {
                 UiServer.json(x, 400, Map.of("accepted", false, "why", "give a branch or commit name, like fix/my-change"));
+            } else if (workbench != null && workbench.provesHere()) {
+                Map<String, Object> res = workbench.startProof(b);
+                UiServer.json(x, Boolean.TRUE.equals(res.get("accepted")) ? 202 : 409, res);
             } else if (page != null && page.length() > 200) {
                 UiServer.json(x, 400, Map.of("accepted", false, "why", "the page is too long"));
             } else {
@@ -173,7 +177,7 @@ public final class Endpoints {
             server.endpoint("/proof/card", x -> {
                 JsonNode b = post(x);
                 if (b == null) return;
-                Map<String, Object> res = workbench.generateProofCard(b);
+                Map<String, Object> res = workbench.generateProofCard();
                 boolean ok = Boolean.TRUE.equals(res.get("ok"));
                 UiServer.json(x, ok ? 200 : 400, res);
             });

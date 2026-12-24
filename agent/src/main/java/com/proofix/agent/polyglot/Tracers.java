@@ -170,6 +170,7 @@ public final class Tracers {
         Path boot = at.resolve("boot");
         Files.createDirectories(boot);
         put("/tracing/python/sitecustomize.py", boot.resolve("sitecustomize.py"));
+        put("/tracing/python/devbuddy_calls.py", boot.resolve("devbuddy_calls.py"));
         put("/python/devbuddy_pages.py", boot.resolve("devbuddy_pages.py"));
         Map<String, String> out = common();
         out.put("DEVBUDDY_TRACE_LIB", at.resolve("lib").toString());

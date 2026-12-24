@@ -21,7 +21,7 @@ def note(text):
         pass
 
 
-def install(trace_file, sample, lib, round_file):
+def install(trace_file, sample, lib, round_file, calls):
     import importlib.util
     import json
     import threading
@@ -35,7 +35,7 @@ def install(trace_file, sample, lib, round_file):
 
     from opentelemetry.sdk.resources import Resource
     from opentelemetry.sdk.trace import TracerProvider
-    from opentelemetry.sdk.trace.export import BatchSpanProcessor, SpanExporter, SpanExportResult
+    from opentelemetry.sdk.trace.export import BatchSpanProcessor, SpanExporter, SpanExportResult, SpanProcessor
     from opentelemetry.sdk.trace.sampling import Decision, ParentBased, Sampler, SamplingResult, TraceIdRatioBased
     from wrapt import register_post_import_hook
 
@@ -68,8 +68,14 @@ def install(trace_file, sample, lib, round_file):
                 if "sqlalchemy" in span.instrumentation_scope.name and system in drivers:
                     return None
                 out.append(attribute("db.system.name", system))
+                out.append(attribute("devbuddy.query", calls.fingerprint(a.get("db.query.text") or a.get("db.statement"))))
+                for key in ("devbuddy.site", "devbuddy.caller", "devbuddy.template"):
+                    if key in a:
+                        out.append(attribute(key, a[key]))
             else:
                 kind = 1  # opening a connection is not a database call
+        if "devbuddy.pool.ns" in a:
+            out.append(attribute("devbuddy.pool.ns", a["devbuddy.pool.ns"]))
         parent = span.parent
         return {
             "traceId": format(span.context.trace_id, "032x"),
@@ -138,6 +144,17 @@ def install(trace_file, sample, lib, round_file):
 
     provider = TracerProvider(resource=Resource({"service.name": SERVICE}),
                               sampler=ParentBased(FirstThenShare(TraceIdRatioBased(sample))))
+
+    class Places(SpanProcessor):
+        def on_start(self, span, parent_context=None):
+            scope = span.instrumentation_scope.name if span.instrumentation_scope else ""
+            if span.kind.value == 2 and not scope.endswith(".requests"):
+                try:
+                    calls.mark(span)
+                except Exception:
+                    pass  # the call is counted without its place
+
+    provider.add_span_processor(Places())
     provider.add_span_processor(BatchSpanProcessor(FileExporter(), max_queue_size=200000,
                                                    schedule_delay_millis=500, max_export_batch_size=4096))
 
@@ -169,6 +186,17 @@ def install(trace_file, sample, lib, round_file):
     when_imported("sqlalchemy", "SQLAlchemyInstrumentor")
     when_imported("requests", "RequestsInstrumentor")
 
+    def pool(name, module, hook):
+        def on(m):
+            try:
+                hook(m)
+            except Exception as e:
+                note("failed pool " + name + " " + type(e).__name__)
+        register_post_import_hook(on, module)
+
+    pool("sqlalchemy", "sqlalchemy.util.queue", calls.sqlalchemy_pool)
+    pool("psycopg", "psycopg_pool.pool", calls.psycopg_pool)
+
     def django(handlers):  # its settings are ready only when the handler loads the middleware
         original = handlers.BaseHandler.load_middleware
 
@@ -181,6 +209,15 @@ def install(trace_file, sample, lib, round_file):
 
     register_post_import_hook(django, "django.core.handlers.base")
     note("ready")
+
+
+def _load(name):
+    """A file next to this one, without putting its folder on the app's path."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(name, os.path.join(HERE, name + ".py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def start():
@@ -196,7 +233,7 @@ def start():
         os.environ.pop("PYTHONPATH", None)
     if trace_file and lib:
         try:
-            install(trace_file, float(sample), lib, round_file)
+            install(trace_file, float(sample), lib, round_file, _load("devbuddy_calls"))
         except Exception as e:
             note("failed setup " + type(e).__name__)
 
@@ -204,18 +241,15 @@ def start():
 STATUS = os.environ.pop("DEVBUDDY_TRACE_STATUS", os.devnull)
 sys.path[:] = [p for p in sys.path if os.path.abspath(p or ".") != HERE]
 try:
-    import importlib.util as _u
-    _spec = _u.spec_from_file_location("devbuddy_pages", os.path.join(HERE, "devbuddy_pages.py"))
-    _pages = _u.module_from_spec(_spec)
-    _spec.loader.exec_module(_pages)
-    readable = _pages.readable  # the page list and the traces name a page the same way
+    readable = _load("devbuddy_pages").readable  # the page list and the traces name a page the same way
     start()
 except Exception as _e:
     note("failed setup " + type(_e).__name__)
 
 # the environment's own sitecustomize, which this file stood in front of
-sys.modules.pop("sitecustomize", None)
+_me = sys.modules.pop("sitecustomize", None)
 try:
     import sitecustomize  # noqa: F401
 except ImportError:
-    pass
+    if _me is not None:
+        sys.modules["sitecustomize"] = _me  # Python looks it up once more after this file

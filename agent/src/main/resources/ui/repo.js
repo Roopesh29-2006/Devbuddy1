@@ -32,6 +32,7 @@ const DBRepo = (() => {
   function applyAnalysis(analysis) {
     if (!analysis) return;
     currentAnalysis = analysis;
+    document.dispatchEvent(new CustomEvent("devbuddy-repo", { detail: analysis })); // "Test a fix" in chat.js
     const lang = $("repo-lang");
     const fw = $("repo-framework");
     if (lang) {
@@ -204,6 +205,10 @@ const DBRepo = (() => {
     setControls();
     try {
       const r = await DB.post("/repo/stop", {});
+      if (r.json && r.json.why) {
+        setStatus(r.json.why, "bad");
+        return;
+      }
       applyApp(null);
       setStatus((r.json && r.json.stopped) ? "App stopped." : "No managed app was running.", "");
     } finally {
@@ -472,5 +477,16 @@ const DBRepo = (() => {
     loadInitialState();
   });
 
-  return { getAnalysis: () => currentAnalysis, getContext: getContext };
+  /** The opened repo's proof request, or null when "Test a fix" is about the chat's own app. */
+  function getProof() {
+    if (!currentAnalysis || currentAnalysis.primaryLanguage === "java") return null;
+    const c = getContext();
+    return {
+      baseUrl: c.baseUrl, method: c.method, path: c.path, levels: c.levels, targetP95Ms: c.targetP95Ms,
+      command: ($("repo-cmd") && $("repo-cmd").value.trim()) || "",
+      testCommand: ($("repo-test-cmd") && $("repo-test-cmd").value.trim()) || "",
+    };
+  }
+
+  return { getAnalysis: () => currentAnalysis, getContext: getContext, getProof: getProof };
 })();

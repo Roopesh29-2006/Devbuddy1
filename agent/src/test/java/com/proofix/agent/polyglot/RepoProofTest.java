@@ -1,0 +1,268 @@
+package com.proofix.agent.polyglot;
+
+import com.proofix.agent.approval.Approver;
+import com.proofix.agent.proof.AnswerCheck;
+import com.proofix.agent.proof.ProofVerdict;
+import com.proofix.agent.proof.TempRepo;
+import com.proofix.runner.polyglot.PolyglotAnalyzer;
+import com.proofix.runner.polyglot.PolyglotEndpoint;
+import com.proofix.runner.polyglot.RepoAnalysis;
+import com.sun.net.httpserver.HttpServer;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.ServerSocket;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Clock;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.stream.Stream;
+
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * Proofs of an opened repo. The end-to-end cases use a Go repo whose start command is a one-file Java server, so they need
+ * no other tools; the real shops are checked by hand (demo/SHOPS.md).
+ */
+class RepoProofTest {
+
+    @TempDir
+    Path dir;
+
+    private static final String CANARY = "canary-value-from-dot-env";
+    private static final String SERVER = """
+            import com.sun.net.httpserver.HttpServer;
+            import java.net.*;
+            import java.nio.file.*;
+            public class Server {
+                public static void main(String[] a) throws Exception {
+                    boolean env = Files.exists(Path.of(".env"));
+                    HttpServer s = HttpServer.create(new InetSocketAddress("127.0.0.1", Integer.parseInt(a[0])), 0);
+                    s.setExecutor(java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor());
+                    s.createContext("/", x -> {
+                        int id = x.getRequestURI().getPath().endsWith("/2") ? 2 : 1;
+                        int total = TOTAL;
+                        try { Thread.sleep(x.getRequestURI().getPath().startsWith("/items") ? WAIT : 0); } catch (InterruptedException e) { }
+                        byte[] b = ("{\\"total\\":" + total + ",\\"env\\":" + env + "}").getBytes();
+                        x.sendResponseHeaders(200, b.length);
+                        x.getResponseBody().write(b);
+                        x.close();
+                    });
+                    s.start();
+                }
+            }
+            """;
+
+    private static String server(int wait, String total) {
+        return SERVER.replace("WAIT", String.valueOf(wait)).replace("TOTAL", total);
+    }
+
+    private TempRepo repo() throws Exception {
+        TempRepo r = new TempRepo(dir.resolve("shop"));
+        r.write("go.mod", "module shop\n\ngo 1.25\n")
+                .write("main.go", "package main\n\nimport \"net/http\"\n\nfunc main() {\n\thttp.HandleFunc(\"GET /items/{id}\", nil)\n\thttp.HandleFunc(\"GET /health\", nil)\n}\n")
+                .write("Server.java", server(60, "id * 10"))
+                .write("Check.java", "public class Check { public static void main(String[] a) { } }\n")
+                .write(".gitignore", ".env\n");
+        r.commit("first");
+        r.write(".env", "PASSWORD=" + CANARY + "\n");
+        return r;
+    }
+
+    private Map<String, Object> prove(TempRepo r, String ref, String tests, List<String> said, List<String> asked, boolean yes) throws Exception {
+        int port;
+        try (ServerSocket s = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
+            port = s.getLocalPort();
+        }
+        RepoAnalysis a = PolyglotAnalyzer.analyze(r.dir);
+        Approver approver = ask -> {
+            asked.add(ask.question());
+            return yes;
+        };
+        try (PolyglotRepoService service = new PolyglotRepoService(dir.resolve("data"))) {
+            RepoProof.Request q = new RepoProof.Request(ref, "GET", "/items/{id}", List.of("/items/1", "/items/2"), List.of(2), 2, 1000,
+                    "java Server.java " + port, "http://127.0.0.1:" + port, "/health", tests);
+            Map<String, Object> out = new RepoProof(service, approver, said::add, System.getenv(), Clock.systemUTC()).run(a, q, () -> { });
+            Path trees = service.paths().root().resolve("worktrees");
+            if (Files.isDirectory(trees)) {
+                try (Stream<Path> left = Files.list(trees)) {
+                    assertEquals(List.of(), left.filter(p -> p.getFileName().toString().startsWith("repo-") && p.toString().contains("shop")).toList());
+                }
+            }
+            return out;
+        }
+    }
+
+    @Test
+    void aGoodFixIsProvenAndAWrongOneIsNot() throws Exception {
+        TempRepo r = repo();
+        r.branch("fix/good", c -> c.write("Server.java", server(5, "id * 10")));
+        r.branch("fix/wrong", c -> c.write("Server.java", server(5, "10"))); // right for /items/1, wrong for /items/2
+        Map<String, String> files = r.files();
+        String head = r.head();
+
+        List<String> said = new ArrayList<>();
+        List<String> asked = new ArrayList<>();
+        Map<String, Object> good = prove(r, "fix/good", "java Check.java", said, asked, true);
+        assertEquals("PROVEN", good.get("result"), good + "\n" + said);
+        assertEquals(1, asked.size());
+        assertTrue(asked.get(0).contains("deletes those copies afterwards: .env."), asked.get(0));
+        assertFalse((good + "" + said + asked).contains(CANARY), "only the file's name is ever shown");
+        assertTrue(good.get("lines").toString().contains("no tracing for Go yet"), good.toString());
+
+        Map<String, Object> wrong = prove(r, "fix/wrong", "java Check.java", said, asked, true);
+        assertEquals("BROKE SOMETHING", wrong.get("result"), wrong.toString());
+        assertTrue(wrong.get("lines").toString().contains("values changed: total (at /items/2; 1 of 2 addresses changed)"), wrong.toString());
+
+        assertEquals(files, r.files(), "the person's folder is untouched");
+        assertEquals(head, r.head());
+        assertFalse(r.git("worktree", "list").contains("-before"));
+    }
+
+    @Test
+    void withoutTestsItIsNeverProven_andAFixThatDoesNotStartBreaks() throws Exception {
+        TempRepo r = repo();
+        r.branch("fix/good", c -> c.write("Server.java", server(5, "id * 10")));
+        r.branch("fix/dead", c -> c.write("Server.java", "this is not Java"));
+        Map<String, Object> noTests = prove(r, "fix/good", "", new ArrayList<>(), new ArrayList<>(), true);
+        assertEquals("IMPROVED", noTests.get("result"), noTests.toString());
+        assertTrue(noTests.get("lines").toString().contains("Tests not run"), noTests.toString());
+
+        Map<String, Object> dead = prove(r, "fix/dead", "java Check.java", new ArrayList<>(), new ArrayList<>(), true);
+        assertEquals("BROKE SOMETHING", dead.get("result"), dead.toString());
+        com.proofix.agent.proof.PrProofCard.Card card = com.proofix.agent.proof.PrProofCard.generate(com.proofix.agent.proof.PrProofCard.fromProofMap(dead, 1000));
+        assertFalse((card.markdown() + card.svg() + dead.get("lines")).contains(dir.toString()), "no local path on a card for a pull request");
+    }
+
+    @Test
+    void nothingRunsWithoutAYesOrOnAFolderWithChanges() throws Exception {
+        TempRepo r = repo();
+        r.branch("fix/good", c -> c.write("Server.java", server(5, "id * 10")));
+        List<String> said = new ArrayList<>();
+        Map<String, Object> no = prove(r, "fix/good", "", said, new ArrayList<>(), false);
+        assertEquals("NOT RUN", no.get("result"));
+        assertEquals("you said no to the proof", no.get("why"));
+        assertEquals(List.of(), said);
+        r.write("Check.java", "changed\n");
+        List<String> asked = new ArrayList<>();
+        Map<String, Object> dirty = prove(r, "fix/good", "", said, asked, true);
+        assertEquals("NOT RUN", dirty.get("result"));
+        assertTrue(dirty.get("why").toString().toLowerCase().contains("commit"), dirty.toString());
+        assertEquals(List.of(), asked);
+    }
+
+    @Test
+    void changesACopyCantShowAreRefused() {
+        for (String f : List.of("shop/migrations/0002_x.py", "migrations/versions/a.py", "alembic/versions/b.py", "db/migrations/1.sql")) {
+            assertTrue(assertThrows(RepoProof.Refused.class, () -> RepoProof.refuseChange("M\ta.py\nA\t" + f, false)).getMessage().contains(f));
+        }
+        for (String f : List.of("requirements.txt", "requirements-dev.txt", "requirements/base.txt", "pyproject.toml", "api/poetry.lock")) {
+            assertThrows(RepoProof.Refused.class, () -> RepoProof.refuseChange("M\t" + f, true), f);
+        }
+        assertDoesNotThrow(() -> RepoProof.refuseChange("M\tshop/views.py\nA\tshop/migrations/__init__.py\nM\tdocs/migration.md\nM\tnotes.txt", true));
+        assertDoesNotThrow(() -> RepoProof.refuseChange("M\tgo.mod\nM\tgo.sum", false));
+    }
+
+    @Test
+    void addressesMustBelongToTheChosenPage() throws Exception {
+        RepoAnalysis a = PolyglotAnalyzer.analyze(repo().dir).withPages(List.of(new PolyglotEndpoint("GET", "/carts/<int:id>", "", 0, "flask", ""),
+                new PolyglotEndpoint("GET", "/products", "", 0, "flask", ""), new PolyglotEndpoint("POST", "/orders", "", 0, "flask", "")), "x");
+        assertEquals(List.of("/carts/1"), RepoProof.addresses(a, ask("/carts/<int:id>")));
+        assertEquals(List.of("/carts/1", "/carts/7?full=1"), RepoProof.addresses(a, ask("/x", "/carts/1", "/carts/7?full=1", "/carts/1", " ")));
+        for (String bad : List.of("http://example.com/", "//example.com/a", "/orders", "/nothing", "/carts/<int:id>", "/carts/1 2", "/carts/%zz")) {
+            assertThrows(RepoProof.Refused.class, () -> RepoProof.addresses(a, ask("/x", bad)), bad);
+        }
+        assertThrows(RepoProof.Refused.class, () -> RepoProof.addresses(a, ask("/x", "/carts/1", "/products")));
+        assertThrows(RepoProof.Refused.class, () -> RepoProof.addresses(a, ask("/x", "/carts/1", "/carts/2", "/carts/3", "/carts/4", "/carts/5", "/carts/6")));
+    }
+
+    private static RepoProof.Request ask(String page, String... addresses) {
+        return new RepoProof.Request("x", "GET", page, List.of(addresses), List.of(1), 2, 1000, "", "http://127.0.0.1:1", "/", "");
+    }
+
+    /** The same code measured 478 ms and then 341 ms on a real laptop: such a spread must not decide a verdict. */
+    @Test
+    void runsThatOverlapAreNoChange() {
+        ProofVerdict.Result faster = verdict(ProofVerdict.Kind.PROVEN);
+        assertEquals(ProofVerdict.Kind.NO_REAL_CHANGE, RepoProof.careful(faster, List.of(478.0, 341.0), List.of(300.0, 290.0), true).kind());
+        assertEquals(ProofVerdict.Kind.PROVEN, RepoProof.careful(faster, List.of(478.0, 341.0), List.of(101.0, 89.0), true).kind());
+        assertEquals(ProofVerdict.Kind.IMPROVED, RepoProof.careful(faster, List.of(478.0, 341.0), List.of(101.0, 89.0), false).kind());
+        ProofVerdict.Result noise = RepoProof.careful(verdict(ProofVerdict.Kind.WORSE), List.of(341.0, 478.0), List.of(490.0, 560.0), true);
+        assertEquals(ProofVerdict.Kind.NO_REAL_CHANGE, noise.kind());
+        assertTrue(noise.headline().endsWith("NO REAL CHANGE"));
+        assertTrue(noise.lines().toString().contains("before 341 ms and 478 ms, after 490 ms and 560 ms"), noise.lines().toString());
+        assertEquals(ProofVerdict.Kind.BROKE_SOMETHING, RepoProof.careful(verdict(ProofVerdict.Kind.BROKE_SOMETHING), List.of(9.0), List.of(1.0), false).kind());
+    }
+
+    private static ProofVerdict.Result verdict(ProofVerdict.Kind k) {
+        return new ProofVerdict.Result(k, 10, 400.0, 100.0, null, null, List.of(), "Proof - branch x: " + k.label, List.of("a", "b"));
+    }
+
+    @Test
+    void onlyEnvFilesAndSqliteDatabasesAreCopied() throws Exception {
+        Path f = Files.createDirectories(dir.resolve("app"));
+        Files.createDirectories(f.resolve("instance"));
+        Files.createDirectories(f.resolve(".venv/Lib"));
+        Files.write(f.resolve("instance/shop.db"), "SQLite format 3\0rest".getBytes(StandardCharsets.US_ASCII));
+        Files.write(f.resolve(".venv/Lib/x.db"), "SQLite format 3\0rest".getBytes(StandardCharsets.US_ASCII));
+        for (String n : List.of(".env", ".env.local", ".env.example", "Thumbs.db", "big.log")) Files.writeString(f.resolve(n), "x");
+        List<String> found = LocalFiles.find(f, List.of(".env", ".env.local", ".env.example", "Thumbs.db", "big.log", "instance/", ".venv/", "../outside"));
+        assertEquals(List.of(".env", ".env.local", "instance/shop.db"), found);
+        Path copy = Files.createDirectories(dir.resolve("copy"));
+        List<Path> made = LocalFiles.copy(f, found, copy);
+        assertEquals(3, made.size());
+        assertTrue(Files.exists(copy.resolve("instance/shop.db")));
+        assertTrue(LocalFiles.delete(made));
+        assertFalse(Files.exists(copy.resolve(".env")));
+        assertTrue(Files.exists(f.resolve(".env")));
+    }
+
+    @Test
+    void anAppInstalledAsALinkToTheFolderIsRefused() throws Exception {
+        Path top = Files.createDirectories(dir.resolve("My App"));
+        Path env = Files.createDirectories(top.resolve(".venv"));
+        Files.writeString(env.resolve("pyvenv.cfg"), "");
+        String python = Files.createDirectories(env.resolve("Scripts")).resolve("python.exe").toString();
+        Path site = Files.createDirectories(env.resolve("Lib/site-packages"));
+        Files.writeString(site.resolve("other.pth"), "C:\\somewhere\\else\n");
+        assertDoesNotThrow(() -> RepoProof.refuseEditable(python, top));
+        Files.writeString(site.resolve("__editable___app_finder.py"), "MAPPING = {'app': '" + top.toString().replace("\\", "\\\\") + "\\\\src'}");
+        assertThrows(RepoProof.Refused.class, () -> RepoProof.refuseEditable(python, top));
+    }
+
+    /** HTML pages are compared line by line; a line with a new token every time doesn't count, a changed total does. */
+    @Test
+    void htmlAnswersAreCompared() throws Exception {
+        AnswerCheck.Answers ten = html("<p>Total 10</p>", false);
+        assertTrue(AnswerCheck.compare(ten, html("<p>Total 10</p>", false)).same());
+        AnswerCheck.Diff d = AnswerCheck.compare(ten, html("<p>Total 9</p>", false));
+        assertEquals("changed: values changed: text line 2", d.line());
+        assertFalse(html("<p>Total 10</p>", true).comparable(), "one line that is new every time: nothing to compare");
+        assertTrue(ten.comparable());
+    }
+
+    private static AnswerCheck.Answers html(String line, boolean oneLine) throws Exception {
+        HttpServer s = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+        s.createContext("/", x -> {
+            byte[] b = ("<input value=\"" + System.nanoTime() + "\">" + (oneLine ? "" : "\n") + line).getBytes(StandardCharsets.UTF_8);
+            x.sendResponseHeaders(200, b.length);
+            x.getResponseBody().write(b);
+            x.close();
+        });
+        s.start();
+        try {
+            return AnswerCheck.check("http://127.0.0.1:" + s.getAddress().getPort(), "GET", "/", null);
+        } finally {
+            s.stop(0);
+        }
+    }
+}

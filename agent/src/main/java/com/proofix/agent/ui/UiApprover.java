@@ -35,7 +35,7 @@ public final class UiApprover implements Approver {
 
     static String kind(Ask ask) {
         if (ask instanceof ExperimentProposal) return "experiment";
-        if (ask instanceof ProofProposal) return "proof";
+        if (ask instanceof ProofProposal || ask instanceof com.proofix.agent.polyglot.RepoProof.Proposal) return "proof";
         if (ask instanceof InstallProposal) return "install";
         return "test";
     }

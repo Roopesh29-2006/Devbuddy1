@@ -125,7 +125,7 @@ public final class UiCommand {
                 if (in == null) break;
                 try {
                     if (in.isProof()) {
-                        page.events().emit("notice", Map.of("text", "Branch-vs-branch git proofs require --app-start. Use Quick Check + Generate Proof Card above for any repo."));
+                        page.events().emit("notice", Map.of("text", "Proving a fix here works for Flask, Django and Go repos opened above. For a Java app, start the chat with --app-start."));
                     } else {
                         page.events().emit("user", Map.of("text", in.question()));
                         page.events().emit("agent", Map.of("text",

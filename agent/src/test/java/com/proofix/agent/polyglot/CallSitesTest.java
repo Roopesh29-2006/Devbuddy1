@@ -1,0 +1,187 @@
+package com.proofix.agent.polyglot;
+
+import com.proofix.agent.findings.Finding;
+import com.proofix.agent.findings.Findings;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.io.InputStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
+
+/** Repeated queries, the line that makes them and the wait for a connection, from the traces the Python tracing writes. */
+class CallSitesTest {
+
+    @TempDir
+    Path dir;
+
+    private final StringBuilder spans = new StringBuilder();
+
+    private static final String MS = "000000";
+
+    private static String attribute(String k, String v) {
+        return "{\"key\":\"" + k + "\",\"value\":{\"stringValue\":\"" + v + "\"}}";
+    }
+
+    private void span(String trace, int kind, int ms, String... attributes) {
+        List<String> a = new ArrayList<>();
+        for (int i = 0; i < attributes.length; i += 2) a.add(attribute(attributes[i], attributes[i + 1]));
+        spans.append("{\"resourceSpans\":[{\"scopeSpans\":[{\"spans\":[{\"traceId\":\"").append(trace).append("\",\"kind\":").append(kind)
+                .append(",\"startTimeUnixNano\":\"1").append(MS).append("\",\"endTimeUnixNano\":\"").append(1 + ms).append(MS)
+                .append("\",\"attributes\":[").append(String.join(",", a)).append("]}]}]}]}\n");
+    }
+
+    private void calls(String trace, int n, String query, String site) {
+        for (int i = 0; i < n; i++) {
+            if (site == null) span(trace, 3, 1, "db.system.name", "sqlite", "devbuddy.query", query);
+            else span(trace, 3, 1, "db.system.name", "sqlite", "devbuddy.query", query, "devbuddy.site", site, "devbuddy.caller", "app.py|9|page");
+        }
+    }
+
+    private void request(String trace, int ms) {
+        span(trace, 2, ms, "http.request.method", "GET", "http.route", "/people");
+    }
+
+    private CallSites read() throws Exception {
+        Path f = dir.resolve("traces.jsonl");
+        Files.writeString(f, spans);
+        return CallSites.read(f, "GET", "/people");
+    }
+
+    private static List<Finding> many() {
+        return List.of(new Finding(Findings.MANY_DB_CALLS, Finding.POSSIBLE_CAUSE, "old", List.of(), Map.of("callsPerRequest", 52.0)));
+    }
+
+    @Test
+    void theRepeatedQueryAndItsLineAreNamed() throws Exception {
+        for (String t : List.of("a", "b")) {
+            calls(t, 2, "x" + t, "app.py|3|other");
+            calls(t, 50, "same", "shop/app.py|37|lines");
+            request(t, 100);
+        }
+        calls("other page", 90, "same", "app.py|1|no");
+        List<Finding> f = read().refine(many(), "r");
+        assertEquals(1, f.size());
+        assertEquals("50 of 52 database calls per request are the same query: possible N+1 pattern (one database call per record). They are made in "
+                + "`lines` (shop/app.py line 37), called from `page` (app.py line 9). The best place for a fix can be elsewhere.", f.get(0).text());
+        assertEquals(50.0, f.get(0).numbers().get("repeatedCallsPerRequest"));
+    }
+
+    /** 30 different queries are many calls, but not one call per record. */
+    @Test
+    void differentQueriesAreNoNPlusOne() throws Exception {
+        for (int i = 0; i < 30; i++) calls("a", 1, "q" + i, "app.py|3|page");
+        request("a", 100);
+        CallSites s = read();
+        assertTrue(s.manyDifferent());
+        assertEquals(List.of(), s.refine(many(), "r"));
+    }
+
+    @Test
+    void severalPlacesAreListedBusiestFirst_andAnUnknownPlaceIsSaid() throws Exception {
+        for (int i = 1; i <= 5; i++) calls("a", 5 + i, "q" + i, "app.py|" + i + "|f" + i);
+        request("a", 100);
+        String text = read().refine(many(), "r").get(0).text();
+        assertTrue(text.startsWith("All 40 database calls per request are a few queries repeated many times"), text);
+        assertTrue(text.indexOf("`f5` (app.py line 5)") < text.indexOf("`f4`") && text.contains("`f3`") && !text.contains("`f2`"), text);
+        spans.setLength(0);
+        calls("a", 20, "q", null);
+        request("a", 100);
+        assertTrue(read().refine(many(), "r").get(0).text().contains("couldn't find the line of your code"));
+    }
+
+    /** Traces without the extras (Node) keep the rules' own answer. */
+    @Test
+    void withoutTheExtrasNothingChanges() throws Exception {
+        for (int i = 0; i < 52; i++) span("a", 3, 1, "db.system.name", "sqlite");
+        request("a", 100);
+        CallSites s = read();
+        assertEquals(many(), s.refine(many(), "r"));
+        assertEquals("", s.waitText());
+        assertFalse(s.manyDifferent());
+    }
+
+    @Test
+    void theWaitForAConnection() throws Exception {
+        List<Finding> unexplained = List.of(new Finding(Findings.UNEXPLAINED_TIME, Finding.LIMIT, "old", List.of(), Map.of("unmatchedShare", 0.8)));
+        calls("a", 1, "q", "app.py|3|page");
+        request("a", 420);
+        assertTrue(read().waitText().contains("not measured"), "unknown is said, not taken for zero");
+        assertEquals(unexplained, read().refine(unexplained, "r"));
+        span("a", 1, 300, "devbuddy.pool.ns", "300" + MS);
+        List<Finding> f = read().refine(unexplained, "r");
+        assertEquals(List.of(Findings.POOL_WAIT), f.stream().map(Finding::kind).toList(), "the wait explains the time");
+        assertTrue(f.get(0).text().startsWith("Requests wait for a free database connection: about 300 ms of 420 ms per request (71%)"), f.get(0).text());
+        assertEquals("", read().waitText(), "said once");
+
+        spans.setLength(0);
+        calls("a", 1, "q", "app.py|3|page");
+        request("a", 5);
+        span("a", 1, 2, "devbuddy.pool.ns", "2" + MS);
+        assertEquals(List.of(), read().refine(List.of(), "r"), "2 ms of a 5 ms request is no problem");
+        assertEquals(" Waiting for a database connection: about 2 ms per request.", read().waitText());
+    }
+
+    /** The Python side, asked directly: what counts as the same query, which code is the app's own, and nothing of the SQL is kept. */
+    @Test
+    void thePythonSideFindsTheAppsOwnLine() throws Exception {
+        String python = null;
+        for (String name : List.of("python", "python3")) {
+            try {
+                if (new ProcessBuilder(name, "--version").start().waitFor() == 0) python = python == null ? name : python;
+            } catch (java.io.IOException e) {
+                // the next name
+            }
+        }
+        assumeTrue(python != null, "needs Python");
+        Path app = Files.createDirectories(dir.resolve("app"));
+        Path pkg = Files.createDirectories(app.resolve(".venv/site-packages"));
+        try (InputStream in = CallSites.class.getResourceAsStream("/tracing/python/devbuddy_calls.py")) {
+            Files.copy(in, dir.resolve("devbuddy_calls.py"));
+        }
+        Files.writeString(pkg.resolve("lib.py"), "import sys\nimport devbuddy_calls\ndef run():\n    return devbuddy_calls.places(sys._getframe())\n");
+        Files.writeString(app.resolve("shop.py"), """
+                import lib
+                class Basket:
+                    def total(self):
+                        return [lib.run() for _ in range(1)][0]
+                def page():
+                    return Basket().total()
+                def make():
+                    def inner():
+                        return lib.run()
+                    return inner
+                """);
+        Files.writeString(app.resolve("main.py"), """
+                import sys
+                sys.path[:0] = [r"%s", r"%s"]
+                import shop
+                import devbuddy_calls as d
+                first, caller, template = shop.page()
+                assert first[:2] == ("shop.py", 4) and first[2].split(".")[-1] == "total", first
+                assert caller == ("shop.py", 6, "page"), caller
+                assert not template
+                assert shop.make()()[0] == ("shop.py", 9, "inner"), shop.make()()
+                f = d.fingerprint
+                assert f("SELECT a FROM t WHERE id = 5") == f("select a FROM t WHERE id = 6".replace("select", "SELECT"))
+                assert f("SELECT a FROM t WHERE n = 'it''s -- x'") == f("SELECT a FROM  t WHERE n = 'b'")
+                assert f("SELECT a FROM t WHERE id IN (%%s, %%s)") == f("SELECT a FROM t WHERE id IN (%%s, %%s, %%s)")
+                assert f("SELECT a FROM t1") != f("SELECT a FROM t2")
+                assert f("SELECT a FROM t WHERE id = ?") != f("SELECT b FROM t WHERE id = ?")
+                assert "canary" not in f("canary") and len(f("canary")) == 16
+                print("fine")
+                """.formatted(dir, pkg));
+        Process p = new ProcessBuilder(python, "main.py").directory(app.toFile()).redirectErrorStream(true).start();
+        String out = new String(p.getInputStream().readAllBytes());
+        p.waitFor();
+        assertEquals("fine", out.strip());
+    }
+}

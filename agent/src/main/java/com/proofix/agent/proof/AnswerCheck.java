@@ -79,6 +79,11 @@ public final class AnswerCheck {
             this(statuses, fields, json, failed, Map.of(), Map.of(), new TreeSet<>());
         }
 
+        /** False when only the status and field names could be compared: every value differed between two answers of the same code. */
+        public boolean comparable() {
+            return !values.isEmpty() || json && !lengths.isEmpty();
+        }
+
         public Map<String, Object> toJson() {
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("status", String.join(", ", statuses));
@@ -201,6 +206,7 @@ public final class AnswerCheck {
                     shapes.add(shape(tree));
                 } catch (IOException notJson) {
                     json = false;
+                    shapes.add(textShape(bytes));
                 }
             } catch (IOException e) {
                 failed++;
@@ -217,6 +223,27 @@ public final class AnswerCheck {
 
     /** The values and array lengths of one answer, per path, as hashes in document order. */
     record Shape(Map<String, List<String>> leaves, Map<String, List<Integer>> lengths) {}
+
+    static final int MAX_LINES = 1500;
+
+    /**
+     * An answer that is not JSON (an HTML page), line by line: a line that differs between two answers of the same code
+     * (a token, a time) is volatile, the others are compared.
+     */
+    static Shape textShape(byte[] bytes) {
+        Map<String, List<String>> leaves = new TreeMap<>();
+        for (byte b : bytes) {
+            if (b != 0) continue;
+            leaves.put("content", List.of(sha(HexFormat.of().formatHex(bytes)))); // a picture or another file
+            return new Shape(leaves, Map.of());
+        }
+        String[] lines = new String(bytes, StandardCharsets.UTF_8).split("\\R", -1);
+        for (int i = 0; i < Math.min(lines.length, MAX_LINES); i++) leaves.put("text line " + (i + 1), List.of(sha(lines[i].strip())));
+        if (lines.length > MAX_LINES) {
+            leaves.put("text after line " + MAX_LINES, List.of(sha(String.join("\n", java.util.Arrays.asList(lines).subList(MAX_LINES, lines.length)))));
+        }
+        return new Shape(leaves, Map.of("text lines", List.of(lines.length)));
+    }
 
     static Shape shape(JsonNode tree) {
         Map<String, List<String>> leaves = new TreeMap<>();

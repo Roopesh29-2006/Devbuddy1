@@ -17,6 +17,7 @@ import java.time.Duration;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -106,12 +107,21 @@ class TelemetryAndWorkbenchTest {
             assertEquals(200, knobsRes.statusCode());
             assertTrue(JSON.readTree(knobsRes.body()).path("knobs").size() >= 4);
 
-            // 3. /proof/card + /proof/card/svg
+            // 3. /proof/card + /proof/card/svg: only from a result DevBuddy measured, never from numbers the page sends
             String payload = "{\"title\":\"Pool fix\",\"page\":\"GET /health\",\"beforeP95Ms\":920,\"afterP95Ms\":180,\"targetP95Ms\":500,\"users\":30,\"beforeRps\":40,\"afterRps\":160,\"testsPassed\":12,\"testsTotal\":12}";
             HttpResponse<String> cardRes = http.send(HttpRequest.newBuilder(URI.create(base + "/proof/card"))
                     .header(UiServer.TOKEN_HEADER, token)
                     .header("Content-Type", "application/json")
                     .POST(HttpRequest.BodyPublishers.ofString(payload)).build(), HttpResponse.BodyHandlers.ofString());
+            assertFalse(JSON.readTree(cardRes.body()).path("ok").asBoolean(), cardRes.body());
+            assertFalse(cardRes.body().contains("PROVEN"), cardRes.body());
+
+            page.events().emit("proof", java.util.Map.of("page", "GET /health", "what", "branch fix/pool", "result", "PROVEN",
+                    "beforeP95Ms", 920.0, "afterP95Ms", 180.0, "comparedAtUsers", 30, "targetP95Ms", 500));
+            cardRes = http.send(HttpRequest.newBuilder(URI.create(base + "/proof/card"))
+                    .header(UiServer.TOKEN_HEADER, token)
+                    .header("Content-Type", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString("{}")).build(), HttpResponse.BodyHandlers.ofString());
             assertEquals(200, cardRes.statusCode(), cardRes.body());
             JsonNode cardJson = JSON.readTree(cardRes.body());
             assertTrue(cardJson.path("ok").asBoolean());

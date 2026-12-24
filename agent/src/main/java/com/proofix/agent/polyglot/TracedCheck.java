@@ -42,6 +42,7 @@ public final class TracedCheck implements PolyglotRepoService.LevelRun {
     private long traced;
     private double dbCalls;
     private String runId;
+    private CallSites sites;
     private String why;
 
     private TracedCheck(AngioPaths paths, Path graph, DyeAim.Aim aim, Path folder, Path checkBegins) {
@@ -118,6 +119,11 @@ public final class TracedCheck implements PolyglotRepoService.LevelRun {
             dbCalls = (dbCalls * traced + m.level().trace().dbCallsAvg() * here) / (traced + here);
             traced += here;
             try {
+                sites = CallSites.read(m.dir().resolve("traces.jsonl"), aim.method(), aim.path());
+            } catch (IOException | RuntimeException e) {
+                sites = null; // the counts stay
+            }
+            try {
                 runId = RunMapper.map(graph, m.dir(), paths).run().id();
             } catch (AngioException | GraphStore.GraphStoreException | DyeAim.AimException | RuntimeException e) {
                 why = "the traces couldn't be put on the code map";
@@ -131,12 +137,16 @@ public final class TracedCheck implements PolyglotRepoService.LevelRun {
         return trace;
     }
 
+    Double dbCalls() {
+        return traced == 0 ? null : dbCalls;
+    }
+
     /** The findings of the last level that was traced (the most users). */
     public List<Finding> findings() {
         if (runId == null) return List.of();
         try {
             Map<String, Object> answer = RunQueries.hotspots(graph, aim.method(), aim.path(), runId);
-            return Findings.from(answer);
+            return sites == null ? Findings.from(answer) : sites.refine(Findings.from(answer), runId);
         } catch (GraphStore.GraphStoreException | GraphQueries.QuestionException e) {
             why = "the traces couldn't be read back";
             return List.of();
@@ -152,6 +162,10 @@ public final class TracedCheck implements PolyglotRepoService.LevelRun {
         StringBuilder s = new StringBuilder("Inside the requests (").append(traced).append(" of ").append(requests).append(" traced): ");
         s.append(dbCalls == 0 ? "no database calls." : "about " + Math.round(dbCalls) + " database call" + (Math.round(dbCalls) == 1 ? "" : "s") + " each.");
         if (dbCalls == 0) s.append(" If the page uses a database, its driver isn't one DevBuddy can trace.");
+        if (sites != null) {
+            if (sites.manyDifferent()) s.append(" They are mostly different queries, not one repeated per record.");
+            s.append(sites.waitText());
+        }
         if (findings.isEmpty()) return s.append(" No known cause of slowness was found.").toString();
         for (Finding f : findings) s.append("\n- ").append(f.text());
         return s.toString();

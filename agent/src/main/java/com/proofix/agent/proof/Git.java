@@ -18,7 +18,7 @@ import java.util.regex.Pattern;
 /**
  * The only git commands DevBuddy runs, preset in this class: {@code rev-parse}, {@code status --porcelain},
  * {@code diff --stat}, {@code diff --name-status}, {@code worktree add --detach}, {@code worktree remove
- * --force}, {@code worktree prune} and {@code for-each-ref --sort=-committerdate --format=%(HEAD) %(refname:short)
+ * --force}, {@code worktree prune}, {@code ls-files --others --ignored} and {@code for-each-ref --sort=-committerdate --format=%(HEAD) %(refname:short)
  * refs/heads} (the local branch names, for the page). Never a command that switches, resets, commits, merges or pushes, or
  * anything else that changes a branch of the person's folder. Every command runs as {@code git -C <folder> -c core.hooksPath=<an empty
  * folder of DevBuddy's> ...}, so the person's git hooks never run, with the filtered environment
@@ -101,6 +101,11 @@ public final class Git {
         } catch (GitException e) {
             return false;
         }
+    }
+
+    /** The files and folders git ignores here ({@code ls-files --others --ignored --exclude-standard --directory}), a folder with "/" at the end. */
+    public List<String> ignored() throws GitException {
+        return ok(run(List.of("ls-files", "--others", "--ignored", "--exclude-standard", "--directory")), "ls-files").out().lines().toList();
     }
 
     /** At most this many branch names are listed (the newest). */

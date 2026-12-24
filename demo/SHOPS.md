@@ -13,14 +13,33 @@ All three have the same data (200 products, 20 carts of 50 items) and give the s
 
 | Branch | Slow page | Answers | What DevBuddy should say |
 |---|---|---|---|
-| `main` | 52 calls | right | many repeated database calls |
+| `main` | 52 calls | right | 50 calls are the same query, made in `cart_lines` (Flask and Django: with file and line) |
 | `fix/good` | 2 or 3 calls | the same | PROVEN |
 | `fix/wrong` | 2 or 3 calls | wrong totals | BROKE SOMETHING |
 
 The wrong fix counts a product once when it is in the cart twice. Every demo cart has one such product. **The shops' own
 tests pass on all three versions on purpose**: only comparing the answers can catch the wrong fix.
 
-DevBuddy can't give all of these answers yet: proofs for these languages and database calls in Go are still to be built.
+DevBuddy doesn't count database calls in Go yet, so a Go proof compares times, tests and answers only.
+
+## What a Quick Check says about a cause
+
+For Flask and Django, DevBuddy names the repeated query's function, file and line, and says when requests wait for a free
+database connection. To see the wait: set `DB_POOL_SIZE=2` before starting a shop on PostgreSQL and check the slow page with
+20 users. DevBuddy saves a fingerprint of each query, never its text or values.
+
+## Prove a fix
+
+Open the practice repository on the page, choose the slow page, then under "Test a fix" choose a branch and give up to 5
+addresses, such as `/carts/1/summary /carts/2/summary`. DevBuddy asks once, then:
+
+- makes two temporary copies, runs the shop's tests on both, compares the answers at every address, and measures the
+  copies in the order before, after, after, before;
+- copies `.env` files and SQLite databases into the copies (it names them first) and deletes them afterwards;
+- stops your own app meanwhile, because it needs the port, and starts it again if DevBuddy had started it.
+
+It refuses, with the reason, when the fix changes the database (a migration) or the Python packages, when your folder has
+uncommitted changes, and for pages that aren't `GET`. The copies use the same database server as your app.
 
 ## Use
 

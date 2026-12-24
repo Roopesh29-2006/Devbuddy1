@@ -9,6 +9,7 @@
   let open = new Map(); // approval id -> card, while it waits
   let busy = false; // DevBuddy is working (its busy events): nothing new can be sent
   let fixAllowed = false;
+  let fixRepo = false; // a repo opened on this page can be proved here
   let fixWhy = "";
   let sending = false;
 
@@ -60,12 +61,21 @@
     }
   });
 
+  // a repo opened above that isn't Java is proved from here, in the chat and without one
+  document.addEventListener("devbuddy-repo", e => {
+    fixRepo = e.detail.primaryLanguage !== "java";
+    $("fix-addresses").hidden = !fixRepo;
+    controls();
+    loadBranches();
+  });
+
   DB.on("budget", e => setBudget(e.testsLeft, e.tests));
 
   async function loadBranches() {
     const select = $("fix-branch");
     try {
       const r = await DB.get("/branches");
+      while (select.options.length > 1) select.remove(1);
       for (const b of r.branches || []) {
         const o = document.createElement("option");
         o.value = b;
@@ -89,9 +99,9 @@
     const askOff = ended || busy || sending;
     $("ask-text").disabled = askOff;
     $("ask-send").disabled = askOff;
-    const fixOff = askOff || !fixAllowed;
-    for (const id of ["fix-branch", "fix-ref", "fix-send"]) $(id).disabled = fixOff;
-    $("fix-form").title = !fixAllowed ? fixWhy : "";
+    const fixOff = askOff || !(fixAllowed || fixRepo);
+    for (const id of ["fix-branch", "fix-ref", "fix-addresses", "fix-send"]) $(id).disabled = fixOff;
+    $("fix-form").title = !(fixAllowed || fixRepo) ? fixWhy : "";
   }
 
   DB.on("busy", e => {
@@ -107,7 +117,9 @@
     if (!ref || DB.isEnded() || busy || sending) return;
     sending = true;
     controls();
-    const r = await DB.post("/prove", { ref: ref });
+    const repo = typeof DBRepo !== "undefined" && DBRepo.getProof ? DBRepo.getProof() : null;
+    const addresses = $("fix-addresses").value.split(/[\s,]+/).filter(a => a.length > 0);
+    const r = await DB.post("/prove", Object.assign({ ref: ref }, repo ? Object.assign(repo, { addresses: addresses }) : {}));
     sending = false;
     controls();
     if (r.status === 202) $("fix-ref").value = "";

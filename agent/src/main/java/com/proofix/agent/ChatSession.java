@@ -555,6 +555,8 @@ public final class ChatSession {
             c.put("comparedAtUsers", r.get("comparedAtUsers"));
             c.put("beforeP95Ms", r.get("beforeP95Ms"));
             c.put("afterP95Ms", r.get("afterP95Ms"));
+            if (r.get("broke") != null) c.put("broke", r.get("broke"));
+            if (r.get("testsAfter") != null) c.put("testsAfter", r.get("testsAfter"));
         } else {
             c.put("result", "NOT RUN");
             c.put("why", r.get("refused") != null ? r.get("refused") : r.get("why") != null ? r.get("why")

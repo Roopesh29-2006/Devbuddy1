@@ -131,12 +131,14 @@ public final class ProofVerdict {
             double change = bp > 0 ? (ap - bp) / bp : 0;
             boolean testsRan = in.testsBefore() != null && in.testsAfter() != null && in.testsBefore().finished()
                     && in.testsAfter().finished();
+            boolean testsSayOk = testsRan && in.testsAfter().somePassed();
             String against = meets ? "within your " + in.targetP95Ms() + " ms target" : "above your " + in.targetP95Ms() + " ms target";
             p95Line = "Slowest 5% at " + users + " users: " + ms(bp) + " -> " + ms(ap) + " ms (" + percent(change) + "), " + against + ".";
             if (!broke.isEmpty()) kind = Kind.BROKE_SOMETHING;
             else if (change <= -Thresholds.FIX_MIN_IMPROVEMENT) {
-                kind = meets && testsRan ? Kind.PROVEN : Kind.IMPROVED;
+                kind = meets && testsSayOk ? Kind.PROVEN : Kind.IMPROVED;
                 if (meets && !testsRan) p95Line += " Tests not run, so not proven.";
+                else if (meets && !testsSayOk) p95Line += " No test passed, so not proven.";
             } else if (change >= Thresholds.FIX_MIN_IMPROVEMENT) kind = Kind.WORSE;
             else kind = Kind.NO_REAL_CHANGE;
         }
