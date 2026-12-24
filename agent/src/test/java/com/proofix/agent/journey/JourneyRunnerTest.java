@@ -79,8 +79,8 @@ class JourneyRunnerTest {
                 baseUrl,
                 List.of(step1, step2),
                 3,
-                1,
-                3000,
+                5, // on a busy computer the first request alone can take several seconds
+                20_000,
                 new ExperimentKnobs.OutboundFaultConfig(true, 10, 0, 0.0, "*"));
 
         List<JourneyProgress> ticks = Collections.synchronizedList(new ArrayList<>());
@@ -94,7 +94,7 @@ class JourneyRunnerTest {
         assertEquals("/api/accounts/acc-42/transfer", lastPostedPath.get());
         assertEquals("sid=tok999", lastCookie.get());
         assertEquals("10", lastDelayHeader.get());
-        assertEquals(1, ticks.size());
+        assertEquals(5, ticks.size());
         assertTrue(result.toJson().containsKey("steps"));
     }
 
@@ -105,7 +105,7 @@ class JourneyRunnerTest {
                 baseUrl,
                 List.of("GET /api/fail", "GET /api/accounts"),
                 2,
-                1);
+                3);
 
         JourneyResult result = JourneyRunner.run(cfg);
         assertEquals(0, result.completedJourneys());

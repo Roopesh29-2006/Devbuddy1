@@ -104,13 +104,12 @@ Setup: one laptop; demo shop (Spring Boot + PostgreSQL in Docker); POST /checkou
 Backlog
 
 - MANY_DB_CALLS counts database calls only for Java and Node, so many different queries look like an N+1 too. Flask and Django already compare a fingerprint of each query (`CallSites`); do the same for the others.
-- agent: `SignalsTest.aRecordingIsSummedUp` can hang forever on a busy machine: it waits 20 ms for another thread to take a lock, then takes the lock itself and waits for that thread.
 - Express: checks said that about 75% of the time can't be explained. Those runs used a stand-in PostgreSQL with one connection, so it may be waiting for a connection. Recheck with the real PostgreSQL of the demo apps before changing any rule.
 - The breaking point rule now needs p95 to more than double and to rise by at least 50 ms (`Slowdown`). 50 ms is a choice based on two false alarms (rises of 14 and 22 ms); check it again with real apps.
 - A slow first level (an app still warming up) can hide a real breaking point, because every level is compared with it.
 - runner: `RateStepUpTest.stopsWhenTheTargetRateWasMeasured` still fails sometimes, but not because of the breaking point rule: the test machine sends some requests late (26 to 500 ms), so the level counts as limited by the test machine. Its scenario missed the target in 3 of 15 runs on 2026-12-23. Its levels last 1 s and have no warm-up; other timing tests can fail the same way on a busy machine.
 - agent: after a change in runner only, `agent package` can keep the old runner code in `devbuddy-agent.jar`, because Maven reuses the finished jar. Until the build is fixed, delete `agent/target/*.jar` before packaging.
-- Record whether a measurement ran on battery, in a power-saving mode or on a busy machine, and warn about it next to the result.
+- A measurement on battery now says so for repos opened in the page (Quick Check, all pages, a fix, a setting). Still open: the same for the chat's own Java checks and `devbuddy.yml` runs, for a power-saving mode, and for a busy machine.
 
 Test any Spring app (devbuddy.yml)
 

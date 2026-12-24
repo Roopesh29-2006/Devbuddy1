@@ -287,6 +287,7 @@ public final class UiWorkbench implements AutoCloseable {
     private void withoutOwnApp(String event, String busy, java.util.function.Function<Runnable, Map<String, Object>> work) {
         StartArgs again = lastStart;
         boolean[] stopped = {false};
+        Power.Source[] before = {null}; // null: nothing was measured
         try {
             Map<String, Object> result = work.apply(() -> {
                 if (events != null) events.emit("busy", Map.of("busy", true, "text", busy));
@@ -295,8 +296,9 @@ public final class UiWorkbench implements AutoCloseable {
                     stopNow();
                     stopped[0] = true;
                 }
+                before[0] = Power.now();
             });
-            if (events != null) events.emit(event, result);
+            if (events != null) events.emit(event, before[0] == null ? result : withPower(result, Power.note(before[0], Power.now())));
         } catch (RuntimeException e) {
             if (events != null) events.emit("error", Map.of("text", "The test failed: " + e.getClass().getSimpleName()));
         } finally {
@@ -308,6 +310,17 @@ public final class UiWorkbench implements AutoCloseable {
             checkRunning.set(false);
             if (events != null) events.emit("busy", Map.of("busy", false, "text", ""));
         }
+    }
+
+    /** The result with the battery note as its last line; the verdict stays as computed. */
+    static Map<String, Object> withPower(Map<String, Object> result, String note) {
+        if (note == null) return result;
+        Map<String, Object> out = new LinkedHashMap<>(result);
+        List<Object> lines = new ArrayList<>();
+        if (result.get("lines") instanceof List<?> l) lines.addAll(l);
+        lines.add(note);
+        out.put("lines", lines);
+        return out;
     }
 
     /** Starts the detected app (or custom command) or attaches to an already-running URL. */
@@ -524,6 +537,7 @@ public final class UiWorkbench implements AutoCloseable {
         List<Map<String, Object>> rows = new ArrayList<>();
         boolean loginRules = notJava();
         try {
+            Power.Source before = Power.now();
             HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3))
                     .followRedirects(HttpClient.Redirect.NEVER).proxy(HttpClient.Builder.NO_PROXY).build();
             int total = endpoints.size();
@@ -678,6 +692,7 @@ public final class UiWorkbench implements AutoCloseable {
 
             latestSweepRows = List.copyOf(rows);
             telemetry.markLoadFinished();
+            String power = Power.note(before, Power.now());
             emitSweepFanoutFlow(baseUrl, rows, loadUsers, targetMs);
             if (events != null) {
                 Map<String, Object> doneEv = new LinkedHashMap<>();
@@ -691,6 +706,7 @@ public final class UiWorkbench implements AutoCloseable {
                 doneEv.put("loadTested", loadLimit);
                 doneEv.put("rows", rows);
                 if (mostNeedLogin) doneEv.put("loginNote", LoginGate.MOST);
+                if (power != null) doneEv.put("power", power);
                 events.emit("sweep_done", doneEv);
 
                 String summaryLine = "Sweep complete: " + rows.size() + " endpoints ("
@@ -701,7 +717,8 @@ public final class UiWorkbench implements AutoCloseable {
                         "missed", degraded > 0 || errors > 0,
                         "line", summaryLine));
                 if (fromChat || !rows.isEmpty()) {
-                    events.emit("agent", Map.of("text", (mostNeedLogin ? LoginGate.MOST + "\n" : "") + formatSweepSummary(rows, passed, degraded, schemaRequired, authRequired, skippedWrites, errors, loadLimit, baseUrl, targetMs)));
+                    events.emit("agent", Map.of("text", (mostNeedLogin ? LoginGate.MOST + "\n" : "") + formatSweepSummary(rows, passed, degraded, schemaRequired, authRequired, skippedWrites, errors, loadLimit, baseUrl, targetMs)
+                            + (power == null ? "" : "\n" + power)));
                 }
             }
         } catch (RuntimeException e) {
@@ -1016,6 +1033,7 @@ public final class UiWorkbench implements AutoCloseable {
         try {
             InsideLook look = notJava() ? inside : null;
             PolyglotRepoService.LevelRun levelRun = look == null ? new LoadGenerator()::run : look.open(req.method(), req.path());
+            Power.Source before = Power.now();
             PolyglotRepoService.QuickCheckResult measured = repoService.runQuickCheck(req, prog -> {
                 double errPct = prog.requests() > 0 ? (prog.errors() * 100.0) / prog.requests() : 0.0;
                 telemetry.updateLiveLoad(pageLabel, prog.users(), prog.rps(), prog.avgMs(), prog.p50Ms(), prog.p95Ms(), prog.p99Ms(),
@@ -1037,6 +1055,7 @@ public final class UiWorkbench implements AutoCloseable {
                     events.emit("progress", pe);
                 }
             }, levelRun);
+            String power = measured.levels().isEmpty() ? null : Power.note(before, Power.now());
             InsideLook.Seen seen = look == null || measured.levels().isEmpty() ? InsideLook.NOTHING : look.seen();
             PolyglotRepoService.QuickCheckResult result = measured.labelled(targetMs, seen.problem());
 
@@ -1086,12 +1105,14 @@ public final class UiWorkbench implements AutoCloseable {
                         "peakP95Ms", result.peakP95Ms(),
                         "summary", result.summaryText(),
                         "inside", seen.text(),
+                        "power", power == null ? "" : power,
                         "findings", com.proofix.agent.findings.Finding.json(seen.findings())));
                 if (fromChat) {
                     events.emit("agent", Map.of("text", formatChatSummary(result, req, targetMs)
-                            + (seen.text().isEmpty() ? "" : "\n" + seen.text())));
-                } else if (!seen.text().isEmpty()) {
-                    events.emit("notice", Map.of("text", pageLabel + ": " + seen.text()));
+                            + (seen.text().isEmpty() ? "" : "\n" + seen.text()) + (power == null ? "" : "\n" + power)));
+                } else {
+                    if (!seen.text().isEmpty()) events.emit("notice", Map.of("text", pageLabel + ": " + seen.text()));
+                    if (power != null) events.emit("notice", Map.of("text", power));
                 }
             }
         } catch (AngioException | RuntimeException e) {
