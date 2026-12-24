@@ -1,0 +1,19 @@
+diff --git a/app.py b/app.py
+index 2c86065..7e30b19 100644
+--- a/app.py
++++ b/app.py
+@@ -32,11 +32,9 @@ class CartItem(db.Model):
+ def cart_lines(cart_id):
+     """(quantity, product) of every item of the cart, in the order they were added."""
+     items = db.session.scalars(select(CartItem).where(CartItem.cart_id == cart_id).order_by(CartItem.id)).all()
+-    lines = []
+-    for item in items:  # SLOW (N+1): one database call per item
+-        product = db.session.scalars(select(Product).where(Product.id == item.product_id)).one()
+-        lines.append((item.quantity, product))
+-    return lines
++    ids = {item.product_id for item in items}
++    products = {p.id: p for p in db.session.scalars(select(Product).where(Product.id.in_(ids)))}  # all in one call
++    return [(item.quantity, products[item.product_id]) for item in items]
+ 
+ 
+ def database_url():

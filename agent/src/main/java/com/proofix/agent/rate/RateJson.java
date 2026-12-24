@@ -43,6 +43,8 @@ public final class RateJson {
                     "reason", r.outcome().knee().reason()));
         } else {
             measured.put("knee", "none found in the measured levels");
+            String slower = RateStepUp.gotSlower(r.outcome().levels());
+            if (slower != null) measured.put("gotSlower", slower);
         }
         RateStepUp.Headroom hr = r.outcome().headroom();
         if (hr != null) {

@@ -44,7 +44,8 @@ public final class Endpoints {
             }
             List<String> b;
             try {
-                b = branches.get();
+                b = workbench == null ? null : workbench.branches();
+                if (b == null) b = branches.get();
             } catch (RuntimeException e) {
                 b = List.of();
             }
@@ -59,6 +60,9 @@ public final class Endpoints {
                 UiServer.json(x, 409, Map.of("accepted", false, "why", "the chat has ended"));
             } else if (!com.proofix.agent.proof.Git.safeRef(ref)) {
                 UiServer.json(x, 400, Map.of("accepted", false, "why", "give a branch or commit name, like fix/my-change"));
+            } else if (workbench != null && workbench.provesHere()) {
+                Map<String, Object> res = workbench.startProof(b);
+                UiServer.json(x, Boolean.TRUE.equals(res.get("accepted")) ? 202 : 409, res);
             } else if (page != null && page.length() > 200) {
                 UiServer.json(x, 400, Map.of("accepted", false, "why", "the page is too long"));
             } else {
@@ -144,7 +148,8 @@ public final class Endpoints {
                 String baseUrl = b.path("baseUrl").isTextual() ? b.path("baseUrl").asText() : null;
                 String healthPath = b.path("healthPath").isTextual() ? b.path("healthPath").asText() : null;
                 try {
-                    UiServer.json(x, 200, workbench.startOrAttach(attachOnly, command, baseUrl, healthPath));
+                    UiServer.json(x, 200, workbench.startOrAttach(attachOnly, command, baseUrl, healthPath,
+                            b.path("testCommand").asText(""), b.path("countRows").asBoolean(false)));
                 } catch (IllegalArgumentException e) {
                     UiServer.json(x, 400, Map.of("ok", false, "why", e.getMessage()));
                 } catch (RuntimeException e) {
@@ -162,6 +167,19 @@ public final class Endpoints {
                 boolean accepted = Boolean.TRUE.equals(res.get("accepted"));
                 UiServer.json(x, accepted ? 202 : 409, res);
             });
+            server.endpoint("/repo/settings", x -> {
+                if (!x.getRequestMethod().equals("GET")) {
+                    UiServer.send(x, 405, "text/plain; charset=utf-8", "method not allowed");
+                    return;
+                }
+                UiServer.json(x, 200, workbench.settings());
+            });
+            server.endpoint("/repo/setting", x -> {
+                JsonNode b = post(x);
+                if (b == null) return;
+                Map<String, Object> res = workbench.startSettingTest(b);
+                UiServer.json(x, Boolean.TRUE.equals(res.get("accepted")) ? 202 : 409, res);
+            });
             server.endpoint("/repo/check-all", x -> {
                 JsonNode b = post(x);
                 if (b == null) return;
@@ -172,7 +190,7 @@ public final class Endpoints {
             server.endpoint("/proof/card", x -> {
                 JsonNode b = post(x);
                 if (b == null) return;
-                Map<String, Object> res = workbench.generateProofCard(b);
+                Map<String, Object> res = workbench.generateProofCard();
                 boolean ok = Boolean.TRUE.equals(res.get("ok"));
                 UiServer.json(x, ok ? 200 : 400, res);
             });

@@ -1,0 +1,190 @@
+package com.proofix.agent.polyglot;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.proofix.runner.polyglot.PolyglotAnalyzer;
+import com.proofix.runner.polyglot.PolyglotEndpoint;
+import com.proofix.runner.polyglot.RepoAnalysis;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.net.ServerSocket;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.concurrent.TimeUnit;
+import java.util.stream.Stream;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
+
+/** Starting a Python app: one process, a plain reason when it fails, and the running app's own page list. */
+class AppStarterTest {
+
+    @TempDir
+    Path dir;
+
+    // --- one process ---
+
+    @Test
+    void theReloaderIsAlwaysOff() {
+        assertEquals(List.of("python", "manage.py", "runserver", "127.0.0.1:8000", "--noreload"),
+                SafeStart.withoutReloader(List.of("python", "manage.py", "runserver", "127.0.0.1:8000")).words());
+        assertNull(SafeStart.withoutReloader(List.of("python", "manage.py", "runserver", "--noreload")).note());
+        assertEquals(List.of("python", "-m", "flask", "--app", "x", "run", "--no-reload", "--port", "5000"),
+                SafeStart.withoutReloader(List.of("python", "-m", "flask", "--app", "x", "--debug", "run", "--reload", "--port", "5000")).words());
+        List<String> other = List.of("python", "app.py");
+        assertEquals(other, SafeStart.withoutReloader(other).words());
+        assertEquals("0", SafeStart.env("flask").get("FLASK_DEBUG"));
+    }
+
+    // --- why it did not start ---
+
+    private static String cause(String... lines) {
+        return StartFailure.likelyCause(List.of(lines));
+    }
+
+    @Test
+    void knownFailuresAreNamedInPlainWords() {
+        assertTrue(cause("Traceback", "ModuleNotFoundError: No module named 'flask_login'").startsWith("Missing package: Python can't find \"flask_login\""));
+        assertTrue(cause("ModuleNotFoundError: No module named 'site1.nope'").contains("that name is wrong"));
+        assertTrue(cause("Error: Cannot find module 'express'", "Require stack:").contains("npm install"));
+        assertTrue(cause("django.core.exceptions.ImproperlyConfigured: Error loading psycopg2 or psycopg module").startsWith("Missing package"));
+        assertTrue(cause("connection to server at \"127.0.0.1\", port 5999 failed: Connection refused", "\tIs the server running?").startsWith("Database not reachable"));
+        assertTrue(cause("Error: connect ECONNREFUSED 127.0.0.1:5432").startsWith("Database not reachable"));
+        assertTrue(cause("psycopg2.OperationalError: FATAL:  password authentication failed for user \"u\"").startsWith("The database refused the login"));
+        assertTrue(cause("sqlalchemy.exc.OperationalError: (sqlite3.OperationalError) no such table: people").startsWith("Migrations not run"));
+        assertTrue(cause("psycopg.errors.UndefinedTable: relation \"people\" does not exist").startsWith("Migrations not run"));
+        assertTrue(cause("Address already in use").contains("port"));
+        assertNull(cause("something nobody has seen before"), "an unknown message is never guessed");
+        assertNull(cause("KeyError: 'name'"), "a KeyError that has nothing to do with the environment is not a setting");
+    }
+
+    @Test
+    void aSettingDevBuddyHidesIsExplained() {
+        String c = cause("  File \"<frozen os>\", line 679, in __getitem__", "    x = os.environ['APP_SECRET_KEY']", "KeyError: 'APP_SECRET_KEY'");
+        assertTrue(c.startsWith("Missing setting: APP_SECRET_KEY"), c);
+        assertTrue(c.contains("DevBuddy doesn't pass"), c);
+        assertFalse(cause("os.environ['REGION']", "KeyError: 'REGION'").contains("DevBuddy doesn't pass"));
+    }
+
+    @Test
+    void theLastLinesHideSecrets() {
+        String t = StartFailure.text("App exited", List.of("url postgresql://me:canary1@127.0.0.1/x", "DB_PASSWORD=canary2", "api_key: 'canary3'", "KeyError: 'SECRET_KEY'"));
+        assertFalse(t.contains("canary"), t);
+        assertTrue(t.contains("KeyError: 'SECRET_KEY'"), "the name of a missing setting stays");
+        assertEquals(StartFailure.LAST_LINES, StartFailure.lastLines(Stream.iterate(0, i -> i + 1).limit(40).map(String::valueOf).toList()).size());
+    }
+
+    // --- login ---
+
+    @Test
+    void loginRedirectsAreRecognised() {
+        assertTrue(LoginGate.asksForLogin(302, "/accounts/login/?next=/people/"));
+        assertTrue(LoginGate.asksForLogin(303, "http://127.0.0.1:5000/sign-in"));
+        assertTrue(LoginGate.asksForLogin(401, null));
+        assertTrue(LoginGate.asksForLogin(403, null));
+        assertFalse(LoginGate.asksForLogin(301, "/people/"));
+        assertFalse(LoginGate.asksForLogin(302, "/blogging/"));
+        assertFalse(LoginGate.asksForLogin(302, "/people/?from=login"));
+        assertFalse(LoginGate.asksForLogin(200, null));
+        assertTrue(LoginGate.most(3, 5));
+        assertFalse(LoginGate.most(2, 4));
+        assertFalse(LoginGate.most(0, 0));
+    }
+
+    // --- the page list ---
+
+    @Test
+    void pagesKeepTheirMethodsAndTheirPlaceInTheCode() throws Exception {
+        PageLister.Listing l = PageLister.read(new ObjectMapper().readTree("""
+                {"pages":[{"methods":["GET","DELETE"],"path":"/people/<int:id>/","name":"v.person"},
+                          {"methods":["GET"],"path":"/people/<int:id>/","name":"v.second"}],
+                 "leftOut":1,"rows":{"tables":2,"largest":3}}"""), "django",
+                List.of(new PolyglotEndpoint("GET", "/people/<int:id>/", "app/urls.py", 7, "django", "x")));
+        assertEquals(List.of("DELETE /people/<int:id>/", "GET /people/<int:id>/"), l.pages().stream().map(PolyglotEndpoint::display).toList());
+        assertEquals("v.person", l.pages().get(1).handler(), "the app answers with its first match");
+        assertEquals("app/urls.py", l.pages().get(1).file());
+        assertTrue(AppStarter.rowsNote(l.rows()).contains("very few rows (largest table: 3)"));
+        assertNull(AppStarter.rowsNote(new PageLister.Rows(2, 1000)));
+        assertNull(AppStarter.rowsNote(null), "not allowed, so not counted and nothing claimed");
+    }
+
+    @Test
+    void theAppIsTakenFromTheConfirmedCommand() {
+        assertEquals("web:site", PageLister.flaskTarget(List.of("python", "-m", "flask", "--app", "web:site", "run")));
+        assertEquals("web", PageLister.flaskTarget(List.of("flask", "--app=web", "run")));
+        assertEquals("srv.py", PageLister.flaskTarget(List.of("python", "srv.py")));
+        assertEquals("", PageLister.flaskTarget(List.of("python", "-m", "flask", "run")));
+    }
+
+    // --- a real Flask app (skipped where Flask is not installed) ---
+
+    private static String python() {
+        return System.getProperty("os.name").toLowerCase().contains("win") ? "python" : "python3";
+    }
+
+    private static void needFlask() {
+        boolean there = false;
+        try {
+            Process p = new ProcessBuilder(python(), "-c", "import flask").redirectErrorStream(true)
+                    .redirectOutput(ProcessBuilder.Redirect.DISCARD).start();
+            there = p.waitFor(20, TimeUnit.SECONDS) && p.exitValue() == 0;
+        } catch (Exception e) {
+            // no Python here
+        }
+        assumeTrue(there, "Flask is not installed");
+    }
+
+    private AppStarter.Started start(String code, boolean countRows) throws Exception {
+        Path app = Files.createDirectories(dir.resolve("app"));
+        Files.writeString(app.resolve("requirements.txt"), "flask\n");
+        Files.writeString(app.resolve("app.py"), code);
+        int port;
+        try (ServerSocket s = new ServerSocket(0)) {
+            port = s.getLocalPort();
+        }
+        RepoAnalysis a = PolyglotAnalyzer.analyze(app);
+        try (PolyglotRepoService svc = new PolyglotRepoService(dir.resolve("devbuddy"))) {
+            return AppStarter.start(svc, a, a.startCommandDisplay().replace("5000", String.valueOf(port)),
+                    "http://127.0.0.1:" + port, "/", countRows, null);
+        }
+    }
+
+    @Test
+    void aRunningFlaskAppListsItsOwnPages() throws Exception {
+        needFlask();
+        // two pages no pattern can find: one added in a loop, one under a blueprint's prefix
+        AppStarter.Started s = start("""
+                from flask import Flask, Blueprint
+                app = Flask(__name__)
+                bp = Blueprint("b", __name__)
+                @bp.route("/list/", methods=["GET", "POST"])
+                def rows(): return "x"
+                app.register_blueprint(bp, url_prefix="/people")
+                for n in ("one",):
+                    app.add_url_rule("/" + n, n, lambda: "x")
+                """, false);
+        assertNull(s.failure());
+        assertEquals(RepoAnalysis.FROM_RUNNING_APP, s.analysis().pagesFrom(), String.valueOf(s.notes()));
+        assertEquals(List.of("GET /one", "GET /people/list/", "POST /people/list/"),
+                s.analysis().endpoints().stream().map(PolyglotEndpoint::display).toList());
+        try (Stream<Path> files = Files.list(dir.resolve("app"))) {
+            assertEquals(List.of("app.py", "requirements.txt"),
+                    files.map(f -> f.getFileName().toString()).filter(f -> !f.equals("__pycache__")).sorted().toList(),
+                    "DevBuddy adds no file to the app's folder");
+        }
+    }
+
+    @Test
+    void anAppThatFailsSaysWhy() throws Exception {
+        needFlask();
+        AppStarter.Started s = start("import no_such_package_here\nfrom flask import Flask\napp = Flask(__name__)\n", false);
+        assertFalse(s.app().ready());
+        assertTrue(s.failure().contains("Missing package: Python can't find \"no_such_package_here\""), s.failure());
+        assertTrue(s.failure().contains("Last lines from the app:"), s.failure());
+        assertEquals(RepoAnalysis.FROM_CODE, s.analysis().pagesFrom());
+    }
+}

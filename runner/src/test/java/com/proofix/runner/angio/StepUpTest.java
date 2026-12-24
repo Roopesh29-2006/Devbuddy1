@@ -21,9 +21,9 @@ class StepUpTest {
                                       long traced, double dbAvg) {
         LoadGenerator.Result r = new LoadGenerator.Result(0, Duration.ofSeconds(30).toNanos(), requests, requests - errors,
                 errors, errors == 0 ? Map.of() : Map.of("500", errors),
-                new LatencyStats(requests, avgMs * MS, avgMs * MS, p95Ms * MS, p95Ms * 2 * MS), requests / 30.0, cap);
+                new LatencyStats(requests, avgMs * MS, avgMs * MS, p95Ms * MS, p95Ms * 2 * MS, p95Ms * 2 * MS), requests / 30.0, cap);
         TraceFile.Measure m = new TraceFile.Measure(traced, dbAvg, (long) Math.floor(dbAvg), (long) Math.ceil(dbAvg),
-                new LatencyStats(0, 0, 0, 0, 0), 0, 0);
+                new LatencyStats(0, 0, 0, 0, 0, 0), 0, 0);
         return new StepUp.Level(users, r, m);
     }
 
@@ -51,8 +51,27 @@ class StepUpTest {
 
     @Test
     void exactlyTwiceIsNotABreakingPoint() {
-        assertNull(StepUp.breakingPoint(List.of(ok(10, 10, 20), ok(25, 15, 40))));
-        assertEquals(25, StepUp.breakingPoint(List.of(ok(10, 10, 20), ok(25, 15, 41))).users());
+        assertNull(StepUp.breakingPoint(List.of(ok(10, 60, 80), ok(25, 90, 160))));
+        assertEquals(25, StepUp.breakingPoint(List.of(ok(10, 60, 80), ok(25, 90, 161))).users());
+    }
+
+    @Test
+    void aFastPageThatGetsALittleSlowerGetsANoteNotABreakingPoint() {
+        List<StepUp.Level> ls = List.of(ok(1, 14, 16), ok(5, 24, 38), ok(10, 20, 35));
+        assertNull(StepUp.breakingPoint(ls));
+        assertEquals("Got slower at 5 users (slowest 5% went from 16 ms to 38 ms) but still fast: not a breaking point.",
+                StepUp.gotSlower(ls));
+        String text = StepUp.text("/checkout", Duration.ofSeconds(30), ls, null, null);
+        assertTrue(text.contains("No breaking point found up to 10 users. Got slower at 5 users (slowest 5% went from 16 ms to 38 ms)"), text);
+    }
+
+    @Test
+    void aFastPageStillBreaksOnErrorsOrWhenItKeepsGettingSlower() {
+        assertEquals("errors reached 5% of requests", StepUp.breakingPoint(
+                List.of(ok(10, 10, 16), level(25, 1000, 50, 20, 38, false, 20, 53))).reason());
+        List<StepUp.Level> ls = List.of(ok(10, 10, 16), ok(25, 20, 38), ok(50, 50, 90));
+        assertEquals(50, StepUp.breakingPoint(ls).users());
+        assertNull(StepUp.gotSlower(ls), "the breaking point says it already");
     }
 
     @Test
@@ -144,7 +163,7 @@ class StepUpTest {
     private static StepUp.Level limited(int users, long answered, long errors, long limited, long avgMs, long p95Ms) {
         LoadGenerator.Result r = new LoadGenerator.Result(0, Duration.ofSeconds(30).toNanos(), answered + limited,
                 answered - errors, errors, errors == 0 ? Map.of() : Map.of("500", errors),
-                new LatencyStats(answered, avgMs * MS, avgMs * MS, p95Ms * MS, p95Ms * 2 * MS), (answered + limited) / 30.0,
+                new LatencyStats(answered, avgMs * MS, avgMs * MS, p95Ms * MS, p95Ms * 2 * MS, p95Ms * 2 * MS), (answered + limited) / 30.0,
                 false, limited, limited == 0 ? Map.of() : Map.of("429", limited));
         return new StepUp.Level(users, r, null);
     }

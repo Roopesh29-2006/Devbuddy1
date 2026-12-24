@@ -138,6 +138,22 @@ public interface Approver {
         }
     }
 
+    /** Tracing packages for {@code what} ("Python 3.11") into DevBuddy's own folder {@code into}. */
+    record InstallProposal(String what, int packages, List<String> names, String from, String size, String into) implements Ask {
+        public InstallProposal {
+            names = List.copyOf(names);
+        }
+
+        @Override
+        public String question() {
+            boolean all = names.size() == packages;
+            return "Install DevBuddy's tracing packages for " + what + "? " + packages + " packages from " + from + ", about " + size
+                    + ", with fixed versions and checksums" + (all ? ": " : "; the main ones: ") + String.join(", ", names)
+                    + ". They go into DevBuddy's own folder (" + into + "). Your project and its packages are not changed. "
+                    + "Without them DevBuddy can only time your pages. [y/n] ";
+        }
+    }
+
     /** True to go ahead. */
     boolean approve(Ask ask);
 

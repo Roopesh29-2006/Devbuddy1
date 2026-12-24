@@ -33,6 +33,7 @@ public final class Page implements AutoCloseable {
         this.approver = new UiApprover(events, terminal, clock);
         this.telemetry.attachEvents(events);
         this.workbench = new UiWorkbench(events, telemetry);
+        this.workbench.approver(approver);
         Endpoints.register(server, events, input, approver, () -> branches.get(), telemetry, workbench);
     }
 

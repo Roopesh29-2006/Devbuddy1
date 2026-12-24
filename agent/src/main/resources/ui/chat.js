@@ -9,6 +9,7 @@
   let open = new Map(); // approval id -> card, while it waits
   let busy = false; // DevBuddy is working (its busy events): nothing new can be sent
   let fixAllowed = false;
+  let fixRepo = false; // a repo opened on this page can be proved here
   let fixWhy = "";
   let sending = false;
 
@@ -60,12 +61,22 @@
     }
   });
 
+  // a repo opened above that isn't Java is proved from here, in the chat and without one
+  document.addEventListener("devbuddy-repo", e => {
+    fixRepo = e.detail.primaryLanguage !== "java";
+    $("fix-addresses").hidden = !fixRepo;
+    controls();
+    loadBranches();
+    loadSettings(e.detail);
+  });
+
   DB.on("budget", e => setBudget(e.testsLeft, e.tests));
 
   async function loadBranches() {
     const select = $("fix-branch");
     try {
       const r = await DB.get("/branches");
+      while (select.options.length > 1) select.remove(1);
       for (const b of r.branches || []) {
         const o = document.createElement("option");
         o.value = b;
@@ -89,9 +100,10 @@
     const askOff = ended || busy || sending;
     $("ask-text").disabled = askOff;
     $("ask-send").disabled = askOff;
-    const fixOff = askOff || !fixAllowed;
-    for (const id of ["fix-branch", "fix-ref", "fix-send"]) $(id).disabled = fixOff;
-    $("fix-form").title = !fixAllowed ? fixWhy : "";
+    const fixOff = askOff || !(fixAllowed || fixRepo);
+    for (const id of ["fix-branch", "fix-ref", "fix-addresses", "fix-send"]) $(id).disabled = fixOff;
+    for (const id of ["setting-name", "setting-value", "setting-send"]) $(id).disabled = busy || sending;
+    $("fix-form").title = !(fixAllowed || fixRepo) ? fixWhy : "";
   }
 
   DB.on("busy", e => {
@@ -102,12 +114,50 @@
     controls();
   });
 
+  /** "Test a setting" is shown for Flask and Django: the pool sizes the app reads, or why there is none to test. */
+  async function loadSettings(analysis) {
+    const form = $("setting-form");
+    form.hidden = !["flask", "django"].includes(analysis.primaryFramework);
+    if (form.hidden) return;
+    let r = { settings: [], why: "The app's settings couldn't be read." };
+    try {
+      r = await DB.get("/repo/settings");
+    } catch (err) {
+      // the text above is shown
+    }
+    const select = $("setting-name");
+    select.textContent = "";
+    for (const s of r.settings) {
+      const o = document.createElement("option");
+      o.value = s.variable;
+      o.textContent = s.variable + " (now " + (s.current === null ? "unknown" : s.current) + ")";
+      select.appendChild(o);
+    }
+    $("setting-why").textContent = r.why || "";
+    $("setting-why").hidden = !r.why;
+    for (const id of ["setting-name", "setting-value", "setting-send"]) $(id).hidden = !!r.why;
+  }
+
+  async function testSetting() {
+    const value = parseInt($("setting-value").value, 10);
+    const repo = DBRepo.getProof();
+    if (!value || !repo || busy || sending) return;
+    sending = true;
+    controls();
+    const r = await DB.post("/repo/setting", Object.assign(repo, { variable: $("setting-name").value, value: value }));
+    sending = false;
+    controls();
+    if (r.status !== 202) add(el("div", "error", (r.json && r.json.why) || "The test was not started."));
+  }
+
   async function prove() {
     const ref = $("fix-ref").value.trim() || $("fix-branch").value;
     if (!ref || DB.isEnded() || busy || sending) return;
     sending = true;
     controls();
-    const r = await DB.post("/prove", { ref: ref });
+    const repo = typeof DBRepo !== "undefined" && DBRepo.getProof ? DBRepo.getProof() : null;
+    const addresses = $("fix-addresses").value.split(/[\s,]+/).filter(a => a.length > 0);
+    const r = await DB.post("/prove", Object.assign({ ref: ref }, repo ? Object.assign(repo, { addresses: addresses }) : {}));
     sending = false;
     controls();
     if (r.status === 202) $("fix-ref").value = "";
@@ -191,7 +241,7 @@
   DB.on("approval", e => {
     const card = el("div", "approval");
     card.dataset.id = e.id;
-    const kind = e.kind === "proof" ? "Prove a fix" : e.kind === "experiment" ? "Experiment" : "Load test";
+    const kind = e.kind === "proof" ? "Prove a fix" : e.kind === "experiment" ? "Experiment" : e.kind === "install" ? "Install" : "Load test";
     card.appendChild(el("span", "approval-kind", kind));
     card.appendChild(el("span", "approval-q", e.question));
     const actions = el("div", "approval-actions");
@@ -258,6 +308,7 @@
   document.addEventListener("DOMContentLoaded", () => {
     log = $("chat-log");
     $("ask-form").addEventListener("submit", ev => { ev.preventDefault(); send(); });
+    $("setting-form").addEventListener("submit", ev => { ev.preventDefault(); testSetting(); });
     $("fix-form").addEventListener("submit", ev => { ev.preventDefault(); prove(); });
     fixEnabled(false, "");
     $("ask-text").addEventListener("keydown", ev => {

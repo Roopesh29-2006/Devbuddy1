@@ -1,0 +1,18 @@
+diff --git a/shop/views.py b/shop/views.py
+index 59aa7b8..1f9e1c2 100644
+--- a/shop/views.py
++++ b/shop/views.py
+@@ -7,11 +7,8 @@ from shop.models import Cart, CartItem, Product
+ 
+ def cart_lines(cart_id):
+     """(quantity, product) of every item of the cart, in the order they were added."""
+-    items = CartItem.objects.filter(cart_id=cart_id).order_by("id")
+-    lines = []
+-    for item in items:  # SLOW (N+1): item.product is one database call per item
+-        lines.append((item.quantity, item.product))
+-    return lines
++    items = CartItem.objects.filter(cart_id=cart_id).select_related("product").order_by("id")  # all in one call
++    return [(item.quantity, item.product) for item in items]
+ 
+ 
+ @require_GET

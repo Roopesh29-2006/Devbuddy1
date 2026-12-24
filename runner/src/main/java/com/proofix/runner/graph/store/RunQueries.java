@@ -37,7 +37,7 @@ public final class RunQueries {
 
     /** Datastore kind -> name in sentences. */
     static final Map<String, String> DISPLAY = Map.of("POSTGRESQL", "Postgres", "H2", "H2", "MYSQL", "MySQL",
-            "MARIADB", "MariaDB", "MONGODB", "MongoDB", "REDIS", "Redis");
+            "MARIADB", "MariaDB", "MONGODB", "MongoDB", "REDIS", "Redis", "SQLITE", "SQLite");
 
     /** Every mapped run, oldest first: id, kind, endpoint, users, avgMs, p95Ms, tracedRequests. */
     public static Map<String, Object> runs(java.nio.file.Path graph) throws GraphStore.GraphStoreException {

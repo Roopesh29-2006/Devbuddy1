@@ -1,0 +1,88 @@
+package com.proofix.agent.polyglot;
+
+import com.proofix.agent.findings.Finding;
+import com.proofix.runner.angio.AngioException;
+import com.proofix.runner.angio.AngioPaths;
+import com.proofix.runner.angio.LoadGenerator;
+import com.proofix.runner.polyglot.PolyglotEndpoint;
+import com.proofix.runner.polyglot.RepoAnalysis;
+
+import java.io.IOException;
+import java.nio.file.Path;
+import java.util.List;
+
+/**
+ * Whether Quick Checks of the running Python, Node or Go app can look inside its requests. When they can't, the
+ * check still times the page and says why there is no more.
+ */
+public final class InsideLook {
+
+    /** What one check saw; {@code text} is never empty for an app this class knows. */
+    public record Seen(String text, List<Finding> findings) {
+        /** False when the findings only say what DevBuddy can't see. */
+        public boolean problem() {
+            return findings.stream().anyMatch(f -> f.role().equals(Finding.POSSIBLE_CAUSE) || f.role().equals(Finding.SYMPTOM));
+        }
+    }
+
+    public static final Seen NOTHING = new Seen("", List.of());
+
+    private final AngioPaths paths;
+    private final RepoAnalysis analysis;
+    private final String off;
+    private final Path checkBegins;
+    private Path map;
+    private TracedCheck check;
+    private String why;
+
+    private InsideLook(AngioPaths paths, RepoAnalysis analysis, String off, Path checkBegins) {
+        this.paths = paths;
+        this.analysis = analysis;
+        this.off = off;
+        this.checkBegins = checkBegins;
+    }
+
+    /** {@code checkBegins}: the file that tells the app a check begins (see {@link Tracers.Setup#round}). */
+    public static InsideLook on(AngioPaths paths, RepoAnalysis analysis, Path checkBegins) {
+        return new InsideLook(paths, analysis, null, checkBegins);
+    }
+
+    public static InsideLook off(String why) {
+        return new InsideLook(null, null, why, null);
+    }
+
+    /** How the next check sends its load. */
+    public synchronized PolyglotRepoService.LevelRun open(String method, String path) {
+        check = null;
+        why = off;
+        if (off == null) {
+            PolyglotEndpoint page = TracedCheck.page(analysis.endpoints(), method, path);
+            if (page == null || page.path().contains(" ")) {
+                why = "this address doesn't match exactly one page of the page list";
+            } else {
+                try {
+                    if (map == null) map = TracedCheck.map(paths, analysis);
+                    check = TracedCheck.open(paths, map, page, checkBegins);
+                } catch (IOException | AngioException | RuntimeException e) {
+                    why = "the app's code map couldn't be made";
+                }
+            }
+        }
+        return check == null ? new LoadGenerator()::run : check;
+    }
+
+    /** Database calls per traced request of the last check; null when none was traced. */
+    public synchronized Double dbCalls() {
+        return check == null ? null : check.dbCalls();
+    }
+
+    synchronized CallSites sites(int users) {
+        return check == null ? null : check.sites(users);
+    }
+
+    public synchronized Seen seen() {
+        if (check == null) return new Seen(TracedCheck.timingOnly(why), List.of());
+        List<Finding> findings = check.findings();
+        return new Seen(check.text(findings), findings);
+    }
+}

@@ -59,6 +59,8 @@ public final class HtmlReport {
             if (o.recheck() != null && o.recheck().confirmed()) h.append(' ').append(esc(cap(o.recheck().why()))).append('.');
         } else {
             h.append("No breaking point was found in the measured levels ").append(tag(Capacity.Label.MEASURED)).append('.');
+            String slower = RateStepUp.gotSlower(o.levels());
+            if (slower != null) h.append(' ').append(esc(slower));
         }
         if (o.headroom() != null) {
             h.append(" Headroom past the target: ").append(esc(o.headroom().text())).append('.');

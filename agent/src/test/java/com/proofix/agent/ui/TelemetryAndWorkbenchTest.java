@@ -17,6 +17,7 @@ import java.time.Duration;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -60,6 +61,30 @@ class TelemetryAndWorkbenchTest {
         }
     }
 
+    /** p50 and p99 are the measured ones of the event, and 0 without them: never worked out from the average or the p95. */
+    @Test
+    void thePercentilesOfTheLiveTilesAreMeasuredNeverEstimated() {
+        Events events = new Events();
+        try (TelemetryCollector tc = new TelemetryCollector(0)) {
+            tc.attachEvents(events);
+            for (String type : java.util.List.of("progress", "level")) {
+                Map<String, Object> e = new java.util.HashMap<>(Map.of("tag", "stepup", "state", "live", "page", "GET /a", "users", 5,
+                        "requests", 100, "errors", 0, "avgMs", 20.0, "p95Ms", 40.0));
+                e.putAll(Map.of("p50Ms", 7.0, "p99Ms", 310.0));
+                events.emit(type, e);
+                Map<?, ?> load = (Map<?, ?>) tc.sampleNow().get("load");
+                assertEquals(7.0, load.get("p50Ms"), type);
+                assertEquals(310.0, load.get("p99Ms"), type);
+                e.remove("p50Ms");
+                e.remove("p99Ms");
+                events.emit(type, e);
+                load = (Map<?, ?>) tc.sampleNow().get("load");
+                assertEquals(0.0, load.get("p50Ms"), type);
+                assertEquals(0.0, load.get("p99Ms"), type);
+            }
+        }
+    }
+
     @Test
     void pageServesTelemetrySnapshotSseProofCardAndKnobs() throws Exception {
         ByteArrayOutputStream sink = new ByteArrayOutputStream();
@@ -82,12 +107,21 @@ class TelemetryAndWorkbenchTest {
             assertEquals(200, knobsRes.statusCode());
             assertTrue(JSON.readTree(knobsRes.body()).path("knobs").size() >= 4);
 
-            // 3. /proof/card + /proof/card/svg
+            // 3. /proof/card + /proof/card/svg: only from a result DevBuddy measured, never from numbers the page sends
             String payload = "{\"title\":\"Pool fix\",\"page\":\"GET /health\",\"beforeP95Ms\":920,\"afterP95Ms\":180,\"targetP95Ms\":500,\"users\":30,\"beforeRps\":40,\"afterRps\":160,\"testsPassed\":12,\"testsTotal\":12}";
             HttpResponse<String> cardRes = http.send(HttpRequest.newBuilder(URI.create(base + "/proof/card"))
                     .header(UiServer.TOKEN_HEADER, token)
                     .header("Content-Type", "application/json")
                     .POST(HttpRequest.BodyPublishers.ofString(payload)).build(), HttpResponse.BodyHandlers.ofString());
+            assertFalse(JSON.readTree(cardRes.body()).path("ok").asBoolean(), cardRes.body());
+            assertFalse(cardRes.body().contains("PROVEN"), cardRes.body());
+
+            page.events().emit("proof", java.util.Map.of("page", "GET /health", "what", "branch fix/pool", "result", "PROVEN",
+                    "beforeP95Ms", 920.0, "afterP95Ms", 180.0, "comparedAtUsers", 30, "targetP95Ms", 500));
+            cardRes = http.send(HttpRequest.newBuilder(URI.create(base + "/proof/card"))
+                    .header(UiServer.TOKEN_HEADER, token)
+                    .header("Content-Type", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString("{}")).build(), HttpResponse.BodyHandlers.ofString());
             assertEquals(200, cardRes.statusCode(), cardRes.body());
             JsonNode cardJson = JSON.readTree(cardRes.body());
             assertTrue(cardJson.path("ok").asBoolean());
@@ -188,7 +222,9 @@ class TelemetryAndWorkbenchTest {
                         "method", "PUT",
                         "path", "/api/admin/plans/{plan_id}",
                         "secondsPerLevel", 2,
-                        "targetP95Ms", 1000));
+                        "targetP95Ms", 1000,
+                        "allowWrite", java.util.List.of("PUT /api/admin/plans/{plan_id}"),
+                        "testDatabase", true));
                 HttpResponse<String> askRes = http.send(HttpRequest.newBuilder(URI.create(uiBase + "/ask"))
                         .header(UiServer.TOKEN_HEADER, token)
                         .header("Content-Type", "application/json")
@@ -239,7 +275,9 @@ class TelemetryAndWorkbenchTest {
             x.sendResponseHeaders(401, resp.length);
             try (var o = x.getResponseBody()) { o.write(resp); }
         });
+        java.util.concurrent.atomic.AtomicInteger createRequests = new java.util.concurrent.atomic.AtomicInteger();
         target.createContext("/create", x -> {
+            createRequests.incrementAndGet();
             byte[] resp = "{\"detail\":\"Missing field\"}".getBytes(StandardCharsets.UTF_8);
             x.sendResponseHeaders(422, resp.length);
             try (var o = x.getResponseBody()) { o.write(resp); }
@@ -289,7 +327,9 @@ class TelemetryAndWorkbenchTest {
                 Map<String, Object> done = doneEvents.get(0);
                 assertEquals(4, ((Number) done.get("total")).intValue());
                 assertEquals(1, ((Number) done.get("authRequired")).intValue());
-                assertEquals(1, ((Number) done.get("schemaRequired")).intValue());
+                assertEquals(0, ((Number) done.get("schemaRequired")).intValue());
+                assertEquals(1, ((Number) done.get("skipped")).intValue(), "POST /create changes data: listed, not sent");
+                assertEquals(0, createRequests.get());
                 assertEquals(0, ((Number) done.get("errors")).intValue());
                 int passed = ((Number) done.get("passed")).intValue();
                 int degraded = ((Number) done.get("degraded")).intValue();

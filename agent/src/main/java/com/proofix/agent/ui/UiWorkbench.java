@@ -1,10 +1,21 @@
 package com.proofix.agent.ui;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.proofix.agent.approval.Approver;
+import com.proofix.agent.polyglot.AppStarter;
+import com.proofix.agent.polyglot.GitCloneService;
+import com.proofix.agent.polyglot.InsideLook;
+import com.proofix.agent.polyglot.LoginGate;
 import com.proofix.agent.polyglot.PolyglotRepoService;
+import com.proofix.agent.polyglot.PoolSetting;
+import com.proofix.agent.polyglot.PoolTest;
+import com.proofix.agent.polyglot.RepoProof;
+import com.proofix.agent.proof.Git;
 import com.proofix.agent.proof.PrProofCard;
 import com.proofix.agent.settings.ExperimentKnobs;
 import com.proofix.runner.angio.AngioException;
+import com.proofix.runner.angio.LoadGenerator;
+import com.proofix.runner.angio.LoopbackGuard;
 import com.proofix.runner.polyglot.PolyglotEndpoint;
 import com.proofix.runner.polyglot.RepoAnalysis;
 
@@ -43,12 +54,21 @@ public final class UiWorkbench implements AutoCloseable {
 
     private volatile PolyglotRepoService.RepoHandle currentHandle;
     private volatile RepoAnalysis currentAnalysis;
-    private volatile PolyglotRepoService.QuickCheckResult baselineCheck;
     private volatile PolyglotRepoService.QuickCheckResult latestCheck;
     private volatile List<Map<String, Object>> latestSweepRows = List.of();
     private volatile Map<String, Object> lastProofEvent;
     private volatile PrProofCard.Card latestCard;
+    /** The newest result is a proof (else a check). */
+    private volatile boolean cardFromProof;
+    private volatile StartArgs lastStart;
+    /** A proof starts and stops the copies itself: stopping or starting something meanwhile would be blamed on the fix. */
+    private volatile boolean proving;
+    static final String PROVING = "DevBuddy is testing your app. Wait until it is finished.";
     private volatile int lastTargetP95Ms = 1000;
+    private volatile String confirmedTestCommand = "";
+    private volatile Approver approver;
+    private volatile InsideLook inside;
+    private final AtomicBoolean starting = new AtomicBoolean(false);
 
     public UiWorkbench(Events events, TelemetryCollector telemetry) {
         this(events, telemetry, new PolyglotRepoService());
@@ -67,6 +87,7 @@ public final class UiWorkbench implements AutoCloseable {
             events.watch((type, ev) -> {
                 if ("proof".equals(type)) {
                     lastProofEvent = ev;
+                    cardFromProof = true;
                 } else if (("config".equals(type) || "target".equals(type)) && ev.get("targetP95Ms") instanceof Number n) {
                     lastTargetP95Ms = n.intValue();
                 }
@@ -74,11 +95,17 @@ public final class UiWorkbench implements AutoCloseable {
         }
     }
 
+    /** Who is asked before tracing packages are installed (the page's buttons). */
+    void approver(Approver approver) {
+        this.approver = approver;
+    }
+
     public Map<String, Object> state() {
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("handle", currentHandle);
         out.put("analysis", currentAnalysis);
         out.put("runningApp", repoService.activeApp().orElse(null));
+        out.put("testCommand", confirmedTestCommand);
         out.put("checkRunning", checkRunning.get());
         out.put("hasCheck", latestCheck != null);
         out.put("hasProof", lastProofEvent != null);
@@ -91,14 +118,21 @@ public final class UiWorkbench implements AutoCloseable {
         if (source == null || source.isBlank()) {
             throw new IllegalArgumentException("Provide a Git URL or local repository path.");
         }
+        if (proving) throw new IllegalArgumentException(PROVING);
         String trimmed = source.strip();
+        String refusal = GitCloneService.refusal(trimmed); // before the address is shown anywhere
+        if (refusal != null) throw new IllegalArgumentException(refusal);
         emitProgress("Cloning / opening " + trimmed + "...");
         PolyglotRepoService.RepoHandle handle = repoService.cloneOrOpenRepo(trimmed, this::emitProgress);
         currentHandle = handle;
         emitProgress("Analyzing stack, runtime, and endpoints in " + handle.name() + "...");
         RepoAnalysis analysis = repoService.analyzeRepo(handle.localPath());
         currentAnalysis = analysis;
-        baselineCheck = null;
+        inside = null;
+        confirmedTestCommand = "";
+        lastProofEvent = null;
+        cardFromProof = false;
+        lastStart = null;
         latestCheck = null;
         latestSweepRows = List.of();
         if (events != null) {
@@ -113,6 +147,180 @@ public final class UiWorkbench implements AutoCloseable {
         res.put("handle", handle);
         res.put("analysis", analysis);
         return res;
+    }
+
+    /** Java repos keep their own flow; the start, page-list and login rules below are for every other language. */
+    private boolean notJava() {
+        RepoAnalysis a = currentAnalysis;
+        return a != null && !"java".equals(a.primaryLanguage());
+    }
+
+    /**
+     * Start App is the person's yes to the start and test command shown. {@code countRows}: they also allowed
+     * read-only row counts in the app's database.
+     */
+    public Map<String, Object> startOrAttach(boolean attachOnly, String command, String baseUrl, String healthPath,
+                                             String testCommand, boolean countRows) {
+        if (proving) return Map.of("ok", false, "why", PROVING);
+        RepoAnalysis before = currentAnalysis;
+        if (attachOnly || !notJava()) {
+            inside = attachOnly && notJava() ? InsideLook.off("DevBuddy didn't start this app, so it can't look inside its requests") : null;
+            return startOrAttach(attachOnly, command, baseUrl, healthPath);
+        }
+        if (!starting.compareAndSet(false, true)) {
+            return Map.of("ok", false, "why", "The app is already being started. If DevBuddy asked you something in the chat, answer that first.");
+        }
+        try {
+            return startOther(before, command, baseUrl, healthPath, testCommand, countRows);
+        } finally {
+            starting.set(false);
+        }
+    }
+
+    private Map<String, Object> startOther(RepoAnalysis before, String command, String baseUrl, String healthPath,
+                                           String testCommand, boolean countRows) {
+        confirmedTestCommand = testCommand == null ? "" : testCommand.strip();
+        lastStart = new StartArgs(before, command, baseUrl, healthPath, testCommand, countRows);
+        AppStarter.Started s = AppStarter.start(repoService, before, command,
+                baseUrl == null || baseUrl.isBlank() ? before.suggestedBaseUrl() : baseUrl.strip(),
+                healthPath == null || healthPath.isBlank() ? before.healthPath() : healthPath.strip(),
+                countRows, line -> emitProgress("app: " + line), approver);
+        currentAnalysis = s.analysis();
+        inside = s.failure() != null ? null : s.notTraced() != null ? InsideLook.off(s.notTraced())
+                : InsideLook.on(repoService.paths(), s.analysis(), s.checkBegins());
+        if (events != null) {
+            events.emit("repo_app", Map.of("app", s.app()));
+            if (s.failure() != null) events.emit("error", Map.of("text", s.failure()));
+            else events.emit("notice", Map.of("text", s.app().message()));
+            if (s.analysis() != before) events.emit("repo_pages", Map.of("analysis", s.analysis()));
+            for (String note : s.notes()) events.emit("notice", Map.of("text", note));
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("ok", s.app().ready());
+        out.put("app", s.app());
+        out.put("notes", s.notes());
+        if (s.failure() != null) out.put("why", s.failure());
+        return out;
+    }
+
+    /** How the person started the app, to start it the same way after a proof. */
+    private record StartArgs(RepoAnalysis analysis, String command, String baseUrl, String healthPath, String testCommand, boolean countRows) {}
+
+    /** The local branches of a cloned or opened repo that isn't Java, newest first; null when the chat's own list counts. */
+    List<String> branches() {
+        RepoAnalysis a = currentAnalysis;
+        if (a == null || !notJava()) return null;
+        try {
+            return new Git(a.repoPath(), repoService.paths().root().resolve("worktrees").resolve(".no-hooks"), System.getenv()).branches();
+        } catch (Git.GitException e) {
+            return List.of();
+        }
+    }
+
+    /** True when "Test a fix" is about the opened repo, not the chat's app. */
+    boolean provesHere() {
+        return currentAnalysis != null && notJava();
+    }
+
+    /** "Test a fix" for the opened repo; the question comes before anything runs. */
+    Map<String, Object> startProof(JsonNode body) {
+        RepoAnalysis a = currentAnalysis;
+        if (!checkRunning.compareAndSet(false, true)) return Map.of("accepted", false, "why", "DevBuddy is still busy with a check or a proof.");
+        if (starting.get()) {
+            checkRunning.set(false);
+            return Map.of("accepted", false, "why", "The app is being started. Wait until it runs.");
+        }
+        List<String> addresses = new ArrayList<>();
+        for (JsonNode n : body.path("addresses")) if (n.isTextual()) addresses.add(n.asText());
+        int target = body.path("targetP95Ms").isInt() ? Math.max(50, Math.min(60_000, body.path("targetP95Ms").asInt())) : lastTargetP95Ms;
+        List<Integer> levels = parseLevels(body).stream().distinct().sorted().toList();
+        int seconds = body.path("secondsPerLevel").isInt() ? Math.max(2, Math.min(30, body.path("secondsPerLevel").asInt())) : RepoProof.SECONDS;
+        RepoProof.Request q = new RepoProof.Request(textOr(body, "ref", ""), textOr(body, "method", "GET").toUpperCase(java.util.Locale.ROOT),
+                textOr(body, "path", "/"), addresses, levels, seconds, target, textOr(body, "command", a.startCommandDisplay()),
+                textOr(body, "baseUrl", a.suggestedBaseUrl()).strip(), textOr(body, "healthPath", a.healthPath()), textOr(body, "testCommand", ""));
+        proving = true;
+        runner.submit(() -> withoutOwnApp("proof", "Proving " + q.ref() + "...", stop ->
+                new RepoProof(repoService, approver, this::emitProgress, System.getenv(), java.time.Clock.systemUTC()).run(a, q, stop)));
+        return Map.of("accepted", true);
+    }
+
+    /** The pool sizes of the opened repo, for "Test a setting"; {@code why}: in words, when none can be tested. */
+    Map<String, Object> settings() {
+        RepoAnalysis a = currentAnalysis;
+        List<PoolSetting> all = a == null ? List.of() : PoolTest.settings(a, System.getenv());
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("settings", all.stream().filter(s -> s.variable() != null).map(PoolSetting::toJson).toList());
+        PoolSetting fixed = all.stream().filter(s -> s.variable() == null).findFirst().orElse(null);
+        String why = null;
+        if (all.stream().noneMatch(s -> s.variable() != null)) {
+            why = fixed != null ? "The pool size is written in the code (" + fixed.current() + ", " + fixed.file() + " line " + fixed.line()
+                    + "). To test another one, let the app read it from an environment variable."
+                    : "DevBuddy found no connection pool size in this app's code.";
+        }
+        out.put("why", why);
+        return out;
+    }
+
+    /** "Test a setting" for the opened repo; the question comes before anything runs. */
+    Map<String, Object> startSettingTest(JsonNode body) {
+        RepoAnalysis a = currentAnalysis;
+        if (a == null || !notJava()) return Map.of("accepted", false, "why", "Open a Flask or Django repo first.");
+        if (!body.path("value").isInt()) return Map.of("accepted", false, "why", "Give the new value as a whole number.");
+        if (!checkRunning.compareAndSet(false, true)) return Map.of("accepted", false, "why", "DevBuddy is still busy with a check or a proof.");
+        if (starting.get()) {
+            checkRunning.set(false);
+            return Map.of("accepted", false, "why", "The app is being started. Wait until it runs.");
+        }
+        int target = body.path("targetP95Ms").isInt() ? Math.max(50, Math.min(60_000, body.path("targetP95Ms").asInt())) : lastTargetP95Ms;
+        int seconds = body.path("secondsPerLevel").isInt() ? Math.max(2, Math.min(30, body.path("secondsPerLevel").asInt())) : RepoProof.SECONDS;
+        PoolTest.Request q = new PoolTest.Request(textOr(body, "variable", ""), body.path("value").asInt(),
+                textOr(body, "method", "GET").toUpperCase(java.util.Locale.ROOT), textOr(body, "path", "/"),
+                parseLevels(body).stream().distinct().sorted().toList(), seconds, target, textOr(body, "command", a.startCommandDisplay()),
+                textOr(body, "baseUrl", a.suggestedBaseUrl()).strip(), textOr(body, "healthPath", a.healthPath()));
+        proving = true;
+        runner.submit(() -> withoutOwnApp("setting_test", "Testing " + q.variable() + " = " + q.value() + "...", stop ->
+                new PoolTest(repoService, approver, this::emitProgress, System.getenv()).run(a, q, stop)));
+        return Map.of("accepted", true);
+    }
+
+    /** Runs {@code work} with the person's own app stopped once it asks for that, and starts the app again afterwards. */
+    private void withoutOwnApp(String event, String busy, java.util.function.Function<Runnable, Map<String, Object>> work) {
+        StartArgs again = lastStart;
+        boolean[] stopped = {false};
+        Power.Source[] before = {null}; // null: nothing was measured
+        try {
+            Map<String, Object> result = work.apply(() -> {
+                if (events != null) events.emit("busy", Map.of("busy", true, "text", busy));
+                boolean mine = repoService.activeApp().map(PolyglotRepoService.RunningApp::managed).orElse(false);
+                if (mine) {
+                    stopNow();
+                    stopped[0] = true;
+                }
+                before[0] = Power.now();
+            });
+            if (events != null) events.emit(event, before[0] == null ? result : withPower(result, Power.note(before[0], Power.now())));
+        } catch (RuntimeException e) {
+            if (events != null) events.emit("error", Map.of("text", "The test failed: " + e.getClass().getSimpleName()));
+        } finally {
+            if (stopped[0] && again != null) {
+                emitProgress("Starting your own app again...");
+                startOther(again.analysis(), again.command(), again.baseUrl(), again.healthPath(), again.testCommand(), again.countRows());
+            }
+            proving = false;
+            checkRunning.set(false);
+            if (events != null) events.emit("busy", Map.of("busy", false, "text", ""));
+        }
+    }
+
+    /** The result with the battery note as its last line; the verdict stays as computed. */
+    static Map<String, Object> withPower(Map<String, Object> result, String note) {
+        if (note == null) return result;
+        Map<String, Object> out = new LinkedHashMap<>(result);
+        List<Object> lines = new ArrayList<>();
+        if (result.get("lines") instanceof List<?> l) lines.addAll(l);
+        lines.add(note);
+        out.put("lines", lines);
+        return out;
     }
 
     /** Starts the detected app (or custom command) or attaches to an already-running URL. */
@@ -147,6 +355,10 @@ public final class UiWorkbench implements AutoCloseable {
     }
 
     public Map<String, Object> stopApp() {
+        return proving ? Map.of("ok", false, "stopped", false, "why", PROVING) : stopNow();
+    }
+
+    private Map<String, Object> stopNow() {
         boolean stopped = repoService.stopApp();
         if (events != null) {
             Map<String, Object> ev = new LinkedHashMap<>();
@@ -206,6 +418,8 @@ public final class UiWorkbench implements AutoCloseable {
             }
             return Map.of("accepted", true, "mode", "advice");
         }
+        String refusal = writeRefusal(context);
+        if (refusal != null) return Map.of("accepted", false, "why", refusal);
         if (!checkRunning.compareAndSet(false, true)) {
             return Map.of("accepted", false, "why", "A Quick Check is already running.");
         }
@@ -238,8 +452,18 @@ public final class UiWorkbench implements AutoCloseable {
         return Map.of("accepted", true, "page", pageLabel, "baseUrl", baseUrl, "levels", levels);
     }
 
+    /** Why the page chosen in {@code body} must not get requests (it changes data and was not allowed), or null. */
+    private static String writeRefusal(JsonNode body) {
+        String method = textOr(body, "method", "GET");
+        String path = textOr(body, "path", "/");
+        String why = WritePages.from(body).refusal(method, path);
+        return why == null ? null : method.strip().toUpperCase() + " " + path + " " + why;
+    }
+
     /** Starts an asynchronous Quick Check load test and streams live progress into TelemetryCollector. */
     public Map<String, Object> startQuickCheck(JsonNode body) {
+        String refusal = writeRefusal(body);
+        if (refusal != null) return Map.of("accepted", false, "why", refusal);
         if (!checkRunning.compareAndSet(false, true)) {
             return Map.of("accepted", false, "why", "A Quick Check is already running.");
         }
@@ -266,15 +490,24 @@ public final class UiWorkbench implements AutoCloseable {
         return Map.of("accepted", true, "page", pageLabel, "baseUrl", baseUrl);
     }
 
-    /** Probes all discovered endpoints and load-tests top healthy GET endpoints without stopping on 401/403. */
+    /**
+     * Probes the discovered endpoints on this machine and load-tests top healthy GET endpoints without stopping on
+     * 401/403. Endpoints that change data are listed as skipped unless {@link WritePages} allows them.
+     */
     public Map<String, Object> startCheckAll(JsonNode body, String chatQuestion) {
-        if (!checkRunning.compareAndSet(false, true)) {
-            return Map.of("accepted", false, "why", "A check is already running.");
-        }
         String baseUrl = textOr(body, "baseUrl",
                 repoService.activeApp().map(PolyglotRepoService.RunningApp::baseUrl)
                         .orElse(currentAnalysis != null ? currentAnalysis.suggestedBaseUrl() : "http://127.0.0.1:8080"));
         if (baseUrl.endsWith("/")) baseUrl = baseUrl.substring(0, baseUrl.length() - 1);
+        try {
+            LoopbackGuard.check(baseUrl);
+        } catch (AngioException e) {
+            return Map.of("accepted", false, "why", e.getMessage());
+        }
+        if (!checkRunning.compareAndSet(false, true)) {
+            return Map.of("accepted", false, "why", "A check is already running.");
+        }
+        WritePages writePages = WritePages.from(body);
         int targetMs = body != null && body.path("targetP95Ms").isInt() ? body.path("targetP95Ms").asInt() : lastTargetP95Ms;
         if (targetMs >= 50 && targetMs <= 60_000) {
             lastTargetP95Ms = targetMs;
@@ -294,16 +527,19 @@ public final class UiWorkbench implements AutoCloseable {
             events.emit("sweep_start", Map.of("total", endpoints.size(), "baseUrl", baseUrl, "targetP95Ms", targetMs));
         }
         String finalBaseUrl = baseUrl;
-        runner.submit(() -> runCheckAllAsync(finalBaseUrl, endpoints, targetMs, levels, chatQuestion != null));
+        runner.submit(() -> runCheckAllAsync(finalBaseUrl, endpoints, targetMs, levels, writePages, chatQuestion != null));
         return Map.of("accepted", true, "total", endpoints.size(), "baseUrl", baseUrl);
     }
 
     private void runCheckAllAsync(String baseUrl, List<PolyglotEndpoint> endpoints, int targetMs,
-                                  List<Integer> levels, boolean fromChat) {
+                                  List<Integer> levels, WritePages writePages, boolean fromChat) {
         telemetry.resetLoadTest("ALL (" + endpoints.size() + " endpoints)");
         List<Map<String, Object>> rows = new ArrayList<>();
+        boolean loginRules = notJava();
         try {
-            HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build();
+            Power.Source before = Power.now();
+            HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3))
+                    .followRedirects(HttpClient.Redirect.NEVER).proxy(HttpClient.Builder.NO_PROXY).build();
             int total = endpoints.size();
             for (int i = 0; i < total; i++) {
                 PolyglotEndpoint ep = endpoints.get(i);
@@ -313,7 +549,11 @@ public final class UiWorkbench implements AutoCloseable {
                 int httpCode = 0;
                 double probeMs = 0.0;
                 String status;
-                try {
+                boolean login = false;
+                String skipped = writePages.refusal(method, ep.path());
+                if (skipped != null) {
+                    status = "SKIPPED";
+                } else try {
                     HttpRequest.Builder rb = HttpRequest.newBuilder(URI.create(baseUrl + path))
                             .timeout(Duration.ofSeconds(3));
                     if ("POST".equals(method) || "PUT".equals(method) || "PATCH".equals(method)) {
@@ -325,10 +565,15 @@ public final class UiWorkbench implements AutoCloseable {
                         rb.method("GET", HttpRequest.BodyPublishers.noBody());
                     }
                     long t0 = System.nanoTime();
-                    HttpResponse<Void> resp = client.send(rb.build(), HttpResponse.BodyHandlers.discarding());
+                    HttpResponse<java.io.InputStream> resp = client.send(rb.build(), HttpResponse.BodyHandlers.ofInputStream());
+                    String beginning = LoginGate.beginning(resp.body());
                     probeMs = Math.round(((System.nanoTime() - t0) / 1_000_000.0) * 10.0) / 10.0;
                     httpCode = resp.statusCode();
-                    if (httpCode >= 200 && httpCode < 400) {
+                    login = loginRules && LoginGate.asksForLogin(httpCode, resp.headers().firstValue("Location").orElse(null), beginning);
+                    if (login) {
+                        status = "AUTH";
+                        probeMs = 0.0; // the time of a login redirect is not the page's time
+                    } else if (httpCode >= 200 && httpCode < 400) {
                         status = probeMs > targetMs ? "DEGRADED" : "PASS";
                     } else if (httpCode == 400 || httpCode == 422) {
                         status = "SCHEMA";
@@ -353,11 +598,16 @@ public final class UiWorkbench implements AutoCloseable {
                 row.put("probeMs", probeMs);
                 row.put("p95Ms", probeMs);
                 row.put("rps", 0.0);
-                row.put("errorRatePct", (httpCode >= 200 && httpCode < 400) || httpCode == 400 || httpCode == 422 || httpCode == 401 || httpCode == 403 ? 0.0 : 100.0);
+                if (skipped != null) row.put("note", skipped);
+                if (login) {
+                    row.put("login", true);
+                    row.put("note", LoginGate.ONE);
+                }
+                row.put("errorRatePct", skipped != null || (httpCode >= 200 && httpCode < 400) || httpCode == 400 || httpCode == 422 || httpCode == 401 || httpCode == 403 ? 0.0 : 100.0);
                 row.put("loadTested", false);
                 rows.add(row);
 
-                telemetry.updateLiveLoad(endpointLabel, 1, 0.0, probeMs, probeMs, probeMs, probeMs,
+                if (skipped == null && !login) telemetry.updateLiveLoad(endpointLabel, 1, 0.0, probeMs, probeMs, probeMs, probeMs,
                         (double) row.get("errorRatePct"), i + 1L, "ERROR".equals(status) ? 1L : 0L, "probing");
                 if (events != null) {
                     events.emit("sweep_progress", Map.of(
@@ -365,10 +615,21 @@ public final class UiWorkbench implements AutoCloseable {
                 }
             }
 
+            int asked = 0;
+            int needLogin = 0;
+            for (Map<String, Object> r : rows) {
+                if (!"SKIPPED".equals(r.get("status"))) asked++;
+                if (r.containsKey("login")) needLogin++;
+            }
+            boolean mostNeedLogin = LoginGate.most(needLogin, asked);
+            if (mostNeedLogin && events != null) {
+                events.emit("notice", Map.of("text", LoginGate.MOST + " (" + needLogin + " of " + asked + " pages asked for a login.)"));
+            }
+
             List<Map<String, Object>> candidates = new ArrayList<>();
             for (Map<String, Object> r : rows) {
                 int code = ((Number) r.get("httpCode")).intValue();
-                if (code >= 200 && code < 400 && "GET".equals(r.get("method"))) {
+                if (code >= 200 && code < 400 && "GET".equals(r.get("method")) && !r.containsKey("login")) {
                     candidates.add(r);
                 }
             }
@@ -387,7 +648,7 @@ public final class UiWorkbench implements AutoCloseable {
                     PolyglotRepoService.QuickCheckResult res = repoService.runQuickCheck(qReq, prog -> {
                         double errPct = prog.requests() > 0 ? (prog.errors() * 100.0) / prog.requests() : 0.0;
                         telemetry.updateLiveLoad(epLabel, prog.users(), prog.rps(), prog.avgMs(),
-                                prog.avgMs() * 0.85, prog.p95Ms(), prog.p95Ms() * 1.25,
+                                prog.p50Ms(), prog.p95Ms(), prog.p99Ms(),
                                 errPct, prog.requests(), prog.errors(), "loading");
                     });
                     double p95 = res.peakP95Ms();
@@ -418,6 +679,7 @@ public final class UiWorkbench implements AutoCloseable {
             int degraded = 0;
             int schemaRequired = 0;
             int authRequired = 0;
+            int skippedWrites = 0;
             int errors = 0;
             for (Map<String, Object> r : rows) {
                 String st = (String) r.get("status");
@@ -425,11 +687,13 @@ public final class UiWorkbench implements AutoCloseable {
                 else if ("DEGRADED".equals(st)) degraded++;
                 else if ("SCHEMA".equals(st)) schemaRequired++;
                 else if ("AUTH".equals(st)) authRequired++;
+                else if ("SKIPPED".equals(st)) skippedWrites++;
                 else errors++;
             }
 
             latestSweepRows = List.copyOf(rows);
             telemetry.markLoadFinished();
+            String power = Power.note(before, Power.now());
             emitSweepFanoutFlow(baseUrl, rows, loadUsers, targetMs);
             if (events != null) {
                 Map<String, Object> doneEv = new LinkedHashMap<>();
@@ -438,20 +702,24 @@ public final class UiWorkbench implements AutoCloseable {
                 doneEv.put("degraded", degraded);
                 doneEv.put("schemaRequired", schemaRequired);
                 doneEv.put("authRequired", authRequired);
+                doneEv.put("skipped", skippedWrites);
                 doneEv.put("errors", errors);
                 doneEv.put("loadTested", loadLimit);
                 doneEv.put("rows", rows);
+                if (mostNeedLogin) doneEv.put("loginNote", LoginGate.MOST);
+                if (power != null) doneEv.put("power", power);
                 events.emit("sweep_done", doneEv);
 
                 String summaryLine = "Sweep complete: " + rows.size() + " endpoints ("
                         + passed + " PASS, " + degraded + " DEGRADED, " + schemaRequired + " SCHEMA, "
-                        + authRequired + " AUTH, " + errors + " ERROR)";
+                        + authRequired + " AUTH, " + skippedWrites + " SKIPPED, " + errors + " ERROR)";
                 events.emit("verdict", Map.of(
                         "page", "ALL (" + rows.size() + " endpoints)",
                         "missed", degraded > 0 || errors > 0,
                         "line", summaryLine));
                 if (fromChat || !rows.isEmpty()) {
-                    events.emit("agent", Map.of("text", formatSweepSummary(rows, passed, degraded, schemaRequired, authRequired, errors, loadLimit, baseUrl, targetMs)));
+                    events.emit("agent", Map.of("text", (mostNeedLogin ? LoginGate.MOST + "\n" : "") + formatSweepSummary(rows, passed, degraded, schemaRequired, authRequired, skippedWrites, errors, loadLimit, baseUrl, targetMs)
+                            + (power == null ? "" : "\n" + power)));
                 }
             }
         } catch (RuntimeException e) {
@@ -477,7 +745,7 @@ public final class UiWorkbench implements AutoCloseable {
     }
 
     private static String formatSweepSummary(List<Map<String, Object>> rows, int passed, int degraded,
-                                             int schemaRequired, int authRequired, int errors,
+                                             int schemaRequired, int authRequired, int skippedWrites, int errors,
                                              int loadTested, String baseUrl, int targetMs) {
         StringBuilder sb = new StringBuilder();
         sb.append("Swept ").append(rows.size()).append(" endpoints at ").append(baseUrl)
@@ -486,11 +754,20 @@ public final class UiWorkbench implements AutoCloseable {
                 .append(" | DEGRADED: ").append(degraded)
                 .append(" | SCHEMA (400/422): ").append(schemaRequired)
                 .append(" | AUTH (401/403): ").append(authRequired)
+                .append(" | SKIPPED (would change data): ").append(skippedWrites)
                 .append(" | ERROR: ").append(errors).append("\n");
         int shown = Math.min(6, rows.size());
         sb.append("- Top findings:\n");
         for (int i = 0; i < shown; i++) {
             Map<String, Object> r = rows.get(i);
+            if ("SKIPPED".equals(r.get("status"))) {
+                sb.append("  * ").append(r.get("endpoint")).append(" -> ").append(r.get("note")).append("\n");
+                continue;
+            }
+            if (r.containsKey("login")) {
+                sb.append("  * ").append(r.get("endpoint")).append(" -> needs login, not timed (HTTP ").append(r.get("httpCode")).append(")\n");
+                continue;
+            }
             sb.append("  * ").append(r.get("endpoint")).append(" -> ").append(r.get("status"))
                     .append(" (HTTP ").append(r.get("httpCode")).append(", ")
                     .append(r.get("p95Ms")).append(" ms");
@@ -514,7 +791,7 @@ public final class UiWorkbench implements AutoCloseable {
 
         List<Map<String, Object>> sweep = latestSweepRows;
         if (!sweep.isEmpty()) {
-            int passed = 0, degraded = 0, schema = 0, auth = 0, errs = 0;
+            int passed = 0, degraded = 0, schema = 0, auth = 0, skipped = 0, errs = 0;
             List<Map<String, Object>> flagged = new ArrayList<>();
             for (Map<String, Object> r : sweep) {
                 String st = String.valueOf(r.get("status"));
@@ -522,11 +799,13 @@ public final class UiWorkbench implements AutoCloseable {
                 else if ("DEGRADED".equals(st)) { degraded++; flagged.add(r); }
                 else if ("SCHEMA".equals(st)) schema++;
                 else if ("AUTH".equals(st)) auth++;
+                else if ("SKIPPED".equals(st)) skipped++;
                 else { errs++; flagged.add(r); }
             }
             sb.append("- Latest sweep across ").append(sweep.size()).append(" endpoints: ")
                     .append(passed).append(" PASS, ").append(degraded).append(" DEGRADED, ")
                     .append(schema).append(" SCHEMA (400/422), ").append(auth).append(" AUTH (401/403), ")
+                    .append(skipped).append(" SKIPPED (would change data), ")
                     .append(errs).append(" ERROR.\n");
             if (!flagged.isEmpty()) {
                 sb.append("- Endpoints needing attention:\n");
@@ -582,6 +861,7 @@ public final class UiWorkbench implements AutoCloseable {
         int degraded = 0;
         int schemaRequired = 0;
         int authRequired = 0;
+        int skipped = 0;
         int errors = 0;
         for (Map<String, Object> r : rows) {
             String st = String.valueOf(r.get("status"));
@@ -589,6 +869,7 @@ public final class UiWorkbench implements AutoCloseable {
             else if ("DEGRADED".equals(st)) degraded++;
             else if ("SCHEMA".equals(st)) schemaRequired++;
             else if ("AUTH".equals(st)) authRequired++;
+            else if ("SKIPPED".equals(st)) skipped++;
             else errors++;
         }
 
@@ -646,7 +927,7 @@ public final class UiWorkbench implements AutoCloseable {
             String band = ("ERROR".equals(st) || ms > targetMs)
                     ? "bad"
                     : ("DEGRADED".equals(st) || ms > targetMs * 0.8 ? "warn" : "neutral");
-            String full = epLabel + " (HTTP " + r.get("httpCode") + ", " + ms + " ms)";
+            String full = "SKIPPED".equals(st) || r.containsKey("login") ? epLabel + " (" + r.get("note") + ")" : epLabel + " (HTTP " + r.get("httpCode") + ", " + ms + " ms)";
             Map<String, Object> epNode = flowNode(epId, epLabel, full, "endpoint", 2, share, band);
             epNode.put("method", r.get("method"));
             epNode.put("path", r.get("path"));
@@ -658,13 +939,13 @@ public final class UiWorkbench implements AutoCloseable {
             epNode.put("errorRatePct", ((Number) r.get("errorRatePct")).doubleValue());
             epNode.put("loadTested", Boolean.TRUE.equals(r.get("loadTested")));
             nodes.add(epNode);
-            edges.add(flowEdge("app", epId, Math.max(2.0, rps > 0.0 ? rps : 4.0), 1.0,
+            if (!"SKIPPED".equals(st)) edges.add(flowEdge("app", epId, Math.max(2.0, rps > 0.0 ? rps : 4.0), 1.0,
                     Math.max(0.25, Math.min(2.5, ms / 1000.0)), i == 0 && ("bad".equals(band) || "warn".equals(band))));
 
             if ("PASS".equals(st) || "DEGRADED".equals(st)) hostSources.add(epId);
             else if ("SCHEMA".equals(st)) schemaSources.add(epId);
             else if ("AUTH".equals(st)) authSources.add(epId);
-            else errSources.add(epId);
+            else if (!"SKIPPED".equals(st)) errSources.add(epId);
         }
 
         double osCpu = currentOsCpuPct();
@@ -722,7 +1003,7 @@ public final class UiWorkbench implements AutoCloseable {
         flow.put("tag", "stepup");
         flow.put("page", "ALL (" + rows.size() + " endpoints)");
         flow.put("label", passed + " PASS, " + degraded + " DEGRADED, " + schemaRequired + " SCHEMA, "
-                + authRequired + " AUTH, " + errors + " ERROR");
+                + authRequired + " AUTH, " + skipped + " SKIPPED, " + errors + " ERROR");
         flow.put("measured", true);
         flow.put("sampleRatio", 1.0);
         flow.put("dotScale", Math.max(1, (int) Math.ceil(effectiveTotalRps / 40.0)));
@@ -733,6 +1014,15 @@ public final class UiWorkbench implements AutoCloseable {
     }
 
     private void runCheckAsync(PolyglotRepoService.QuickCheckRequest req, String pageLabel, int targetMs, boolean fromChat) {
+        if (notJava() && "GET".equals(req.method()) && LoginGate.asksForLogin(req.baseUrl(), req.path())) {
+            if (events != null) {
+                events.emit("quick_check_done", Map.of("page", pageLabel, "error", LoginGate.ONE));
+                events.emit(fromChat ? "agent" : "notice", Map.of("text", pageLabel + ": " + LoginGate.ONE + " No load was sent."));
+                if (fromChat) events.emit("busy", Map.of("busy", false, "text", ""));
+            }
+            checkRunning.set(false);
+            return;
+        }
         telemetry.resetLoadTest(pageLabel);
         String sessionId = "qc-" + System.currentTimeMillis();
         if (events != null) {
@@ -742,11 +1032,12 @@ public final class UiWorkbench implements AutoCloseable {
             events.emit("progress", Map.of("tag", "stepup", "state", "warmup", "page", pageLabel, "users", req.levels().get(0)));
         }
         try {
-            PolyglotRepoService.QuickCheckResult result = repoService.runQuickCheck(req, prog -> {
+            InsideLook look = notJava() ? inside : null;
+            PolyglotRepoService.LevelRun levelRun = look == null ? new LoadGenerator()::run : look.open(req.method(), req.path());
+            Power.Source before = Power.now();
+            PolyglotRepoService.QuickCheckResult measured = repoService.runQuickCheck(req, prog -> {
                 double errPct = prog.requests() > 0 ? (prog.errors() * 100.0) / prog.requests() : 0.0;
-                double p50Est = prog.avgMs() * 0.85;
-                double p99Est = prog.p95Ms() * 1.25;
-                telemetry.updateLiveLoad(pageLabel, prog.users(), prog.rps(), prog.avgMs(), p50Est, prog.p95Ms(), p99Est,
+                telemetry.updateLiveLoad(pageLabel, prog.users(), prog.rps(), prog.avgMs(), prog.p50Ms(), prog.p95Ms(), prog.p99Ms(),
                         errPct, prog.requests(), prog.errors(), prog.phase());
                 if (events != null) {
                     Map<String, Object> pe = new LinkedHashMap<>();
@@ -759,13 +1050,18 @@ public final class UiWorkbench implements AutoCloseable {
                     pe.put("requests", prog.requests());
                     pe.put("errors", prog.errors());
                     pe.put("avgMs", prog.avgMs());
+                    pe.put("p50Ms", prog.p50Ms());
                     pe.put("p95Ms", prog.p95Ms());
+                    pe.put("p99Ms", prog.p99Ms());
                     events.emit("progress", pe);
                 }
-            });
+            }, levelRun);
+            String power = measured.levels().isEmpty() ? null : Power.note(before, Power.now());
+            InsideLook.Seen seen = look == null || measured.levels().isEmpty() ? InsideLook.NOTHING : look.seen();
+            PolyglotRepoService.QuickCheckResult result = measured.labelled(targetMs, seen.problem());
 
-            if (baselineCheck == null) baselineCheck = result;
             latestCheck = result;
+            cardFromProof = false;
 
             for (PolyglotRepoService.LevelSummary lvl : result.levels()) {
                 telemetry.recordLevelPoint(new TelemetryCollector.LevelPoint(
@@ -808,9 +1104,16 @@ public final class UiWorkbench implements AutoCloseable {
                         "peakRps", result.peakRps(),
                         "baselineP95Ms", result.baselineP95Ms(),
                         "peakP95Ms", result.peakP95Ms(),
-                        "summary", result.summaryText()));
+                        "summary", result.summaryText(),
+                        "inside", seen.text(),
+                        "power", power == null ? "" : power,
+                        "findings", com.proofix.agent.findings.Finding.json(seen.findings())));
                 if (fromChat) {
-                    events.emit("agent", Map.of("text", formatChatSummary(result, req, targetMs)));
+                    events.emit("agent", Map.of("text", formatChatSummary(result, req, targetMs)
+                            + (seen.text().isEmpty() ? "" : "\n" + seen.text()) + (power == null ? "" : "\n" + power)));
+                } else {
+                    if (!seen.text().isEmpty()) events.emit("notice", Map.of("text", pageLabel + ": " + seen.text()));
+                    if (power != null) events.emit("notice", Map.of("text", power));
                 }
             }
         } catch (AngioException | RuntimeException e) {
@@ -870,34 +1173,23 @@ public final class UiWorkbench implements AutoCloseable {
         return sb.toString().strip();
     }
 
-    /** Generates a PR Proof Card (Markdown + SVG) from explicit payload, latest proof event, or Quick Check runs. */
-    public Map<String, Object> generateProofCard(JsonNode body) {
-        PrProofCard.Input input = null;
-
-        if (body != null && body.has("beforeP95Ms") && body.has("afterP95Ms")) {
-            String title = textOr(body, "title", "Performance Fix Proof");
-            String page = textOr(body, "page", "GET /");
-            double beforeP95 = body.path("beforeP95Ms").asDouble();
-            double afterP95 = body.path("afterP95Ms").asDouble();
-            int targetMs = body.path("targetP95Ms").isInt() ? body.path("targetP95Ms").asInt() : lastTargetP95Ms;
-            int users = body.path("users").isInt() ? body.path("users").asInt() : 20;
-            Double beforeRps = body.path("beforeRps").isNumber() ? body.path("beforeRps").asDouble() : null;
-            Double afterRps = body.path("afterRps").isNumber() ? body.path("afterRps").asDouble() : null;
-            Integer passed = body.path("testsPassed").isInt() ? body.path("testsPassed").asInt() : null;
-            Integer total = body.path("testsTotal").isInt() ? body.path("testsTotal").asInt() : null;
-            input = PrProofCard.fromLoadRun(title, page, beforeP95, afterP95, targetMs, users, beforeRps, afterRps, passed, total);
-        } else if (lastProofEvent != null) {
-            input = PrProofCard.fromProofMap(lastProofEvent, lastTargetP95Ms);
-        } else if (latestCheck != null) {
-            PolyglotRepoService.QuickCheckResult before = baselineCheck != null ? baselineCheck : latestCheck;
-            PolyglotRepoService.QuickCheckResult after = latestCheck;
+    /**
+     * The card of the newest result: a proof's with its verdict, or a check's with what was measured and no verdict. One
+     * check, or two checks at different times, say nothing about a fix, so numbers sent by the page are not taken either.
+     */
+    public Map<String, Object> generateProofCard() {
+        PrProofCard.Input input;
+        Map<String, Object> proof = lastProofEvent;
+        if (cardFromProof && proof != null) {
+            if ("NOT RUN".equals(proof.get("result"))) {
+                return Map.of("ok", false, "why", "The last proof did not run" + (proof.get("why") instanceof String w && !w.isBlank() ? ": " + w.replaceAll("[.\\s]+$", "") + "." : "."));
+            }
+            int target = proof.get("targetP95Ms") instanceof Number n ? n.intValue() : lastTargetP95Ms;
+            input = PrProofCard.fromProofMap(proof, target);
+        } else if (latestCheck != null && !latestCheck.levels().isEmpty()) {
             String title = currentAnalysis != null ? currentAnalysis.repoName() + " (" + currentAnalysis.primaryLanguage() + ")" : "DevBuddy Load Check";
-            String page = after.method() + " " + after.path();
-            double beforeP95 = before == after ? Math.max(after.peakP95Ms(), after.baselineP95Ms()) : before.peakP95Ms();
-            double afterP95 = before == after ? after.baselineP95Ms() : after.peakP95Ms();
-            int users = after.levels().isEmpty() ? 1 : after.levels().get(after.levels().size() - 1).users();
-            input = PrProofCard.fromLoadRun(title, page, beforeP95, afterP95, lastTargetP95Ms, users,
-                    before.peakRps(), after.peakRps(), null, null);
+            PolyglotRepoService.LevelSummary top = latestCheck.levels().get(latestCheck.levels().size() - 1);
+            input = PrProofCard.measured(title, latestCheck.method() + " " + latestCheck.path(), top.p95Ms(), lastTargetP95Ms, top.users(), top.rps());
         } else {
             return Map.of("ok", false, "why", "No load check or proof run recorded yet. Run a Quick Check or Prove a Fix first.");
         }

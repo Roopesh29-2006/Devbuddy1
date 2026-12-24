@@ -9,6 +9,7 @@ import com.proofix.runner.angio.LatencyStats;
 import com.proofix.runner.angio.LoadGenerator;
 import com.proofix.runner.angio.LoopbackGuard;
 import com.proofix.runner.angio.StepUp;
+import com.proofix.runner.angio.TraceFile;
 import com.proofix.runner.polyglot.PolyglotAnalyzer;
 import com.proofix.runner.polyglot.RepoAnalysis;
 
@@ -144,7 +145,9 @@ public final class PolyglotRepoService implements AutoCloseable {
             long errors,
             long rateLimited,
             double avgMs,
+            double p50Ms,
             double p95Ms,
+            double p99Ms,
             double rps,
             String phase) {}
 
@@ -177,9 +180,37 @@ public final class PolyglotRepoService implements AutoCloseable {
             long totalErrors,
             double peakRps,
             double baselineP95Ms,
-            double peakP95Ms) {}
+            double peakP95Ms) {
+
+        /**
+         * With the label a person reads. {@link #verdict} only knows errors and the breaking point, so a check without
+         * either still says when the page missed its target or {@code problem}: a problem was found inside its requests.
+         */
+        public QuickCheckResult labelled(int targetP95Ms, boolean problem) {
+            if (!HEALTHY.equals(verdict)) return this;
+            String label = peakP95Ms > targetP95Ms ? (problem ? TOO_SLOW + ", POSSIBLE PROBLEM FOUND" : TOO_SLOW)
+                    : problem ? FAST_WITH_PROBLEM : HEALTHY;
+            return new QuickCheckResult(baseUrl, method, path, health, levels, breakingPointUsers, breakingPointReason, earlyStopReason,
+                    label, summaryText, totalRequests, totalErrors, peakRps, baselineP95Ms, peakP95Ms);
+        }
+    }
+
+    static final String HEALTHY = "HEALTHY";
+    static final String TOO_SLOW = "SLOWER THAN THE TARGET";
+    static final String FAST_WITH_PROBLEM = "FAST ENOUGH, BUT POSSIBLE PROBLEM FOUND";
+
+    /** Sends one level's load; {@link TracedCheck} also reads the traces it leaves. */
+    public interface LevelRun {
+        LoadGenerator.Result run(LoadGenerator.Spec spec, LoadGenerator.Progress progress) throws AngioException;
+
+        /** What the traces of the level just run say; null when it was only timed. */
+        default TraceFile.Measure trace() {
+            return null;
+        }
+    }
 
     private final Path workspaceRoot;
+    private final AngioPaths paths;
     private final GitCloneService gitCloneService;
     private final Object appLock = new Object();
     private Process managedProcess;
@@ -187,14 +218,32 @@ public final class PolyglotRepoService implements AutoCloseable {
     private final Thread shutdownHook;
 
     public PolyglotRepoService() {
-        this(defaultWorkspaceRoot());
+        this(defaultWorkspaceRoot(), defaultPaths());
     }
 
     public PolyglotRepoService(Path workspaceRoot) {
+        this(workspaceRoot, new AngioPaths(workspaceRoot));
+    }
+
+    private PolyglotRepoService(Path workspaceRoot, AngioPaths paths) {
+        this.paths = paths;
         this.workspaceRoot = workspaceRoot.toAbsolutePath().normalize();
         this.gitCloneService = new GitCloneService(this.workspaceRoot.resolve("clones"));
         this.shutdownHook = new Thread(this::stopApp, "devbuddy-polyglot-stop");
         Runtime.getRuntime().addShutdownHook(this.shutdownHook);
+    }
+
+    private static AngioPaths defaultPaths() {
+        try {
+            return AngioPaths.fromSystem();
+        } catch (AngioException e) {
+            return new AngioPaths(defaultWorkspaceRoot());
+        }
+    }
+
+    /** DevBuddy's data folder: tracing packages, traces and runs. */
+    public AngioPaths paths() {
+        return paths;
     }
 
     private static Path defaultWorkspaceRoot() {
@@ -270,12 +319,13 @@ public final class PolyglotRepoService implements AutoCloseable {
         }
 
         // Stream output to log file and optional live listener
-        Thread.ofVirtual().name("polyglot-app-log-" + id).start(() -> streamProcessLogs(proc, logFile, logListener));
+        Thread logs = Thread.ofVirtual().name("polyglot-app-log-" + id).start(() -> streamProcessLogs(proc, logFile, logListener));
 
         String readyUrl = baseUrl + healthPath;
         long deadline = System.nanoTime() + Duration.ofSeconds(request.readyTimeoutSeconds()).toNanos();
         while (System.nanoTime() < deadline) {
             if (!proc.isAlive()) {
+                awaitLog(logs);
                 RunningApp failed = new RunningApp(id, baseUrl, healthPath, true, proc.pid(), logFile, cmdDisplay, false,
                         "App exited with code " + proc.exitValue() + " before becoming ready. See log: " + logFile, elapsedMs(t0));
                 stopApp();
@@ -300,8 +350,26 @@ public final class PolyglotRepoService implements AutoCloseable {
         }
 
         stopApp();
+        awaitLog(logs);
         return new RunningApp(id, baseUrl, healthPath, true, -1, logFile, cmdDisplay, false,
                 "Timed out after " + request.readyTimeoutSeconds() + "s waiting for " + readyUrl, elapsedMs(t0));
+    }
+
+    /** Lets the last lines of an app that ended reach the log and the listener. */
+    private static void awaitLog(Thread logs) {
+        try {
+            logs.join(Duration.ofSeconds(2));
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    /** Asks a started Flask or Django app for its page list (see {@link PageLister}). */
+    PageLister.Listing listPages(StartAppRequest started, RepoAnalysis analysis, boolean countRows) {
+        String python = analysis.startCommand().isEmpty() ? "python"
+                : CommandWords.resolveIn(analysis.startCommand(), started.repoPath()).get(0);
+        return PageLister.list(started.startCommand(), python, analysis.primaryFramework(), started.repoPath(),
+                AppEnv.forApp(System.getenv(), started.env()), countRows, workspaceRoot.resolve("tools"), analysis.endpoints());
     }
 
     /** Attaches DevBuddy to an already-running local HTTP app (any language) without spawning a process. */
@@ -413,6 +481,12 @@ public final class PolyglotRepoService implements AutoCloseable {
      */
     public QuickCheckResult runQuickCheck(QuickCheckRequest request, Consumer<QuickCheckProgress> progressListener)
             throws AngioException {
+        return runQuickCheck(request, progressListener, new LoadGenerator()::run);
+    }
+
+    /** The same check with every level sent by {@code levelRun}. */
+    public QuickCheckResult runQuickCheck(QuickCheckRequest request, Consumer<QuickCheckProgress> progressListener, LevelRun levelRun)
+            throws AngioException {
         String baseUrl = normalizeBaseUrl(request.baseUrl());
         String effectivePath = sanitizePathParams(request.path());
         LoopbackGuard.check(baseUrl);
@@ -435,7 +509,6 @@ public final class PolyglotRepoService implements AutoCloseable {
         byte[] bodyBytes = (effectiveBody == null || effectiveBody.isEmpty())
                 ? null : effectiveBody.getBytes(StandardCharsets.UTF_8);
         Duration perLevel = Duration.ofSeconds(request.secondsPerLevel());
-        LoadGenerator generator = new LoadGenerator();
 
         List<StepUp.Level> rawLevels = new ArrayList<>();
         List<LevelSummary> summaries = new ArrayList<>();
@@ -446,26 +519,26 @@ public final class PolyglotRepoService implements AutoCloseable {
             int users = request.levels().get(i);
             int levelIdx = i;
             emitProgress(progressListener, new QuickCheckProgress(
-                    levelIdx + 1, totalLevels, users, 0, 0, 0, 0, 0, 0, 0, "running"));
+                    levelIdx + 1, totalLevels, users, 0, 0, 0, 0, 0, 0, 0, 0, 0, "running"));
 
             LoadGenerator.Spec spec = new LoadGenerator.Spec(
                     baseUrl, request.method(), effectivePath, bodyBytes, users, perLevel, Duration.ZERO);
-            LoadGenerator.Result res = generator.run(spec, snap -> {
+            LoadGenerator.Result res = levelRun.run(spec, snap -> {
                 double sec = Math.max(0.1, snap.elapsedMillis() / 1000.0);
                 emitProgress(progressListener, new QuickCheckProgress(
                         levelIdx + 1, totalLevels, snap.users(), snap.elapsedMillis(),
                         snap.requests(), snap.errors(), snap.rateLimited(),
-                        round2(snap.avgMs()), round2(snap.p95Ms()), round2(snap.requests() / sec), "running"));
+                        round2(snap.avgMs()), round2(snap.p50Ms()), round2(snap.p95Ms()), round2(snap.p99Ms()), round2(snap.requests() / sec), "running"));
             });
 
-            StepUp.Level level = new StepUp.Level(users, res, null);
+            StepUp.Level level = new StepUp.Level(users, res, levelRun.trace());
             rawLevels.add(level);
 
             LatencyStats lat = res.latency();
             double errPct = res.answered() == 0 ? 0.0 : (100.0 * res.errors() / res.answered());
             double p95Ms = lat.p95Nanos() / 1e6;
             double maxMs = lat.maxNanos() / 1e6;
-            double p99Ms = lat.count() < 100 ? maxMs : (p95Ms + (maxMs - p95Ms) * 0.65);
+            double p99Ms = lat.p99Nanos() / 1e6;
             summaries.add(new LevelSummary(
                     users,
                     res.requests(),
@@ -504,13 +577,13 @@ public final class PolyglotRepoService implements AutoCloseable {
         } else if (totalErrs > 0) {
             verdict = "DEGRADED";
         } else {
-            verdict = "HEALTHY";
+            verdict = HEALTHY;
         }
 
         emitProgress(progressListener, new QuickCheckProgress(
                 summaries.size(), totalLevels,
                 summaries.isEmpty() ? 0 : summaries.get(summaries.size() - 1).users(),
-                0, totalReqs, totalErrs, 0, 0, peakP95, peakRps, "done"));
+                0, totalReqs, totalErrs, 0, 0, 0, peakP95, 0, peakRps, "done"));
 
         return new QuickCheckResult(
                 baseUrl,

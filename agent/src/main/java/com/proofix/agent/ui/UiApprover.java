@@ -14,7 +14,7 @@ import java.util.concurrent.ExecutionException;
 
 /**
  * In page mode every approval comes only from the page's buttons: the question goes out as an
- * {@code approval} event (an id, its kind: test, experiment or proof, and the exact question text) and the
+ * {@code approval} event (an id, its kind: test, experiment, proof or install, and the exact question text) and the
  * chat waits until {@code /approve} answers it. The first answer counts; a second is ignored. Ending the
  * chat answers a waiting question with no. The terminal only says that an answer is awaited in the page.
  */
@@ -34,8 +34,9 @@ public final class UiApprover implements Approver {
     }
 
     static String kind(Ask ask) {
-        if (ask instanceof ExperimentProposal) return "experiment";
-        if (ask instanceof ProofProposal) return "proof";
+        if (ask instanceof ExperimentProposal || ask instanceof com.proofix.agent.polyglot.PoolTest.Proposal) return "experiment";
+        if (ask instanceof ProofProposal || ask instanceof com.proofix.agent.polyglot.RepoProof.Proposal) return "proof";
+        if (ask instanceof InstallProposal) return "install";
         return "test";
     }
 

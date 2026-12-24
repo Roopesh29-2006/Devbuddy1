@@ -15,6 +15,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
+import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
 /**
@@ -57,6 +58,8 @@ public final class GitCloneService {
             throw new IOException("Repository URL or local directory path is required.");
         }
         String source = rawSource.trim();
+        String refusal = refusal(source);
+        if (refusal != null) throw new IllegalArgumentException(refusal);
         long t0 = System.nanoTime();
 
         if (!isGitUrl(source)) {
@@ -76,7 +79,7 @@ public final class GitCloneService {
         Path targetDir = clonesRoot.resolve(slug + "-" + hash);
 
         emit(progressListener, "Cloning " + source + " ...");
-        List<String> primaryCmd = List.of("git", "clone", "--depth", "1", "--progress", source, targetDir.toString());
+        List<String> primaryCmd = List.of("git", "clone", "--depth", "1", "--progress", "--", source, targetDir.toString());
         ExecResult first = runGitClone(primaryCmd, progressListener);
 
         if (first.exitCode == 0) {
@@ -91,7 +94,7 @@ public final class GitCloneService {
             deleteQuietly(targetDir);
             List<String> retryCmd = List.of(
                     "git", "-c", "http.sslBackend=openssl",
-                    "clone", "--depth", "1", "--progress", source, targetDir.toString());
+                    "clone", "--depth", "1", "--progress", "--", source, targetDir.toString());
             ExecResult second = runGitClone(retryCmd, progressListener);
             if (second.exitCode == 0) {
                 emit(progressListener, "Clone complete via OpenSSL backend: " + targetDir.getFileName());
@@ -108,17 +111,36 @@ public final class GitCloneService {
         throw new IOException("Git clone failed (exit " + first.exitCode + "): " + summarizeError(first.output));
     }
 
+    static final String ONLY_HTTPS_OR_SSH = "Only https:// and SSH addresses (git@host:org/repo or ssh://) can be cloned: "
+            + "other kinds are not encrypted or can run or read things on this machine.";
+    static final String NO_CREDENTIALS = "The address holds a user name, password or token. Use the plain address and let git's "
+            + "own credential manager (or an SSH key) sign in, so nothing secret is shown or saved.";
+
+    private static final Pattern SCHEME = Pattern.compile("^([A-Za-z][A-Za-z0-9+.-]*)://.*", Pattern.DOTALL);
+    /** git's {@code helper::address} form, which runs a program. */
+    private static final Pattern HELPER = Pattern.compile("^[A-Za-z0-9][A-Za-z0-9+.-]*::.*", Pattern.DOTALL);
+    /** SCP-like SSH syntax: git@github.com:org/repo.git */
+    private static final Pattern SCP = Pattern.compile("^[a-zA-Z0-9_][a-zA-Z0-9._-]*@[a-zA-Z0-9][a-zA-Z0-9.-]*:.+$");
+
+    /** An address git may clone: https:// or SSH. Everything else is a folder, or refused by {@link #refusal}. */
     public static boolean isGitUrl(String source) {
         if (source == null) return false;
         String s = source.trim();
         String lower = s.toLowerCase(Locale.ROOT);
-        if (lower.startsWith("https://") || lower.startsWith("http://")
-                || lower.startsWith("ssh://") || lower.startsWith("git://")
-                || lower.startsWith("file://")) {
-            return true;
-        }
-        // SCP-like SSH syntax: git@github.com:org/repo.git
-        return s.matches("^[a-zA-Z0-9._-]+@[a-zA-Z0-9.-]+:.+$");
+        return lower.startsWith("https://") || lower.startsWith("ssh://") || SCP.matcher(s).matches();
+    }
+
+    /** [SEC] Why {@code source} must not be given to git, or null. Never repeats the address: it may hold a secret. */
+    public static String refusal(String source) {
+        String s = source == null ? "" : source.trim();
+        if (HELPER.matcher(s).matches()) return ONLY_HTTPS_OR_SSH;
+        if (!SCHEME.matcher(s).matches()) return null;
+        if (!isGitUrl(s)) return ONLY_HTTPS_OR_SSH;
+        String authority = s.substring(s.indexOf("://") + 3).split("[/?#\\\\]", 2)[0];
+        int at = authority.lastIndexOf('@');
+        if (at < 0) return null;
+        boolean https = s.toLowerCase(Locale.ROOT).startsWith("https://");
+        return https || authority.substring(0, at).contains(":") ? NO_CREDENTIALS : null; // ssh://git@host names a user only
     }
 
     public static boolean isSchannelSslFailure(String output) {
@@ -150,6 +172,7 @@ public final class GitCloneService {
         ProcessBuilder pb = new ProcessBuilder(command);
         pb.redirectErrorStream(true);
         pb.environment().put("GIT_TERMINAL_PROMPT", "0");
+        pb.environment().put("GIT_ALLOW_PROTOCOL", "https:ssh"); // a redirect or a rewritten address follows the same rule
         Process proc = pb.start();
 
         StringBuilder allOutput = new StringBuilder();

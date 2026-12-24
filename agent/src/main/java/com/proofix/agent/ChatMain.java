@@ -292,9 +292,12 @@ public final class ChatMain {
         Settings.Pool pool = null;
         Thread hook = null;
         if (appWords != null) {
+            com.proofix.agent.ui.UiEvents toPage = events;
+            java.util.Map<String, String> appEnv = new com.proofix.agent.polyglot.Tracers(e.paths()).traced(appWords, e.app().environment().get(),
+                    page == null ? new ConsoleApprover(e.in(), out) : page.approver(), line -> notice(chat, out, toPage, line));
             app = new AppController(new AppController.Config(appWords, options.baseUrl().replaceAll("/+$", "")
                     + options.app().readyPath(), options.app().readyLog(), Duration.ofSeconds(options.app().readyTimeoutS()),
-                    e.paths().root().resolve("apps").resolve(chat.id() + "-app.log"), options.app().need2xx()), e.app().environment().get(),
+                    e.paths().root().resolve("apps").resolve(chat.id() + "-app.log"), options.app().need2xx()), appEnv,
                     e.app().launcher(), e.clock(), e.sleeper(), out);
             AppController owned = app;
             hook = new Thread(owned::shutdown, "devbuddy-stop-app");
@@ -457,9 +460,12 @@ public final class ChatMain {
         Target target = new Target();
         if (options.targetP95Ms() != null) target.set(options.targetP95Ms(), Target.Source.OPTION);
         out.println("DevBuddy proof " + chat.id() + " (map " + options.graph().getFileName() + ", no AI model)");
+        // --prove asks nothing, so it installs nothing: tracing only when the packages are already there
+        java.util.Map<String, String> appEnv = new com.proofix.agent.polyglot.Tracers(e.paths()).traced(appWords, e.app().environment().get(),
+                null, out::println);
         AppController app = new AppController(new AppController.Config(appWords, options.baseUrl().replaceAll("/+$", "")
                 + options.app().readyPath(), options.app().readyLog(), Duration.ofSeconds(options.app().readyTimeoutS()),
-                e.paths().root().resolve("apps").resolve(chat.id() + "-app.log"), options.app().need2xx()), e.app().environment().get(),
+                e.paths().root().resolve("apps").resolve(chat.id() + "-app.log"), options.app().need2xx()), appEnv,
                 e.app().launcher(), e.clock(), e.sleeper(), out);
         Thread hook = new Thread(app::shutdown, "devbuddy-stop-app");
         e.app().addHook().accept(hook);

@@ -1,0 +1,172 @@
+"""Where the app's database calls come from, which of them are the same query, and how long requests wait for a
+connection. Used by sitecustomize.py for traced requests only.
+
+Written: a file inside the app's folder, a line, a function, and a fingerprint of the query. The fingerprint has a
+random key that is never saved, so nobody can turn it back into a query. Never written: SQL text or values.
+"""
+import functools
+import hashlib
+import os
+import re
+import sys
+import time
+
+KEY = os.urandom(16)
+DEPTH = 250  # frames looked at for one call
+PACKAGES = {"site-packages", "dist-packages", "node_modules", ".venv", "venv", ".tox"}
+TEMPLATES = ("django.template", "jinja2")
+files = {}
+
+_COMMENT = re.compile(r"/\*.*?\*/|--[^\n]*", re.S)
+_TEXT = re.compile(r"'(?:[^'\\]|\\.|'')*'")
+_NUMBER = re.compile(r"(?<![\w$%:])-?\d+(?:\.\d+)?\b")
+_LIST = re.compile(r"\(\s*(?:\?|%s|%\(\w+\)s|\$\d+|:\w+)(?:\s*,\s*(?:\?|%s|%\(\w+\)s|\$\d+|:\w+))*\s*\)")
+
+
+_QUOTE = re.compile(r"SELECT QUOTE\(\?\)(?:, QUOTE\(\?\))*")
+
+
+def debug_only(sql):
+    """With DEBUG on and SQLite, Django sends this once more for every query with values, to write the query to its
+    debug log. The app didn't ask for it and it doesn't happen in production, so it isn't one of the app's calls."""
+    return _QUOTE.fullmatch(str(sql).strip()) is not None
+
+
+@functools.lru_cache(maxsize=1000)  # in the app's memory only
+def fingerprint(sql):
+    """The same for two calls that differ only in their values."""
+    sql = _TEXT.sub("?", str(sql))  # first: a value may look like a comment
+    sql = _NUMBER.sub("?", _COMMENT.sub(" ", sql))
+    sql = _LIST.sub("(?)", sql)
+    return hashlib.blake2b(" ".join(sql.split()).encode("utf-8", "replace"), digest_size=8, key=KEY).hexdigest()
+
+
+def app_root(start):
+    """The repository the app was started in; its start folder when there is none."""
+    start = os.path.abspath(start)
+    at = start
+    while True:
+        if os.path.exists(os.path.join(at, ".git")):
+            return at
+        up = os.path.dirname(at)
+        if up == at:
+            return start
+        at = up
+
+
+ROOT = app_root(os.getcwd())
+
+
+def own(filename):
+    """The file's place in the app's folder; None for packages, Python itself and code without a file."""
+    if filename in files:
+        return files[filename]
+    found = None
+    if filename.endswith((".py", ".pyw")):
+        path = os.path.abspath(filename)
+        try:
+            inside = os.path.relpath(path, ROOT)
+        except ValueError:  # another drive
+            inside = ".."
+        parts = inside.replace("\\", "/").split("/")
+        environment = os.path.normcase(os.path.abspath(sys.prefix)) + os.sep
+        if parts[0] != ".." and not PACKAGES.intersection(parts) and not os.path.normcase(path).startswith(environment):
+            found = "/".join(parts)
+    if len(files) < 20000:
+        files[filename] = found
+    return found
+
+
+def name(frame):
+    """The function of a frame; a comprehension or a lambda counts as the function around it."""
+    code = frame.f_code
+    full = getattr(code, "co_qualname", None)
+    if full is None:  # before Python 3.11
+        back = frame.f_back
+        if code.co_name.startswith("<") and code.co_name != "<module>" and back is not None and back.f_code.co_filename == code.co_filename:
+            return name(back)
+        return code.co_name
+    parts = full.split(".<locals>.")  # "make_app.<locals>.page" -> "page"; "Basket.total" stays
+    while len(parts) > 1 and parts[-1].startswith("<"):
+        parts.pop()
+    return parts[-1]
+
+
+def places(frame):
+    """(the nearest line of the app's own code, the own function that called it, whether a template made the call)."""
+    first = caller = None
+    template = False
+    for _ in range(DEPTH):
+        if frame is None:
+            break
+        file = own(frame.f_code.co_filename)
+        if file is not None:
+            place = (file, frame.f_lineno, name(frame))
+            if first is None:
+                first = place
+            elif (place[0], place[2]) != (first[0], first[2]):
+                caller = place
+                break
+        elif first is None and str(frame.f_globals.get("__name__", "")).startswith(TEMPLATES):
+            template = True
+        frame = frame.f_back
+    return first, caller, template
+
+
+def place_text(place):
+    return "%s|%d|%s" % place
+
+
+def mark(span):
+    """Called when a span starts, in the thread and on the line that makes the call."""
+    first, caller, template = places(sys._getframe(2))
+    if first is None:
+        return
+    span.set_attribute("devbuddy.site", place_text(first))
+    if caller is not None:
+        span.set_attribute("devbuddy.caller", place_text(caller))
+    if template:
+        span.set_attribute("devbuddy.template", "yes")
+
+
+def waited(nanos, size):
+    """Adds to the wait of the request that runs now; 0 says: this pool's waits are measured."""
+    from opentelemetry import trace
+    span = trace.get_current_span()
+    if span.is_recording():
+        before = int((getattr(span, "attributes", None) or {}).get("devbuddy.pool.ns", 0))
+        span.set_attribute("devbuddy.pool.ns", before + nanos)
+        if size:
+            span.set_attribute("devbuddy.pool.size", int(size))
+
+
+def timed(original, waits, size):
+    def call(self, *args, **kwargs):
+        if not waits(args, kwargs):
+            waited(0, size(self))
+            return original(self, *args, **kwargs)
+        begun = time.perf_counter_ns()
+        try:
+            return original(self, *args, **kwargs)
+        finally:
+            waited(time.perf_counter_ns() - begun, size(self))
+    return call
+
+
+def sqlalchemy_pool(module):
+    """SQLAlchemy's pool blocks in its queue only when every connection is in use."""
+    module.Queue.get = timed(module.Queue.get, lambda args, kwargs: args[0] if args else kwargs.get("block", True),
+                             lambda queue: getattr(queue, "maxsize", 0))
+
+
+def psycopg_pool(module):
+    """psycopg's pool (Django's own pool option) waits in WaitingClient when no connection is free."""
+    module.WaitingClient.wait = timed(module.WaitingClient.wait, lambda args, kwargs: True, lambda client: 0)
+    module.ConnectionPool.getconn = noted(module.ConnectionPool.getconn)
+
+
+def noted(original):
+    def getconn(self, *args, **kwargs):
+        waited(0, getattr(self, "max_size", 0))
+        return original(self, *args, **kwargs)
+    return getconn

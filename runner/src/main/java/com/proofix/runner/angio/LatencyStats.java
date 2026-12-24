@@ -6,15 +6,15 @@ import java.util.Arrays;
  * Latency summary of a set of requests, in nanoseconds. Percentiles are nearest-rank: the
  * smallest value with at least p% of the values at or below it. All zero for no requests.
  */
-public record LatencyStats(long count, long avgNanos, long p50Nanos, long p95Nanos, long maxNanos) {
+public record LatencyStats(long count, long avgNanos, long p50Nanos, long p95Nanos, long p99Nanos, long maxNanos) {
 
     public static LatencyStats of(long[] nanos) {
-        if (nanos.length == 0) return new LatencyStats(0, 0, 0, 0, 0);
+        if (nanos.length == 0) return new LatencyStats(0, 0, 0, 0, 0, 0);
         long[] sorted = nanos.clone();
         Arrays.sort(sorted);
         long sum = 0;
         for (long v : sorted) sum += v;
-        return new LatencyStats(sorted.length, sum / sorted.length, rank(sorted, 50), rank(sorted, 95),
+        return new LatencyStats(sorted.length, sum / sorted.length, rank(sorted, 50), rank(sorted, 95), rank(sorted, 99),
                 sorted[sorted.length - 1]);
     }
 

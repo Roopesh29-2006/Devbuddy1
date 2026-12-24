@@ -12,7 +12,9 @@ import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -85,18 +87,21 @@ class SignalsTest {
             rec.enable("jdk.GarbageCollection");
             rec.enable("jdk.CPULoad").withPeriod(Duration.ofMillis(100));
             rec.start();
+            CountDownLatch held = new CountDownLatch(1);
             Thread holder = Thread.ofPlatform().start(() -> {
                 synchronized (LOCK) {
+                    held.countDown();
                     try {
                         Thread.sleep(150);
                     } catch (InterruptedException ignored) {
                     }
                 }
             });
-            Thread.sleep(20);
+            assertTrue(held.await(30, TimeUnit.SECONDS), "the other thread has the lock");
             synchronized (LOCK) {
-                holder.join();
+                // Only the wait to get in counts. Joining the holder in here could wait forever.
             }
+            holder.join();
             System.gc();
             Thread.sleep(300);
             rec.stop();

@@ -100,8 +100,8 @@ public final class TelemetryCollector implements AutoCloseable {
                     double rps = elapsed > 0 ? reqs / elapsed : liveRps;
                     double avg = numDouble(ev.get("avgMs"), liveAvgMs);
                     double p95 = numDouble(ev.get("p95Ms"), liveP95Ms);
-                    double p50 = avg > 0 ? avg * 0.85 : 0;
-                    double p99 = p95 > 0 ? p95 * 1.25 : 0;
+                    double p50 = numDouble(ev.get("p50Ms"), 0); // measured, or 0: never worked out from the average
+                    double p99 = numDouble(ev.get("p99Ms"), 0);
                     double errPct = reqs > 0 ? (errs * 100.0) / reqs : 0.0;
                     updateLiveLoad(page, users, rps, avg, p50, p95, p99, errPct, reqs, errs, "running");
                 }
@@ -114,8 +114,8 @@ public final class TelemetryCollector implements AutoCloseable {
                 double rps = secs > 0 ? reqs / secs : 0;
                 double avg = numDouble(ev.get("avgMs"), 0);
                 double p95 = numDouble(ev.get("p95Ms"), 0);
-                double p50 = numDouble(ev.get("p50Ms"), avg * 0.85);
-                double p99 = numDouble(ev.get("p99Ms"), p95 * 1.25);
+                double p50 = numDouble(ev.get("p50Ms"), 0);
+                double p99 = numDouble(ev.get("p99Ms"), 0);
                 double errPct = reqs > 0 ? (errs * 100.0) / reqs : 0.0;
                 updateLiveLoad(page, users, rps, avg, p50, p95, p99, errPct, reqs, errs, "level-complete");
                 recordLevelPoint(new LevelPoint(users, rps, p50, p95, p99, errPct));

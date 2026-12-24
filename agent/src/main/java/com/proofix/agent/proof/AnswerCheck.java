@@ -24,6 +24,8 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Does the page still answer the same way? Before a copy's load test, DevBuddy sends the page's request
@@ -65,11 +67,13 @@ public final class AnswerCheck {
 
     /**
      * What the page answered: status classes ("2xx"), field names, whether every answer was JSON, failures, the
-     * stable value fingerprints per field path, the array lengths per array path, and the volatile paths.
+     * stable value fingerprints per field path, the array lengths per array path, the volatile paths, and for lines of a
+     * page that show a time or a date a hash of the line without it ({@link #clockOnly}).
      */
     public record Answers(TreeSet<String> statuses, TreeSet<String> fields, boolean json, int failed,
-                          Map<String, Fingerprint> values, Map<String, String> lengths, TreeSet<String> volatileFields) {
+                          Map<String, Fingerprint> values, Map<String, String> lengths, TreeSet<String> volatileFields, Map<String, String> clocks) {
         public Answers {
+            clocks = Map.copyOf(clocks);
             values = Map.copyOf(values);
             lengths = Map.copyOf(lengths);
         }
@@ -77,6 +81,26 @@ public final class AnswerCheck {
         /** Without a value fingerprint (older callers and tests): only status and field names are compared. */
         public Answers(TreeSet<String> statuses, TreeSet<String> fields, boolean json, int failed) {
             this(statuses, fields, json, failed, Map.of(), Map.of(), new TreeSet<>());
+        }
+
+        public Answers(TreeSet<String> statuses, TreeSet<String> fields, boolean json, int failed, Map<String, Fingerprint> values,
+                       Map<String, String> lengths, TreeSet<String> volatileFields) {
+            this(statuses, fields, json, failed, values, lengths, volatileFields, Map.of());
+        }
+
+        /** The same answers with {@code paths} not compared. */
+        public Answers without(Set<String> paths) {
+            if (paths.isEmpty()) return this;
+            Map<String, Fingerprint> kept = new TreeMap<>(values);
+            kept.keySet().removeAll(paths);
+            TreeSet<String> vol = new TreeSet<>(volatileFields);
+            vol.addAll(paths);
+            return new Answers(statuses, fields, json, failed, kept, lengths, vol, clocks);
+        }
+
+        /** False when only the status and field names could be compared: every value differed between two answers of the same code. */
+        public boolean comparable() {
+            return !values.isEmpty() || json && !lengths.isEmpty();
         }
 
         public Map<String, Object> toJson() {
@@ -201,6 +225,7 @@ public final class AnswerCheck {
                     shapes.add(shape(tree));
                 } catch (IOException notJson) {
                     json = false;
+                    shapes.add(textShape(bytes));
                 }
             } catch (IOException e) {
                 failed++;
@@ -216,7 +241,72 @@ public final class AnswerCheck {
     }
 
     /** The values and array lengths of one answer, per path, as hashes in document order. */
-    record Shape(Map<String, List<String>> leaves, Map<String, List<Integer>> lengths) {}
+    record Shape(Map<String, List<String>> leaves, Map<String, List<Integer>> lengths, Map<String, String> clocks) {
+        Shape(Map<String, List<String>> leaves, Map<String, List<Integer>> lengths) {
+            this(leaves, lengths, Map.of());
+        }
+    }
+
+    private static final String MONTH = "(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\\.?";
+    /** A time of day, a date, or "3 minutes ago". */
+    private static final Pattern CLOCK = Pattern.compile("(?i)\\b\\d{1,2}:\\d{2}(?::\\d{2}(?:\\.\\d+)?)?(?:\\s*[ap]\\.?m\\b\\.?)?"
+            + "|\\b\\d{4}-\\d{2}-\\d{2}(?:T\\d{2}:\\d{2}(?::\\d{2}(?:\\.\\d+)?)?)?|\\b\\d{1,2}[/.]\\d{1,2}[/.]\\d{4}\\b"
+            + "|\\b\\d{1,2}(?:st|nd|rd|th)?\\s+" + MONTH + "\\s+\\d{4}\\b|\\b" + MONTH + "\\s+\\d{1,2}(?:st|nd|rd|th)?,?\\s+\\d{4}\\b"
+            + "|\\b\\d+\\s+(?:second|minute|hour|day)s?\\s+ago\\b");
+
+    /**
+     * The lines of a page that differ between {@code a} and {@code b} only in a time or a date. That alone doesn't make a
+     * line a clock: a fix can show a wrong date. It is one when two runs of the same code, one after the other, differ so.
+     */
+    public static Set<String> clockOnly(Answers a, Answers b) {
+        TreeSet<String> out = new TreeSet<>();
+        a.values().forEach((p, v) -> {
+            Fingerprint w = b.values().get(p);
+            String clock = a.clocks().get(p);
+            if (w != null && !w.equals(v) && clock != null && clock.equals(b.clocks().get(p))) out.add(p);
+        });
+        return out;
+    }
+
+    static final int MAX_LINES = 20_000;
+
+    /** A tag or a script setting that holds a security token. Such a token is new for every visit and says nothing about the page. */
+    private static final String TOKEN_NAME = "(?:csrfmiddlewaretoken|csrf[_-]?token|x-csrf-?token|_csrf(?:_token)?|authenticity_token|_token|__RequestVerificationToken)";
+    private static final Pattern TOKEN_TAG = Pattern.compile("(?i)<(?:input|meta)\\b[^>]*\\b(?:name|id)\\s*=\\s*([\"']?)" + TOKEN_NAME + "\\1(?=[\\s/>])[^>]*>");
+    private static final Pattern TOKEN_VALUE = Pattern.compile("(?i)(\\b(?:value|content)\\s*=\\s*)(?:\"[^\"]+\"|'[^']+')");
+    private static final Pattern TOKEN_SETTING = Pattern.compile("(?i)([\"']" + TOKEN_NAME + "[\"']\\s*[:,]\\s*)(?:\"[^\"]+\"|'[^']+')");
+    private static final Pattern NONCE = Pattern.compile("(?i)(<(?:script|style|link)\\b[^>]*\\bnonce\\s*=\\s*)(?:\"[^\"]+\"|'[^']+')");
+
+    /** The page with every known security token replaced by the same word; an empty token stays empty, so losing it is a change. */
+    public static String withoutTokens(String page) {
+        String s = TOKEN_TAG.matcher(page).replaceAll(m -> Matcher.quoteReplacement(TOKEN_VALUE.matcher(m.group()).replaceAll("$1\"token\"")));
+        return NONCE.matcher(TOKEN_SETTING.matcher(s).replaceAll("$1\"token\"")).replaceAll("$1\"token\"");
+    }
+
+    /**
+     * An answer that is not JSON (an HTML page), line by line: a line that differs between two answers of the same code
+     * (a time) is volatile, the others are compared. Known security tokens are taken out first.
+     */
+    static Shape textShape(byte[] bytes) {
+        Map<String, List<String>> leaves = new TreeMap<>();
+        for (byte b : bytes) {
+            if (b != 0) continue;
+            leaves.put("content", List.of(sha(HexFormat.of().formatHex(bytes)))); // a picture or another file
+            return new Shape(leaves, Map.of());
+        }
+        String[] lines = withoutTokens(new String(bytes, StandardCharsets.UTF_8)).split("\\R", -1);
+        Map<String, String> clocks = new TreeMap<>();
+        for (int i = 0; i < Math.min(lines.length, MAX_LINES); i++) {
+            String line = lines[i].strip();
+            leaves.put("text line " + (i + 1), List.of(sha(line)));
+            String timeless = CLOCK.matcher(line).replaceAll("(time)");
+            if (!timeless.equals(line)) clocks.put("text line " + (i + 1), sha(timeless));
+        }
+        if (lines.length > MAX_LINES) {
+            leaves.put("text after line " + MAX_LINES, List.of(sha(String.join("\n", java.util.Arrays.asList(lines).subList(MAX_LINES, lines.length)))));
+        }
+        return new Shape(leaves, Map.of("text lines", List.of(lines.length)), clocks);
+    }
 
     static Shape shape(JsonNode tree) {
         Map<String, List<String>> leaves = new TreeMap<>();
@@ -292,7 +382,9 @@ public final class AnswerCheck {
                 else vol.add(p + " (length)");
             }
         }
-        return new Answers(statuses, fields, json, failed, values, lengths, vol);
+        Map<String, String> clocks = new TreeMap<>();
+        for (String p : values.keySet()) if (!shapes.isEmpty() && shapes.get(0).clocks().containsKey(p)) clocks.put(p, shapes.get(0).clocks().get(p));
+        return new Answers(statuses, fields, json, failed, values, lengths, vol, clocks);
     }
 
     private static Fingerprint fingerprint(List<String> hashes) {

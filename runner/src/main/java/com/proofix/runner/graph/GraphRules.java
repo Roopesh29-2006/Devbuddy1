@@ -42,7 +42,7 @@ public final class GraphRules {
     public static final String RULE_POOL_DEFAULT = "hikaricp-library-default";
 
     /** Service kinds that are Datastore nodes; every other kind is an ExternalService node. */
-    public static final Set<String> DATASTORE_KINDS = Set.of("POSTGRESQL", "MYSQL", "MARIADB", "H2", "MONGODB", "REDIS");
+    public static final Set<String> DATASTORE_KINDS = Set.of("POSTGRESQL", "MYSQL", "MARIADB", "H2", "MONGODB", "REDIS", "SQLITE");
 
     /**
      * A library receiver rule: a type whose simple name is in {@code simpleNames} (and, when its fully

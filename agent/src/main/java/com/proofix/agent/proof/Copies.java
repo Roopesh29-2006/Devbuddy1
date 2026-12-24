@@ -3,6 +3,8 @@ package com.proofix.agent.proof;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
+import java.util.ArrayList;
 
 /**
  * The two safe copies of a proof: git worktrees of the person's repository, created detached at
@@ -39,12 +41,25 @@ public final class Copies implements AutoCloseable {
         }
     }
 
+    /** The changed and new files; a new folder that is a Python environment (.venv) is no change of the app's code. */
+    public static List<String> changed(Git git, Path top) throws Git.GitException {
+        List<String> out = new ArrayList<>();
+        for (String line : git.status().split("\\R")) {
+            if (line.isBlank() || line.length() < 4) continue;
+            String name = line.substring(3).strip();
+            boolean environment = line.startsWith("??") && name.endsWith("/") && !name.startsWith("\"")
+                    && Files.isRegularFile(top.resolve(name).resolve("pyvenv.cfg"));
+            if (!environment) out.add(name);
+        }
+        return out;
+    }
+
     /** The checks before anything is created. */
     public static Plan check(Git git, Path folder, String ref) throws Refused, Git.GitException {
         if (!Git.safeRef(ref)) throw new Refused("\"" + ref + "\" does not look like a branch or commit name.");
         Path top = git.toplevel();
         if (top == null) throw new Refused(NOT_A_REPO);
-        if (!git.status().isBlank()) throw new Refused(DIRTY);
+        if (!changed(git, top).isEmpty()) throw new Refused(DIRTY);
         String after = git.commit(ref);
         if (after == null) throw new Refused("DevBuddy cannot find the branch or commit \"" + ref + "\" in your repository.");
         String before = git.commit("HEAD");

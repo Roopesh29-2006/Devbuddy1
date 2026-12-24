@@ -271,10 +271,11 @@ public final class RateLoadGenerator {
         }, 1000, 1000, TimeUnit.MILLISECONDS);
 
         int sentUpTo = 0;
-        try (ExecutorService pool = Executors.newVirtualThreadPerTaskExecutor();
-             HttpClient client = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1)
-                     .followRedirects(HttpClient.Redirect.NEVER).proxy(HttpClient.Builder.NO_PROXY)
-                     .connectTimeout(Duration.ofSeconds(5)).executor(pool).build()) {
+        ExecutorService pool = Executors.newVirtualThreadPerTaskExecutor();
+        HttpClient client = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1)
+                .followRedirects(HttpClient.Redirect.NEVER).proxy(HttpClient.Builder.NO_PROXY)
+                .connectTimeout(Duration.ofSeconds(5)).executor(pool).build();
+        try (BoundedClose closing = new BoundedClose(client, pool)) {
             ExecutorService senders = Executors.newVirtualThreadPerTaskExecutor();
             for (int i = 0; i < scheduled && !stop.get(); i++) {
                 long intended = t0 + i * intervalNanos;

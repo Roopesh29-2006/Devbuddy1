@@ -32,6 +32,7 @@ const DBRepo = (() => {
   function applyAnalysis(analysis) {
     if (!analysis) return;
     currentAnalysis = analysis;
+    document.dispatchEvent(new CustomEvent("devbuddy-repo", { detail: analysis })); // "Test a fix" in chat.js
     const lang = $("repo-lang");
     const fw = $("repo-framework");
     if (lang) {
@@ -48,6 +49,14 @@ const DBRepo = (() => {
     if (analysis.startCommandDisplay && $("repo-cmd")) {
       $("repo-cmd").value = analysis.startCommandDisplay;
     }
+    if ($("repo-test-cmd")) $("repo-test-cmd").value = analysis.testCommand || "";
+    if ($("repo-count-rows")) $("repo-count-rows").checked = false;
+    fillPages(analysis);
+  }
+
+  /** The page list alone: what the person typed in the other fields stays. */
+  function fillPages(analysis) {
+    currentAnalysis = analysis;
     const sel = $("repo-endpoint");
     const eps = analysis.endpoints || [];
     if (sel) {
@@ -88,6 +97,15 @@ const DBRepo = (() => {
     if (ask) ask.placeholder = "Ask about " + selected + ", e.g. Test with 100 users";
   }
 
+  /** Pages that change data are tested only when named here and the test database is confirmed. */
+  function writeConsent() {
+    const names = ($("repo-allow-write") && $("repo-allow-write").value) || "";
+    return {
+      allowWrite: names.split(",").map(s => s.trim()).filter(s => s.length > 0),
+      testDatabase: !!($("repo-test-db") && $("repo-test-db").checked),
+    };
+  }
+
   function getContext() {
     const baseUrl = ($("repo-base-url") && $("repo-base-url").value.trim()) || "";
     const epVal = ($("repo-endpoint") && $("repo-endpoint").value) || "GET /";
@@ -101,6 +119,7 @@ const DBRepo = (() => {
       path: path,
       levels: parseLevelsInput(),
       targetP95Ms: targetP95Ms,
+      ...writeConsent(),
     };
   }
 
@@ -137,7 +156,7 @@ const DBRepo = (() => {
         const epCount = (a.endpoints || []).length;
         setStatus((h.cloned ? "Cloned " : "Opened ") + (a.repoName || h.name || "repo")
           + " (" + (a.primaryLanguage || "unknown") + " / " + (a.primaryFramework || "generic")
-          + ", " + epCount + " endpoints)", "good");
+          + ", " + epCount + " endpoints)" + (a.summary ? ". " + a.summary : ""), "good");
       } else {
         setStatus((r.json && r.json.why) || "Failed to clone or scan repository.", "bad");
       }
@@ -163,10 +182,12 @@ const DBRepo = (() => {
         baseUrl: baseUrl,
         command: command,
         healthPath: healthPath,
+        testCommand: ($("repo-test-cmd") && $("repo-test-cmd").value.trim()) || "",
+        countRows: !!($("repo-count-rows") && $("repo-count-rows").checked),
       });
       if (r.status >= 200 && r.status < 300 && r.json && r.json.app) {
         applyApp(r.json.app);
-        setStatus(r.json.app.message || (attachOnly ? "Attached." : "App started."), r.json.app.ready ? "good" : "bad");
+        setStatus((r.json.why || "").split("\n")[0] || r.json.app.message || (attachOnly ? "Attached." : "App started."), r.json.app.ready ? "good" : "bad");
       } else {
         setStatus((r.json && r.json.why) || "Could not start/attach app.", "bad");
       }
@@ -184,6 +205,10 @@ const DBRepo = (() => {
     setControls();
     try {
       const r = await DB.post("/repo/stop", {});
+      if (r.json && r.json.why) {
+        setStatus(r.json.why, "bad");
+        return;
+      }
       applyApp(null);
       setStatus((r.json && r.json.stopped) ? "App stopped." : "No managed app was running.", "");
     } finally {
@@ -226,6 +251,7 @@ const DBRepo = (() => {
         path: path,
         targetP95Ms: targetP95Ms,
         levels: levels,
+        ...writeConsent(),
       });
       if (r.status === 202 || (r.status === 200 && r.json && r.json.accepted)) {
         setStatus("Quick Check running on " + method + " " + path + " (watch live telemetry)...", "good");
@@ -244,7 +270,7 @@ const DBRepo = (() => {
   function badgeClass(status) {
     if (status === "PASS") return "pass";
     if (status === "DEGRADED") return "degraded";
-    if (status === "SCHEMA" || status === "AUTH" || status === "NOT_FOUND") return "auth";
+    if (status === "SCHEMA" || status === "AUTH" || status === "NOT_FOUND" || status === "SKIPPED") return "auth";
     return "err";
   }
 
@@ -280,7 +306,9 @@ const DBRepo = (() => {
       const badge = document.createElement("span");
       badge.className = "sweep-badge " + badgeClass(r.status);
       badge.textContent = r.status || "ERROR";
+      if (r.note) badge.title = r.note;
       tdSt.appendChild(badge);
+      if (r.status === "SKIPPED") tdSt.appendChild(document.createTextNode(" would change data"));
       tr.appendChild(tdSt);
 
       const tdHttp = document.createElement("td");
@@ -291,7 +319,7 @@ const DBRepo = (() => {
       const tdMs = document.createElement("td");
       tdMs.className = "mono";
       const msVal = typeof r.p95Ms === "number" ? r.p95Ms : r.probeMs;
-      tdMs.textContent = (typeof msVal === "number" ? msVal.toFixed(1) + " ms" : "-") + (r.loadTested ? " (load)" : "");
+      tdMs.textContent = (typeof msVal === "number" && r.status !== "SKIPPED" && !r.login ? msVal.toFixed(1) + " ms" : "-") + (r.loadTested ? " (load)" : "");
       tr.appendChild(tdMs);
 
       const tdRps = document.createElement("td");
@@ -301,7 +329,7 @@ const DBRepo = (() => {
 
       const tdErr = document.createElement("td");
       tdErr.className = "mono";
-      tdErr.textContent = typeof r.errorRatePct === "number" ? r.errorRatePct.toFixed(1) + "%" : "-";
+      tdErr.textContent = typeof r.errorRatePct === "number" && r.status !== "SKIPPED" && !r.login ? r.errorRatePct.toFixed(1) + "%" : "-";
       tr.appendChild(tdErr);
 
       tbody.appendChild(tr);
@@ -328,6 +356,7 @@ const DBRepo = (() => {
         baseUrl: baseUrl,
         targetP95Ms: targetP95Ms,
         levels: levels,
+        ...writeConsent(),
       });
       if (r.status === 202 || (r.status === 200 && r.json && r.json.accepted)) {
         setStatus("Sweeping " + (r.json.total || 0) + " endpoints...", "good");
@@ -351,6 +380,10 @@ const DBRepo = (() => {
     if (e.analysis) applyAnalysis(e.analysis);
   });
 
+  DB.on("repo_pages", e => {
+    if (e.analysis) fillPages(e.analysis);
+  });
+
   DB.on("repo_app", e => {
     applyApp(e.app || null);
   });
@@ -361,7 +394,9 @@ const DBRepo = (() => {
     if (e.error) {
       setStatus("Quick Check failed: " + e.error, "bad");
     } else {
-      setStatus("Quick Check done: " + (e.verdict || "complete") + " (peak " + Math.round(e.peakRps || 0) + " req/s)", "good");
+      const verdict = e.verdict || "complete";
+      const tone = verdict === "HEALTHY" ? "good" : verdict.startsWith("FAST ENOUGH") ? "" : "bad";
+      setStatus("Quick Check done: " + verdict + " (peak " + Math.round(e.peakRps || 0) + " req/s)", tone);
     }
   });
 
@@ -392,9 +427,9 @@ const DBRepo = (() => {
     const note = $("sweep-note");
     const schemaPart = (e.schemaRequired || 0) > 0 ? ", " + e.schemaRequired + " SCHEMA" : "";
     const summary = "Done: " + (e.passed || 0) + " PASS, " + (e.degraded || 0) + " DEGRADED"
-      + schemaPart + ", " + (e.authRequired || 0) + " AUTH, " + (e.errors || 0) + " ERROR";
-    if (note) note.textContent = summary;
-    setStatus("All Endpoints Sweep -> " + summary, (e.errors || 0) > 0 || (e.degraded || 0) > 0 ? "bad" : "good");
+      + schemaPart + ", " + (e.authRequired || 0) + " AUTH, " + (e.skipped || 0) + " SKIPPED (would change data), " + (e.errors || 0) + " ERROR";
+    if (note) note.textContent = (e.loginNote ? e.loginNote + " " : "") + summary;
+    setStatus(e.loginNote || "All Endpoints Sweep -> " + summary, (e.errors || 0) > 0 || (e.degraded || 0) > 0 ? "bad" : "good");
   });
 
   DB.on("config", e => {
@@ -442,5 +477,16 @@ const DBRepo = (() => {
     loadInitialState();
   });
 
-  return { getAnalysis: () => currentAnalysis, getContext: getContext };
+  /** The opened repo's proof request, or null when "Test a fix" is about the chat's own app. */
+  function getProof() {
+    if (!currentAnalysis || currentAnalysis.primaryLanguage === "java") return null;
+    const c = getContext();
+    return {
+      baseUrl: c.baseUrl, method: c.method, path: c.path, levels: c.levels, targetP95Ms: c.targetP95Ms,
+      command: ($("repo-cmd") && $("repo-cmd").value.trim()) || "",
+      testCommand: ($("repo-test-cmd") && $("repo-test-cmd").value.trim()) || "",
+    };
+  }
+
+  return { getAnalysis: () => currentAnalysis, getContext: getContext, getProof: getProof };
 })();

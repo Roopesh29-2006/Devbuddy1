@@ -379,7 +379,9 @@ java -jar runner\target\devbuddy-runner.jar angio verify-agent [<agent.jar>]
      `stepup-summary.json` gets `mapped: false` and a fixed `mapReason`.
   5. Writes `stepup-summary.json` next to the level folders and prints the result.
   - **Breaking point rule** (printed with the reason): the first level where the slowest 5% (p95)
-    is more than 2x the first level's p95, or where errors are at least 1% of requests. Errors on
+    is more than 2x the first level's p95 and at least 50 ms above it, or where errors are at least
+    1% of requests. A smaller rise on a fast page is noted as "Got slower ... but still fast: not a
+    breaking point" (from 10 ms up). The rate test uses the same rule (`Slowdown`). Errors on
     the first level count too. A level where no request finished is a breaking point. If no
     level matches: "No breaking point found up to N users."
   - **Early stop:** when a level hits the 1,000,000-request cap, more than 20% of its requests
@@ -718,3 +720,17 @@ The file is deterministic: fixed key order, 2-space indent, LF line endings, UTF
 `server.stop(0)`); it failed once on 2026-11-27 and passed when re-run. Not fixed yet.
 
 `runner/mvnw test`. Fixtures live in `src/test/resources/fixtures/`. Names that the repository's `.gitignore` hides are stored as `__node_modules` and `__target` and renamed when a fixture is loaded. No `.env` is committed: tests write one containing a random canary and check that it never appears in output. Likewise `quickcart-config` (in `application.yml`), `quickcart-endpoints` (in the deliberately broken `Broken.java`) and `quickcart-graph` (in `PaymentService.java`) commit only the placeholder `__CANARY__`, which the tests replace with a random value before scanning. The `quickcart-graph` canary test runs the runner as a separate process and checks the graph file's bytes, its properties, facts.json, stdout and stderr. `graph-cases` covers an interface with two implementations, overloads, a `var` receiver and a call cycle. The real-symlink tests are skipped (and reported as skipped) on Windows machines that can't create symlinks. Junction tests cover the same code paths there.
+
+## Tests that sometimes fail on timing
+
+Two tests send real load to a stub that answers almost at once, so a short delay on the machine can look like a
+breaking point:
+
+- runner: `RateStepUpTest.stopsWhenTheTargetRateWasMeasured`
+- agent: `ConfigChatTest.theModelRunsTheRateTestAfterTheYes`
+
+Checked on 2026-12-23, one Windows laptop. Both failed in the first full run (both suites at the same time) and in the
+first rerun. After that, one at a time: at 193d1a7 (before the request timer change in a134e81) they passed 6 of 6 and
+3 of 3; at d0ae140 plus a page-only change they passed 12 of 12 and 6 of 6. The failures did not come back on either
+side, so the cause is not proven and nothing points to a134e81. Run the runner and agent suites one after the other.
+If one of these fails, run it again alone.

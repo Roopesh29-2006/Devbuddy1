@@ -12,15 +12,10 @@ import java.util.Map;
 /**
  * PR Proof Card Generator: produces a self-contained GitHub-flavored Markdown summary and an inline
  * SVG before-vs-after proof card ({@code p95 before -> after}, {@code % improvement},
- * {@code tests passed}, {@code verdict: PROVEN / IMPROVED / BROKE SOMETHING}, and estimated cloud
- * scaling impact) from any proof, experiment, load-test, or multi-step journey comparison.
+ * {@code tests passed} and {@code verdict: PROVEN / IMPROVED / BROKE SOMETHING}) from any proof, experiment, load-test, or multi-step journey comparison.
  */
 public final class PrProofCard {
     private PrProofCard() {}
-
-    /** Baseline fleet assumptions used for deterministic cloud scaling impact estimation. */
-    public static final int DEFAULT_BASELINE_INSTANCES = 4;
-    public static final double DEFAULT_MONTHLY_COST_PER_INSTANCE_USD = 70.0;
 
     /** Normalized input for generating a PR Proof Card from any proof or load-test run. */
     public record Input(
@@ -50,34 +45,11 @@ public final class PrProofCard {
         }
     }
 
-    /** Deterministic estimate of cloud fleet & cost impact derived from latency/throughput gains. */
-    public record CloudImpact(
-            double improvementPct,
-            double throughputMultiplier,
-            int estimatedInstancesBefore,
-            int estimatedInstancesAfter,
-            int instancesSaved,
-            double monthlySavingsUsd,
-            String summary) {
-
-        public Map<String, Object> toJson() {
-            Map<String, Object> m = new LinkedHashMap<>();
-            m.put("improvementPct", round1(improvementPct));
-            m.put("throughputMultiplier", round2(throughputMultiplier));
-            m.put("estimatedInstancesBefore", estimatedInstancesBefore);
-            m.put("estimatedInstancesAfter", estimatedInstancesAfter);
-            m.put("instancesSaved", instancesSaved);
-            m.put("monthlySavingsUsd", round1(monthlySavingsUsd));
-            m.put("summary", summary);
-            return m;
-        }
-    }
-
     /** Generated proof card containing both Markdown and inline SVG representations. */
     public record Card(
             String verdict,
             Double improvementPct,
-            CloudImpact cloudImpact,
+            String note,
             String markdown,
             String svg) {
 
@@ -85,7 +57,7 @@ public final class PrProofCard {
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("verdict", verdict);
             if (improvementPct != null) m.put("improvementPct", round1(improvementPct));
-            m.put("cloudImpact", cloudImpact.toJson());
+            m.put("note", note);
             m.put("markdown", markdown);
             m.put("svg", svg);
             return m;
@@ -96,10 +68,10 @@ public final class PrProofCard {
     public static Card generate(Input input) {
         if (input == null) throw new IllegalArgumentException("input must not be null");
         Double improvementPct = computeImprovementPct(input.beforeP95Ms(), input.afterP95Ms());
-        CloudImpact impact = estimateCloudImpact(input, improvementPct);
-        String md = renderMarkdown(input, improvementPct, impact);
-        String svg = renderSvg(input, improvementPct, impact);
-        return new Card(input.verdict(), improvementPct, impact, md, svg);
+        String note = note(input.verdict());
+        String md = renderMarkdown(input, improvementPct, note);
+        String svg = renderSvg(input, improvementPct, note);
+        return new Card(input.verdict(), improvementPct, note, md, svg);
     }
 
     /** Generates only the self-contained Markdown PR proof summary. */
@@ -204,6 +176,14 @@ public final class PrProofCard {
                 testsPassed, testsTotal, testsSummary, broke, null, null);
     }
 
+    /** One measurement without a before: it has no verdict about a fix. */
+    public static final String MEASURED = "MEASURED";
+
+    /** The card of one check: what was measured, nothing compared. */
+    public static Input measured(String title, String page, double p95Ms, int targetP95Ms, int users, double rps) {
+        return new Input(title, page, MEASURED, null, p95Ms, targetP95Ms, users, null, rps, null, null, null, null, "Not run", null, null, null);
+    }
+
     /** Builds a {@link PrProofCard.Input} from two multi-step {@link JourneyResult} runs. */
     public static Input fromJourneyComparison(
             String title,
@@ -265,52 +245,14 @@ public final class PrProofCard {
         return ((beforeP95Ms - afterP95Ms) / beforeP95Ms) * 100.0;
     }
 
-    static CloudImpact estimateCloudImpact(Input input, Double improvementPct) {
-        if (ProofVerdict.Kind.BROKE_SOMETHING.label.equals(input.verdict())) {
-            return new CloudImpact(
-                    improvementPct == null ? 0.0 : improvementPct,
-                    1.0,
-                    DEFAULT_BASELINE_INSTANCES,
-                    DEFAULT_BASELINE_INSTANCES,
-                    0,
-                    0.0,
-                    "Blocked: regression detected; do not scale down until fixed.");
-        }
-        double multiplier = 1.0;
-        if (input.beforeRps() != null && input.afterRps() != null && input.beforeRps() > 0) {
-            multiplier = input.afterRps() / input.beforeRps();
-        } else if (input.beforeP95Ms() != null && input.afterP95Ms() != null && input.beforeP95Ms() > 0 && input.afterP95Ms() > 0) {
-            multiplier = input.beforeP95Ms() / input.afterP95Ms();
-        }
-        multiplier = Math.max(0.25, Math.min(multiplier, 10.0));
-        double imp = improvementPct == null ? 0.0 : improvementPct;
-
-        int beforeInst = DEFAULT_BASELINE_INSTANCES;
-        int afterInst = Math.max(1, (int) Math.ceil(beforeInst / multiplier));
-        int saved = beforeInst - afterInst;
-        double monthlySavings = saved * DEFAULT_MONTHLY_COST_PER_INSTANCE_USD;
-
-        String summary;
-        if (saved > 0) {
-            summary = String.format(Locale.ROOT,
-                    "~%.1fx capacity headroom: %d -> %d instances (-%d, ~$%.0f/mo est. savings)",
-                    multiplier, beforeInst, afterInst, saved, monthlySavings);
-        } else if (multiplier > 1.05) {
-            summary = String.format(Locale.ROOT,
-                    "~%.1fx capacity headroom on existing %d-instance fleet",
-                    multiplier, beforeInst);
-        } else if (multiplier < 0.90) {
-            int extra = afterInst - beforeInst;
-            summary = String.format(Locale.ROOT,
-                    "Capacity reduced (~%.2fx): may require +%d instances (+~$%.0f/mo)",
-                    multiplier, Math.max(1, extra), Math.max(1, extra) * DEFAULT_MONTHLY_COST_PER_INSTANCE_USD);
-        } else {
-            summary = "Neutral cloud scaling impact (fleet size unchanged).";
-        }
-        return new CloudImpact(imp, multiplier, beforeInst, afterInst, saved, monthlySavings, summary);
+    /** What the numbers mean and don't mean; DevBuddy never saw the person's servers or their costs. */
+    static String note(String verdict) {
+        if (MEASURED.equals(verdict)) return "Nothing was compared: prove a fix to see what it changes.";
+        if (ProofVerdict.Kind.BROKE_SOMETHING.label.equals(verdict)) return "Don't merge this change before what broke is fixed.";
+        return "Measured on a developer's computer: compare before with after, not with production.";
     }
 
-    private static String renderMarkdown(Input in, Double improvementPct, CloudImpact impact) {
+    private static String renderMarkdown(Input in, Double improvementPct, String note) {
         StringBuilder md = new StringBuilder();
         md.append("## DevBuddy Performance Proof Card - ").append(in.verdict()).append("\n\n");
         md.append("**Change:** ").append(in.title())
@@ -353,7 +295,7 @@ public final class PrProofCard {
         md.append("| **Verdict** | - | **").append(in.verdict()).append("** | ")
                 .append(verdictNote(in.verdict())).append(" |\n\n");
 
-        md.append("**Estimated Cloud Scaling Impact:** ").append(impact.summary()).append("\n");
+        md.append(note).append("\n");
 
         if (!in.broke().isEmpty()) {
             md.append("\n> **What broke:**\n");
@@ -371,7 +313,7 @@ public final class PrProofCard {
         return md.toString();
     }
 
-    private static String renderSvg(Input in, Double improvementPct, CloudImpact impact) {
+    private static String renderSvg(Input in, Double improvementPct, String note) {
         String accent = verdictColor(in.verdict());
         String pillBg = verdictBg(in.verdict());
         double bMs = in.beforeP95Ms() == null ? 0.0 : Math.max(0.0, in.beforeP95Ms());
@@ -435,11 +377,11 @@ public final class PrProofCard {
         svg.append("  <text x=\"602\" y=\"170\" text-anchor=\"middle\" fill=\"#cbd5e1\" font-family=\"system-ui,-apple-system,Segoe UI,sans-serif\" font-size=\"11\">Tests: ")
                 .append(escXml(truncate(testsVal, 22))).append("</text>\n");
 
-        // Footer: Cloud Scaling Impact
+        // Footer
         svg.append("  <rect x=\"28\" y=\"204\" width=\"664\" height=\"72\" rx=\"10\" fill=\"#0b1220\" stroke=\"#334155\" stroke-width=\"1\"/>\n");
-        svg.append("  <text x=\"44\" y=\"228\" fill=\"#94a3b8\" font-family=\"system-ui,-apple-system,Segoe UI,sans-serif\" font-size=\"11\" font-weight=\"600\" letter-spacing=\"0.6\">ESTIMATED CLOUD SCALING IMPACT</text>\n");
+        svg.append("  <text x=\"44\" y=\"228\" fill=\"#94a3b8\" font-family=\"system-ui,-apple-system,Segoe UI,sans-serif\" font-size=\"11\" font-weight=\"600\" letter-spacing=\"0.6\">WHAT THIS MEANS</text>\n");
         svg.append("  <text x=\"44\" y=\"254\" fill=\"#e2e8f0\" font-family=\"system-ui,-apple-system,Segoe UI,sans-serif\" font-size=\"14\" font-weight=\"600\">")
-                .append(escXml(truncate(impact.summary(), 80))).append("</text>\n");
+                .append(escXml(truncate(note, 88))).append("</text>\n");
         svg.append("</svg>");
         return svg.toString();
     }
@@ -464,6 +406,7 @@ public final class PrProofCard {
 
     private static String verdictNote(String verdict) {
         return switch (verdict) {
+            case MEASURED -> "One measurement, no fix compared";
             case "PROVEN" -> "Target met and tests passed";
             case "IMPROVED" -> "Faster p95";
             case "BROKE SOMETHING" -> "Regression detected";

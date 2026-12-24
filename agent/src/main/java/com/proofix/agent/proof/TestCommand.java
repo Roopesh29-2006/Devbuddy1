@@ -21,7 +21,8 @@ import java.util.concurrent.TimeUnit;
  * {@code --app-start} (no shell), in the copy's folder, with the same filtered environment as the app
  * ({@link AppEnv}: no KEY, SECRET, TOKEN or PASSWORD variables), its output to a log file, and ended
  * with its whole process tree at the time limit. The model never chooses or types this command; its
- * text is never printed or saved. Per-test results come from the JUnit reports ({@link JUnitReports});
+ * text is never printed or saved. Per-test results come from the JUnit reports ({@link JUnitReports}), and for
+ * pytest, Django and Go from {@link TestReports};
  * without reports only the exit code counts, and the result says so.
  */
 public final class TestCommand {
@@ -40,6 +41,11 @@ public final class TestCommand {
 
         public boolean fromReports() {
             return tests != null;
+        }
+
+        /** At least one test passed; without reports: the command said so. A run without any test proves nothing. */
+        public boolean somePassed() {
+            return finished() && (tests == null ? exitCode == 0 : count(JUnitReports.Status.PASSED) > 0);
         }
 
         public long count(JUnitReports.Status s) {
@@ -95,9 +101,11 @@ public final class TestCommand {
     public Result run(Path dir, Path reportsRoot, Path log) {
         Instant t0 = clock.instant();
         Process p;
+        TestReports reports;
         try {
             Files.createDirectories(log.toAbsolutePath().getParent());
-            ProcessBuilder b = new ProcessBuilder(CommandWords.resolveIn(words, dir));
+            reports = TestReports.of(words, log);
+            ProcessBuilder b = new ProcessBuilder(CommandWords.resolveIn(reports.words(), dir));
             b.directory(dir.toFile());
             b.environment().clear();
             b.environment().putAll(AppEnv.forApp(inheritedEnv, Map.of()));
@@ -122,6 +130,7 @@ public final class TestCommand {
             return new Result(true, true, null, null, Duration.between(t0, clock.instant()), null);
         }
         tree.stop(Duration.ofSeconds(5)); // anything it left running
-        return new Result(true, false, p.exitValue(), JUnitReports.read(reportsRoot), Duration.between(t0, clock.instant()), null);
+        Map<String, JUnitReports.Status> tests = reports.read();
+        return new Result(true, false, p.exitValue(), tests != null ? tests : JUnitReports.read(reportsRoot), Duration.between(t0, clock.instant()), null);
     }
 }

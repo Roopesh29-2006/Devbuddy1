@@ -41,7 +41,13 @@ public final class PolyglotAnalyzer {
     private static final Pattern SERVER_PORT_YAML = Pattern.compile("(?m)^\\s*port\\s*:\\s*(\\d{2,5})\\b");
     private static final Pattern SERVER_PORT_PROPS = Pattern.compile("(?m)^\\s*server\\.port\\s*=\\s*(\\d{2,5})\\b");
     private static final Pattern FASTAPI_APP = Pattern.compile("(?m)^\\s*(\\w+)\\s*=\\s*FastAPI\\s*\\(");
-    private static final Pattern FLASK_APP = Pattern.compile("(?m)^\\s*(\\w+)\\s*=\\s*Flask\\s*\\(");
+    private static final Pattern FLASK_APP = Pattern.compile("(?m)^(\\w+)\\s*(?::\\s*\\w+\\s*)?=\\s*Flask\\s*\\(");
+    private static final Pattern FLASK_RUN_PORT = Pattern.compile("\\.run\\s*\\([^)]*?\\bport\\s*=\\s*(\\d{4,5})\\b");
+    private static final Pattern FLASKENV_APP = Pattern.compile("(?m)^\\s*(?:export\\s+)?FLASK_APP\\s*=\\s*[\"']?([\\w./:-]+)");
+    private static final Pattern IMPORT_LINE = Pattern.compile("(?m)^\\s*(?:import|from)\\s+[\\w.]+.*$");
+    /** Default ports of databases: a number after "port" in a connection setting is not the app's port. */
+    private static final java.util.Set<String> DATABASE_PORTS = java.util.Set.of("5432", "3306", "6379", "27017", "1433");
+    private static final int MAX_CODE_FILES = 300;
     private static final Pattern PORT_NUMBER = Pattern.compile("(?:PORT|port|listen|ListenAndServe)\\D{0,12}(\\d{4,5})\\b");
 
     public static RepoAnalysis analyze(Path repoRoot) throws IOException {
@@ -97,7 +103,11 @@ public final class PolyglotAnalyzer {
                 endpoints,
                 scan.files().size(),
                 hasJava,
-                warnings
+                warnings,
+                primary.rootPath(),
+                primary.database(),
+                primary.testCommand(),
+                RepoAnalysis.FROM_CODE
         );
     }
 
@@ -111,10 +121,10 @@ public final class PolyglotAnalyzer {
         return switch (s.kind()) {
             case "java-maven" -> analyzeJavaMaven(repoRoot, stackDir, s, files, endpoints, evidence);
             case "java-gradle" -> analyzeJavaGradle(repoRoot, stackDir, s, files, endpoints, evidence);
-            case "python" -> analyzePython(stackDir, s, files, endpoints, evidence);
+            case "python" -> analyzePython(repoRoot, stackDir, s, files, endpoints, evidence);
             case "nextjs" -> analyzeNextJs(stackDir, s, evidence);
-            case "node" -> analyzeNode(stackDir, s, endpoints, evidence);
-            case "go" -> analyzeGo(stackDir, s, endpoints, evidence);
+            case "node" -> analyzeNode(stackDir, s, files, endpoints, evidence);
+            case "go" -> analyzeGo(stackDir, s, files, endpoints, evidence);
             case "rust" -> analyzeRust(stackDir, s, endpoints, evidence);
             case "ruby" -> new PolyglotStack("ruby", "rails/ruby", "Ruby", s.path(), s.role(), 3000, "/",
                     List.of("bundle", "install"), List.of("bundle", "exec", "rails", "server"),
@@ -173,7 +183,7 @@ public final class PolyglotAnalyzer {
                 installCmd, startCmd, String.join(" ", startCmd), evidence);
     }
 
-    private static PolyglotStack analyzePython(Path stackDir, Stack s, List<ScannedFile> files,
+    private static PolyglotStack analyzePython(Path repoRoot, Path stackDir, Stack s, List<ScannedFile> files,
                                                List<PolyglotEndpoint> endpoints, List<String> evidence) {
         String reqs = (readTextSafe(stackDir.resolve("requirements.txt")) + "\n"
                 + readTextSafe(stackDir.resolve("pyproject.toml")) + "\n"
@@ -185,7 +195,9 @@ public final class PolyglotAnalyzer {
         String framework = "python-http";
         int port = 8000;
         List<String> startCmd;
-        String pyBin = IS_WINDOWS ? "python" : "python3";
+        String pyBin = pythonOf(repoRoot, stackDir);
+        List<ScannedFile> own = under(files, s.path());
+        String managePy = findManagePy(stackDir, s.path(), own);
 
         if (reqs.contains("fastapi") || entryText.contains("FastAPI(")) {
             framework = "fastapi";
@@ -194,20 +206,24 @@ public final class PolyglotAnalyzer {
             String appVar = extractVar(entryText, FASTAPI_APP, "app");
             port = detectPortInText(entryText, 8000);
             startCmd = List.of(pyBin, "-m", "uvicorn", mod + ":" + appVar, "--host", "127.0.0.1", "--port", String.valueOf(port));
-        } else if (reqs.contains("django") || Files.isRegularFile(stackDir.resolve("manage.py"))) {
+        } else if (managePy != null || reqs.contains("django")) {
             framework = "django";
             evidence.add("Django detected");
             port = 8000;
-            startCmd = List.of(pyBin, "manage.py", "runserver", "127.0.0.1:" + port);
-        } else if (reqs.contains("flask") || entryText.contains("Flask(")) {
+            // --noreload: the reloader runs the app in a child process, where its traces would be lost
+            startCmd = List.of(pyBin, managePy == null ? "manage.py" : managePy, "runserver", "127.0.0.1:" + port, "--noreload");
+        } else if (reqs.contains("flask") || entryText.contains("Flask(")
+                || own.stream().anyMatch(f -> f.fileName().equals("__init__.py")
+                        && readTextSafe(repoRoot.resolve(f.path())).contains("Flask("))) {
             framework = "flask";
             evidence.add("Flask detected");
-            port = detectPortInText(entryText, 5000);
-            if (entryFile != null) {
-                startCmd = List.of(pyBin, entryFile);
-            } else {
-                startCmd = List.of(pyBin, "-m", "flask", "run", "--host", "127.0.0.1", "--port", String.valueOf(port));
-            }
+            Matcher runPort = FLASK_RUN_PORT.matcher(entryText);
+            port = runPort.find() ? parsePort(runPort.group(1), 5000) : 5000;
+            List<String> cmd = new ArrayList<>(List.of(pyBin, "-m", "flask"));
+            String app = findFlaskApp(repoRoot, stackDir, s.path(), own);
+            if (app != null) cmd.addAll(List.of("--app", app));
+            cmd.addAll(List.of("run", "--host", "127.0.0.1", "--port", String.valueOf(port), "--no-reload", "--no-debugger"));
+            startCmd = cmd;
         } else if (reqs.contains("uvicorn") || reqs.contains("starlette")) {
             framework = "starlette/uvicorn";
             evidence.add("ASGI/uvicorn detected");
@@ -225,8 +241,10 @@ public final class PolyglotAnalyzer {
                 : List.of();
 
         String healthPath = pickHealthPath("/", endpoints);
+        boolean django = framework.equals("django");
+        DatabaseUse database = DatabaseUse.python(reqs, pythonDatabaseHints(repoRoot, own, django), django);
         return new PolyglotStack("python", framework, "Python 3", s.path(), s.role(), port, healthPath,
-                installCmd, startCmd, String.join(" ", startCmd), evidence);
+                installCmd, startCmd, display(startCmd), evidence, database, pythonTests(pyBin, managePy, reqs, own, django));
     }
 
     private static PolyglotStack analyzeNextJs(Path stackDir, Stack s, List<String> evidence) {
@@ -239,7 +257,7 @@ public final class PolyglotAnalyzer {
                 installCmd, startCmd, "npm run dev", evidence);
     }
 
-    private static PolyglotStack analyzeNode(Path stackDir, Stack s, List<PolyglotEndpoint> endpoints, List<String> evidence) {
+    private static PolyglotStack analyzeNode(Path stackDir, Stack s, List<ScannedFile> files, List<PolyglotEndpoint> endpoints, List<String> evidence) {
         boolean isTs = Files.isRegularFile(stackDir.resolve("tsconfig.json"));
         String language = isTs ? "typescript" : "javascript";
         String pkgText = readTextSafe(stackDir.resolve("package.json"));
@@ -248,6 +266,7 @@ public final class PolyglotAnalyzer {
         List<String> startCmd = List.of(npm, "start");
         String startDisplay = "npm start";
         int port = 3000;
+        String testCmd = "";
 
         try {
             JsonNode root = JSON.readTree(pkgText);
@@ -265,6 +284,8 @@ public final class PolyglotAnalyzer {
                 evidence.add("framework " + framework + " from package.json");
 
                 JsonNode scripts = root.get("scripts");
+                String test = scripts == null ? "" : scripts.path("test").asText("");
+                if (!test.isBlank() && !test.contains("no test specified")) testCmd = "npm test";
                 if (scripts != null && scripts.hasNonNull("start")) {
                     startCmd = List.of(npm, "start");
                     startDisplay = "npm start";
@@ -293,10 +314,10 @@ public final class PolyglotAnalyzer {
         List<String> installCmd = List.of(npm, "install");
         String healthPath = pickHealthPath("/", endpoints);
         return new PolyglotStack(language, framework, "Node.js", s.path(), s.role(), port, healthPath,
-                installCmd, startCmd, startDisplay, evidence);
+                installCmd, startCmd, startDisplay, evidence, DatabaseUse.node(pkgText, prismaSchema(stackDir)), testCmd);
     }
 
-    private static PolyglotStack analyzeGo(Path stackDir, Stack s, List<PolyglotEndpoint> endpoints, List<String> evidence) {
+    private static PolyglotStack analyzeGo(Path stackDir, Stack s, List<ScannedFile> files, List<PolyglotEndpoint> endpoints, List<String> evidence) {
         String goMod = readTextSafe(stackDir.resolve("go.mod"));
         String framework = "go-http";
         if (goMod.contains("github.com/gin-gonic/gin")) framework = "gin";
@@ -305,13 +326,16 @@ public final class PolyglotAnalyzer {
         else if (goMod.contains("github.com/go-chi/chi")) framework = "chi";
         evidence.add("Go module (" + framework + ")");
 
-        String mainGo = readTextSafe(stackDir.resolve("main.go"));
+        List<ScannedFile> own = under(files, s.path());
+        String goTarget = goMainPackage(stackDir, s.path(), own);
+        String mainGo = readTextSafe(stackDir.resolve(goTarget).resolve("main.go"));
         int port = detectPortInText(mainGo, 8080);
+        String testCmd = own.stream().anyMatch(f -> f.fileName().endsWith("_test.go")) ? "go test ./..." : "";
 
         List<String> installCmd = List.of("go", "mod", "download");
-        List<String> startCmd = List.of("go", "run", ".");
+        List<String> startCmd = List.of("go", "run", goTarget);
         return new PolyglotStack("go", framework, "Go", s.path(), s.role(), port, pickHealthPath("/", endpoints),
-                installCmd, startCmd, "go run .", evidence);
+                installCmd, startCmd, String.join(" ", startCmd), evidence, DatabaseUse.go(goMod), testCmd);
     }
 
     private static PolyglotStack analyzeRust(Path stackDir, Stack s, List<PolyglotEndpoint> endpoints, List<String> evidence) {
@@ -348,6 +372,10 @@ public final class PolyglotAnalyzer {
         }
         String pyBin = IS_WINDOWS ? "python" : "python3";
         if (extCounts.getOrDefault("py", 0) > 0) {
+            Stack here = new Stack(Stack.id("python", "."), "python", ".", Role.BACKEND, null, List.of(), null);
+            PolyglotStack python = analyzePython(repoRoot, repoRoot, here, files, endpoints, new ArrayList<>());
+            // a Django or Flask app without a requirements file is still one
+            if (python.framework().equals("django") || python.framework().equals("flask")) return python;
             String entry = findPythonEntry(repoRoot);
             List<String> start = entry != null ? List.of(pyBin, entry) : List.of();
             return new PolyglotStack("python", "python-script", "Python 3", ".", Role.BACKEND, 8000,
@@ -402,7 +430,7 @@ public final class PolyglotAnalyzer {
             }
         }
         for (PolyglotEndpoint ep : endpoints) {
-            if ("GET".equals(ep.method()) && !ep.path().contains("{") && !ep.path().contains(":")) {
+            if ("GET".equals(ep.method()) && !ep.path().contains("{") && !ep.path().contains(":") && !ep.path().contains("<")) {
                 return ep.path();
             }
         }
@@ -457,6 +485,108 @@ public final class PolyglotAnalyzer {
         return null;
     }
 
+    /** The app's own virtual environment when it has one (its packages are there), else the Python on the PATH. */
+    private static String pythonOf(Path repoRoot, Path stackDir) {
+        String exe = IS_WINDOWS ? "Scripts/python.exe" : "bin/python";
+        for (Path dir : stackDir.equals(repoRoot) ? List.of(stackDir) : List.of(stackDir, repoRoot)) {
+            for (String venv : List.of(".venv", "venv", "env")) {
+                Path home = dir.resolve(venv);
+                if (Files.isRegularFile(home.resolve("pyvenv.cfg")) && Files.isRegularFile(home.resolve(exe))) {
+                    return stackDir.relativize(home.resolve(exe)).toString().replace('\\', '/');
+                }
+            }
+        }
+        return IS_WINDOWS ? "python" : "python3";
+    }
+
+    private static List<ScannedFile> under(List<ScannedFile> files, String stackPath) {
+        return ".".equals(stackPath) ? files : files.stream().filter(f -> f.path().startsWith(stackPath + "/")).toList();
+    }
+
+    /** {@code path} (from the repo's root) as seen from the stack's own folder. */
+    private static String fromStack(String path, String stackPath) {
+        return ".".equals(stackPath) ? path : path.substring(stackPath.length() + 1);
+    }
+
+    private static String findManagePy(Path stackDir, String stackPath, List<ScannedFile> own) {
+        if (Files.isRegularFile(stackDir.resolve("manage.py"))) return "manage.py";
+        List<String> found = own.stream().filter(f -> f.fileName().equals("manage.py"))
+                .map(f -> fromStack(f.path(), stackPath)).toList();
+        return found.size() == 1 ? found.get(0) : null; // more than one: the person has to say which
+    }
+
+    /** What {@code flask --app} should load, or null to let Flask look for it. */
+    private static String findFlaskApp(Path repoRoot, Path stackDir, String stackPath, List<ScannedFile> own) {
+        Matcher env = FLASKENV_APP.matcher(readTextSafe(stackDir.resolve(".flaskenv")));
+        if (env.find()) return env.group(1);
+        for (String name : List.of("wsgi.py", "app.py", "main.py", "server.py", "api.py", "run.py", "application.py")) {
+            String text = readTextSafe(stackDir.resolve(name));
+            if (text.contains("Flask(") || text.contains("create_app(")) return flaskTarget(name, text);
+        }
+        List<ScannedFile> py = own.stream().filter(f -> f.fileName().endsWith(".py"))
+                .filter(f -> !isPythonTest(f)).sorted(java.util.Comparator
+                        .comparingLong((ScannedFile f) -> f.path().chars().filter(c -> c == '/').count())
+                        .thenComparing(ScannedFile::path)).limit(MAX_CODE_FILES).toList();
+        for (ScannedFile f : py) {
+            String text = readTextSafe(repoRoot.resolve(f.path()));
+            if (text.contains("Flask(")) return flaskTarget(fromStack(f.path(), stackPath), text);
+        }
+        return null;
+    }
+
+    private static String flaskTarget(String file, String text) {
+        String module = file.endsWith("/__init__.py")
+                ? file.substring(0, file.length() - "/__init__.py".length())
+                : file.substring(0, file.length() - ".py".length());
+        Matcher m = FLASK_APP.matcher(text);
+        // Flask finds "app", "application" and create_app() by itself
+        if (m.find() && !m.group(1).equals("app") && !m.group(1).equals("application")) return module + ":" + m.group(1);
+        return module;
+    }
+
+    /** Import lines, and for Django the settings files: enough to name the database, no more. */
+    private static String pythonDatabaseHints(Path repoRoot, List<ScannedFile> own, boolean django) {
+        StringBuilder sb = new StringBuilder();
+        own.stream().filter(f -> f.fileName().endsWith(".py") && !isPythonTest(f)).limit(MAX_CODE_FILES).forEach(f -> {
+            String text = readTextSafe(repoRoot.resolve(f.path()));
+            if (django && (f.fileName().contains("settings") || f.path().contains("settings/"))) sb.append(text).append('\n');
+            if (text.contains("\"sqlite:///") || text.contains("'sqlite:///")) sb.append(DatabaseUse.SQLITE_ADDRESS).append('\n');
+            Matcher m = IMPORT_LINE.matcher(text);
+            while (m.find()) sb.append(m.group()).append('\n');
+        });
+        return sb.toString();
+    }
+
+    private static boolean isPythonTest(ScannedFile f) {
+        String n = f.fileName();
+        return n.endsWith(".py") && (n.startsWith("test_") || n.endsWith("_test.py") || n.equals("tests.py"));
+    }
+
+    private static String pythonTests(String pyBin, String managePy, String reqs, List<ScannedFile> own, boolean django) {
+        if (own.stream().noneMatch(PolyglotAnalyzer::isPythonTest)) return "";
+        return django && managePy != null && !reqs.contains("pytest-django")
+                ? display(List.of(pyBin, managePy, "test"))
+                : display(List.of(pyBin, "-m", "pytest"));
+    }
+
+    private static String prismaSchema(Path stackDir) {
+        String text = readTextSafe(stackDir.resolve("prisma/schema.prisma"));
+        return text.isEmpty() ? readTextSafe(stackDir.resolve("schema.prisma")) : text;
+    }
+
+    /** "." or, when the only main package is a folder deeper, that folder ("./cmd/api"). */
+    private static String goMainPackage(Path stackDir, String stackPath, List<ScannedFile> own) {
+        if (Files.isRegularFile(stackDir.resolve("main.go"))) return ".";
+        List<String> mains = own.stream().filter(f -> f.fileName().equals("main.go"))
+                .map(f -> fromStack(f.path(), stackPath)).toList();
+        return mains.size() == 1 ? "./" + mains.get(0).substring(0, mains.get(0).length() - "/main.go".length()) : ".";
+    }
+
+    /** The command as one line that splits back into the same words. */
+    private static String display(List<String> words) {
+        return String.join(" ", words.stream().map(w -> w.contains(" ") ? "\"" + w + "\"" : w).toList());
+    }
+
     private static boolean hasDep(JsonNode root, String name) {
         for (String sec : List.of("dependencies", "devDependencies")) {
             JsonNode deps = root.get(sec);
@@ -473,8 +603,8 @@ public final class PolyglotAnalyzer {
     private static int detectPortInText(String text, int fallback) {
         if (text == null || text.isBlank()) return fallback;
         Matcher m = PORT_NUMBER.matcher(text);
-        if (m.find()) {
-            return parsePort(m.group(1), fallback);
+        while (m.find()) {
+            if (!DATABASE_PORTS.contains(m.group(1))) return parsePort(m.group(1), fallback);
         }
         return fallback;
     }

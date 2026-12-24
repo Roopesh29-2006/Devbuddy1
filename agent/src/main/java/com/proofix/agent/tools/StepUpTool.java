@@ -283,6 +283,8 @@ public final class StepUpTool extends AgentTool {
         out.put("verdict", Verdict.line(levels, t));
         if (r.breakingPoint() == null) {
             out.put("breakingPoint", null);
+            String slower = StepUp.gotSlower(r.levels());
+            if (slower != null) out.put("gotSlower", slower);
         } else {
             Map<String, Object> bp = new LinkedHashMap<>();
             bp.put("users", r.breakingPoint().users());
@@ -414,7 +416,9 @@ public final class StepUpTool extends AgentTool {
             m.put("errors", s.errors());
             m.put("rateLimited", s.rateLimited());
             m.put("avgMs", Math.round(s.avgMs() * 10) / 10.0);
+            m.put("p50Ms", Math.round(s.p50Ms()));
             m.put("p95Ms", Math.round(s.p95Ms()));
+            m.put("p99Ms", Math.round(s.p99Ms()));
             m.put("p95Approximate", true); // from 5%-wide buckets; the level's final p95 is exact
             emit("progress", m);
         }
@@ -427,7 +431,9 @@ public final class StepUpTool extends AgentTool {
             m.remove("state");
             m.put("requests", l.load().requests());
             m.put("avgMs", ms(l.load().latency().avgNanos()));
+            m.put("p50Ms", ms(l.load().latency().p50Nanos()));
             m.put("p95Ms", ms(l.load().latency().p95Nanos()));
+            m.put("p99Ms", ms(l.load().latency().p99Nanos()));
             m.put("errors", l.load().errors());
             if (l.load().errors() > 0) m.put("errorsByClass", errorClasses(l.load().errorsByKind()));
             m.put("errorShare", Math.round(l.errorShare() * 10_000) / 10_000.0);

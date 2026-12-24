@@ -26,10 +26,22 @@ public record PolyglotEndpoint(
 
     public PolyglotEndpoint {
         method = method == null || method.isBlank() ? "GET" : method.trim().toUpperCase(Locale.ROOT);
-        path = normalizePath(path);
+        path = keepsTrailingSlash(framework) ? withLeadingSlash(path) : normalizePath(path);
         file = file == null ? "" : file;
         framework = framework == null ? "generic" : framework;
         handler = handler == null ? "" : handler;
+    }
+
+    /** In Django and Flask "/a/" and "/a" are different pages: asking for the wrong one is answered with a redirect. */
+    private static boolean keepsTrailingSlash(String framework) {
+        return framework != null && (framework.contains("django") || framework.contains("flask"));
+    }
+
+    private static String withLeadingSlash(String raw) {
+        if (raw == null || raw.isBlank()) return "/";
+        String p = "/" + raw.trim();
+        while (p.contains("//")) p = p.replace("//", "/");
+        return p;
     }
 
     public static String normalizePath(String raw) {

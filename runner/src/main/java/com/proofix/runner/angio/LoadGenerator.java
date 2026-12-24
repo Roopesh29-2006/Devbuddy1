@@ -70,11 +70,12 @@ public final class LoadGenerator {
 
     /**
      * A level's numbers so far, while it runs: {@code requests} answered so far (including rate-limited),
-     * {@code errors}, {@code rateLimited}, the average and the slowest 5% of the timed answers so far. The p95
-     * here comes from a histogram with 5%-wide buckets (within about 5%); the level's final numbers are exact
+     * {@code errors}, {@code rateLimited}, the average and the p50, p95 and p99 of the timed answers so far. These
+     * three come from a histogram with 5%-wide buckets (within about 5%); the level's final numbers are exact
      * and computed as before, from every request's own recording.
      */
-    public record Snapshot(int users, long elapsedMillis, long requests, long errors, long rateLimited, double avgMs, double p95Ms) {}
+    public record Snapshot(int users, long elapsedMillis, long requests, long errors, long rateLimited, double avgMs,
+                           double p50Ms, double p95Ms, double p99Ms) {}
 
     /** Gets a {@link Snapshot} about once a second while a run lasts (on its own thread; it must return quickly). */
     public interface Progress {
@@ -115,8 +116,8 @@ public final class LoadGenerator {
             histogram.incrementAndGet(bucket(nanos));
         }
 
-        /** The upper bound of the bucket where the 95th percentile of the timed answers falls, in ms (0 when none). */
-        double p95Ms() {
+        /** The upper bound of the bucket where this percentile of the timed answers falls, in ms (0 when none). */
+        double percentileMs(double share) {
             long n = 0;
             long[] counts = new long[BUCKETS];
             for (int i = 0; i < BUCKETS; i++) {
@@ -124,7 +125,7 @@ public final class LoadGenerator {
                 n += counts[i];
             }
             if (n == 0) return 0;
-            long rank = (long) Math.ceil(0.95 * n);
+            long rank = (long) Math.ceil(share * n);
             long seen = 0;
             for (int i = 0; i < BUCKETS; i++) {
                 seen += counts[i];
@@ -136,11 +137,16 @@ public final class LoadGenerator {
         Snapshot snapshot(int users, long elapsedNanos) {
             long t = timed.sum();
             return new Snapshot(users, elapsedNanos / 1_000_000, requests.sum(), errors.sum(), limited.sum(),
-                    t == 0 ? 0 : sumNanos.sum() / 1e6 / t, p95Ms());
+                    t == 0 ? 0 : sumNanos.sum() / 1e6 / t, percentileMs(0.50), percentileMs(0.95), percentileMs(0.99));
         }
     }
 
+    /** How long after the last request's own time limit the users may take to end before they are stopped. */
+    static final Duration USERS_GRACE = Duration.ofSeconds(5);
+
     private final long maxRequests;
+    private final Duration requestTimeout;
+    private final Duration usersGrace;
 
     public LoadGenerator() {
         this(MAX_REQUESTS);
@@ -148,7 +154,14 @@ public final class LoadGenerator {
 
     /** Tests lower the request cap. */
     LoadGenerator(long maxRequests) {
+        this(maxRequests, REQUEST_TIMEOUT, USERS_GRACE);
+    }
+
+    /** Tests shorten the waits. */
+    LoadGenerator(long maxRequests, Duration requestTimeout, Duration usersGrace) {
         this.maxRequests = maxRequests;
+        this.requestTimeout = requestTimeout;
+        this.usersGrace = usersGrace;
     }
 
     /** Checks the spec against the caps and the loopback rule; returns the full target URI. */
@@ -204,7 +217,7 @@ public final class LoadGenerator {
         Duration ramp = s.rampUp() == null ? Duration.ZERO : s.rampUp();
         HttpRequest.BodyPublisher publisher = s.body() == null
                 ? HttpRequest.BodyPublishers.noBody() : HttpRequest.BodyPublishers.ofByteArray(s.body());
-        HttpRequest.Builder rb = HttpRequest.newBuilder(target).timeout(REQUEST_TIMEOUT).method(method, publisher);
+        HttpRequest.Builder rb = HttpRequest.newBuilder(target).timeout(requestTimeout).method(method, publisher);
         if (s.body() != null) rb.header("Content-Type", "application/json");
         HttpRequest request = rb.build();
 
@@ -229,13 +242,15 @@ public final class LoadGenerator {
                 }
             }, PROGRESS_EVERY.toMillis(), PROGRESS_EVERY.toMillis(), java.util.concurrent.TimeUnit.MILLISECONDS);
         }
-        try (ExecutorService pool = Executors.newVirtualThreadPerTaskExecutor();
-             HttpClient client = HttpClient.newBuilder()
-                     .followRedirects(HttpClient.Redirect.NEVER)
-                     .proxy(HttpClient.Builder.NO_PROXY)
-                     .connectTimeout(Duration.ofSeconds(5))
-                     .executor(pool)
-                     .build()) {
+        long elapsed;
+        ExecutorService pool = Executors.newVirtualThreadPerTaskExecutor();
+        HttpClient client = HttpClient.newBuilder()
+                .followRedirects(HttpClient.Redirect.NEVER)
+                .proxy(HttpClient.Builder.NO_PROXY)
+                .connectTimeout(Duration.ofSeconds(5))
+                .executor(pool)
+                .build();
+        try (BoundedClose closing = new BoundedClose(client, pool)) {
             ExecutorService userThreads = Executors.newVirtualThreadPerTaskExecutor();
             for (int i = 0; i < users.length; i++) {
                 User u = new User(live);
@@ -243,11 +258,11 @@ public final class LoadGenerator {
                 long startAt = t0 + (users.length == 1 ? 0 : ramp.toNanos() * i / users.length);
                 userThreads.submit(() -> u.loop(client, request, startAt, deadline, recorded, maxRequests));
             }
-            userThreads.close(); // waits for every user to finish its last request
+            finish(userThreads, deadline);
+            elapsed = System.nanoTime() - t0; // before the connections are closed, which is not part of the test
         } finally {
             if (ticker != null) ticker.shutdownNow();
         }
-        long elapsed = System.nanoTime() - t0;
 
         long total = 0;
         for (User u : users) total += u.n;
@@ -274,6 +289,22 @@ public final class LoadGenerator {
         return new Result(startedAt, elapsed, total, successes, total - successes - limited, errors,
                 LatencyStats.of(Arrays.copyOf(latencies, k)), seconds > 0 ? total / seconds : 0,
                 recorded.get() >= maxRequests, limited, limitedByKind);
+    }
+
+    /**
+     * Waits for every user to finish its last request. The request's own time limit ends with the answer's headers, so an
+     * answer that stalls halfway would hold its user forever: such users are stopped, and the request counts as a timeout.
+     */
+    private void finish(ExecutorService userThreads, long deadline) {
+        userThreads.shutdown();
+        long most = deadline - System.nanoTime() + requestTimeout.plus(usersGrace).toNanos();
+        try {
+            if (!userThreads.awaitTermination(most, java.util.concurrent.TimeUnit.NANOSECONDS)) userThreads.shutdownNow();
+        } catch (InterruptedException e) {
+            userThreads.shutdownNow();
+            Thread.currentThread().interrupt();
+        }
+        userThreads.close(); // stopped users end at once
     }
 
     static final int TIMEOUT = -1;
@@ -325,6 +356,7 @@ public final class LoadGenerator {
                 } catch (IOException e) {
                     st = IO_ERROR;
                 } catch (InterruptedException e) {
+                    add(System.nanoTime() - begin, TIMEOUT); // stopped while waiting for the rest of an answer
                     Thread.currentThread().interrupt();
                     return;
                 }

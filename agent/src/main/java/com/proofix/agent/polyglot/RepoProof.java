@@ -1,0 +1,563 @@
+package com.proofix.agent.polyglot;
+
+import com.proofix.agent.Thresholds;
+import com.proofix.agent.app.CommandWords;
+import com.proofix.agent.app.ReadyCheck;
+import com.proofix.agent.approval.Approver;
+import com.proofix.agent.evidence.EvidencePacket;
+import com.proofix.agent.proof.AnswerCheck;
+import com.proofix.agent.proof.ChangeChecks;
+import com.proofix.agent.proof.Copies;
+import com.proofix.agent.proof.Git;
+import com.proofix.agent.proof.ProofVerdict;
+import com.proofix.agent.proof.ProveTool;
+import com.proofix.agent.proof.TestCommand;
+import com.proofix.runner.angio.AngioException;
+import com.proofix.runner.angio.LoopbackGuard;
+import com.proofix.runner.polyglot.PolyglotEndpoint;
+import com.proofix.runner.polyglot.RepoAnalysis;
+
+import java.io.IOException;
+import java.net.URI;
+import java.nio.file.Path;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeMap;
+import java.util.function.Consumer;
+
+/**
+ * Proves a fix of a Flask, Django or Go app: the Java proof's copies, tests, answer check and verdict
+ * ({@link Copies}, {@link TestCommand}, {@link AnswerCheck}, {@link ProofVerdict}) with the load test and the look inside
+ * the requests of the Quick Check. Order: checks, one question, two copies, the tests on both, then the app started and
+ * measured four times: before, after, after, before. So a computer that gets slower (or faster) meanwhile doesn't look
+ * like a change. The person's folder is never changed, the copies are always removed.
+ */
+public final class RepoProof {
+
+    static final int MAX_ADDRESSES = 5;
+    public static final int SECONDS = 10;
+    static final int WARM_UP_SECONDS = 3;
+    static final Duration TEST_LIMIT = Duration.ofMinutes(10);
+    private static final Set<String> PYTHON_PACKAGES = Set.of("pyproject.toml", "pipfile", "pipfile.lock", "poetry.lock", "uv.lock",
+            "setup.py", "setup.cfg", "environment.yml");
+
+    /**
+     * What the person asked for. {@code page}: a page of the page list ("/users/<int:id>"); {@code addresses}: the
+     * addresses of that page to compare (empty: one with 1 for every variable part), the first one is load tested.
+     */
+    public record Request(String ref, String method, String page, List<String> addresses, List<Integer> levels, int secondsPerLevel,
+                          int targetP95Ms, String startCommand, String baseUrl, String healthPath, String testCommand) {
+        public Request {
+            addresses = List.copyOf(addresses);
+            levels = List.copyOf(levels);
+        }
+    }
+
+    /** The question: what will run, and which local files are copied. */
+    public record Proposal(String what, String before, ChangeChecks.Change change, boolean tests, List<String> addresses, List<Integer> levels,
+                    int seconds, Duration estimate, List<String> files) implements Approver.Ask {
+        @Override
+        public String question() {
+            StringBuilder s = new StringBuilder("Prove ").append(what).append(" against your current code (").append(before).append(")? ")
+                    .append(change.summary()).append('.');
+            if (!change.flags().isEmpty()) s.append(" Note: ").append(String.join("; ", change.flags())).append('.');
+            s.append(" DevBuddy will make two temporary copies of your code, ")
+                    .append(tests ? "run your tests on both, " : "not run any tests (there is no test command), ")
+                    .append("compare the answers of ").append(String.join(", ", addresses)).append(", and run the same load test (")
+                    .append(String.join(", ", levels.stream().map(String::valueOf).toList()))
+                    .append(levels.equals(List.of(1)) ? " user, " : " users, ").append(seconds)
+                    .append(" s each) twice on each copy: about ").append(Approver.roughly(estimate)).append(" plus tests and app starts.");
+            if (!files.isEmpty()) {
+                s.append(" These local files are not in git, so DevBuddy copies them into the two copies and deletes those copies afterwards: ")
+                        .append(String.join(", ", files)).append('.');
+            }
+            if (tests) s.append(" Your tests run with your own settings: be sure they use a test database.");
+            return s.append(" The copies use the same settings and database server as your app. Your folder is not changed. [y/n] ").toString();
+        }
+    }
+
+    /** Why there is no proof, in words for the person. */
+    static final class Refused extends Exception {
+        Refused(String why) {
+            super(why);
+        }
+    }
+
+    /** One start of one copy. */
+    private record Side(List<PolyglotRepoService.LevelSummary> levels, List<AnswerCheck.Answers> answers, Double dbCalls, boolean traced) {}
+
+    private final PolyglotRepoService service;
+    private final Approver approver;
+    private final Consumer<String> say;
+    private final Map<String, String> env;
+    private final Clock clock;
+
+    public RepoProof(PolyglotRepoService service, Approver approver, Consumer<String> say, Map<String, String> env, Clock clock) {
+        this.service = service;
+        boolean[] noPackages = {false}; // the copies are started up to four times: a no to the packages is asked for once
+        this.approver = approver == null ? null : ask -> {
+            boolean packages = ask instanceof Approver.InstallProposal;
+            if (packages && noPackages[0]) return false;
+            boolean yes = approver.approve(ask);
+            if (packages && !yes) noPackages[0] = true;
+            return yes;
+        };
+        this.say = say;
+        this.env = env;
+        this.clock = clock;
+    }
+
+    /**
+     * The proof's result: "result" is a {@link ProofVerdict} label, or NOT RUN with "why". {@code stopApp} is called right
+     * before the copies are started (the person's own app holds the port); the caller restarts it.
+     */
+    public Map<String, Object> run(RepoAnalysis app, Request q, Runnable stopApp) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("page", q.method() + " " + q.page());
+        out.put("what", "branch " + q.ref());
+        out.put("targetP95Ms", q.targetP95Ms());
+        try {
+            prove(app, q, stopApp, out);
+        } catch (Refused | Copies.Refused e) {
+            notRun(out, e.getMessage());
+        } catch (Git.GitException e) {
+            notRun(out, "DevBuddy could not read your repository: " + e.getMessage());
+        } catch (AngioException | IOException | RuntimeException e) {
+            notRun(out, "the proof stopped: " + (e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage()));
+        }
+        return out;
+    }
+
+    private static void notRun(Map<String, Object> out, String why) {
+        out.put("result", "NOT RUN");
+        out.put("why", why);
+    }
+
+    private void prove(RepoAnalysis app, Request q, Runnable stopApp, Map<String, Object> out)
+            throws Refused, Copies.Refused, Git.GitException, AngioException, IOException {
+        String language = app.primaryLanguage();
+        boolean python = language.equals("python");
+        if (!language.equals("go") && !(python && Set.of("flask", "django").contains(app.primaryFramework()))) {
+            throw new Refused("proofs of cloned apps cover Flask, Django and Go for now");
+        }
+        if (!q.method().equals("GET")) throw new Refused("proofs of cloned apps test GET pages only for now, so they never change your data");
+        List<String> addresses = addresses(app, q);
+        LoopbackGuard.check(q.baseUrl());
+
+        Path folder = app.repoPath();
+        Path data = service.paths().root();
+        Path worktrees = data.resolve("worktrees");
+        Git git = new Git(folder, worktrees.resolve(".no-hooks"), env);
+        Copies.Plan plan;
+        try {
+            plan = Copies.check(git, folder, q.ref());
+        } catch (Copies.Refused e) {
+            if (!e.getMessage().equals(Copies.DIRTY)) throw e;
+            List<String> changedNow = Copies.changed(git, git.toplevel());
+            throw new Refused(Copies.DIRTY + " Changed: " + String.join(", ", changedNow.subList(0, Math.min(3, changedNow.size())))
+                    + (changedNow.size() > 3 ? " and " + (changedNow.size() - 3) + " more" : ""));
+        }
+        String what = ProveTool.what(q.ref(), plan.after());
+        out.put("what", what);
+        out.put("ref", plan.ref());
+        out.put("before", plan.beforeShort());
+        out.put("after", plan.afterShort());
+        String changed = git.nameStatus(plan.before(), plan.after());
+        refuseChange(changed, python);
+        Path appDir = folder.resolve(app.appPath()).normalize();
+        List<String> start = split(q.startCommand().isBlank() ? app.startCommandDisplay() : q.startCommand(), "start");
+        List<String> tests = q.testCommand().isBlank() ? null : split(q.testCommand(), "test");
+        LinkedInstall linked = LinkedInstall.find(python ? CommandWords.resolveIn(start, appDir).get(0) : "", plan.top());
+        List<String> files = LocalFiles.find(folder, git.ignored());
+        if (files.size() > LocalFiles.MAX_FILES || LocalFiles.bytes(folder, files) > LocalFiles.MAX_BYTES) {
+            throw new Refused("the app's local files (.env and SQLite databases) are too many or too big to copy");
+        }
+        ChangeChecks.Change change = ChangeChecks.of(changed, git.stat(plan.before(), plan.after()));
+        out.put("change", change.toJson());
+
+        Duration estimate = Duration.ofSeconds(4L * (WARM_UP_SECONDS + (long) q.levels().size() * q.secondsPerLevel()));
+        if (approver == null || !approver.approve(new Proposal(what, plan.beforeShort(), change, tests != null, addresses, q.levels(),
+                q.secondsPerLevel(), estimate, files))) {
+            throw new Refused("you said no to the proof");
+        }
+
+        stopApp.run();
+        if (!portFree(q.baseUrl())) {
+            throw new Refused("another program is using " + q.baseUrl() + ". Stop it first, so DevBuddy can start the copies there");
+        }
+        String id = "repo-" + clock.instant().toEpochMilli();
+        Copies copies = Copies.create(git, plan, worktrees, id);
+        List<Path> made = new ArrayList<>();
+        Thread hook = new Thread(() -> cleanUp(copies, made), "devbuddy-remove-repo-copies");
+        Runtime.getRuntime().addShutdownHook(hook);
+        try {
+            say.accept("Proof: made two temporary copies of your code.");
+            synchronized (made) {
+                made.addAll(LocalFiles.copy(folder, files, copies.before()));
+                made.addAll(LocalFiles.copy(folder, files, copies.after()));
+            }
+            measure(app, q, addresses, plan, what, copies, appDir, start, tests, linked, data.resolve("apps"), id, out);
+        } finally {
+            if (!cleanUp(copies, made)) {
+                String left = "DevBuddy could not delete every temporary copy. Please delete " + worktrees.resolve(id + "-before") + " and "
+                        + worktrees.resolve(id + "-after") + (files.isEmpty() ? "" : ": they may hold your local files (" + String.join(", ", files) + ")");
+                say.accept(left + ".");
+                out.put("copiesLeft", true);
+            } else {
+                say.accept("Proof: removed the two copies.");
+            }
+            portFree(q.baseUrl()); // the person's own app is started next
+            try {
+                Runtime.getRuntime().removeShutdownHook(hook);
+            } catch (IllegalStateException e) {
+                // DevBuddy is ending; the hook runs
+            }
+        }
+    }
+
+    /** A stopped app's port can look busy for a moment longer; false when it still is after 10 s. */
+    static boolean portFree(String baseUrl) {
+        for (int i = 0; ReadyCheck.portBusy(baseUrl); i++) {
+            if (i == 50) return false;
+            try {
+                Thread.sleep(200);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private boolean cleanUp(Copies copies, List<Path> made) {
+        service.stopApp(); // it holds files of its copy open
+        boolean all;
+        synchronized (made) {
+            all = LocalFiles.delete(made); // first: they may hold passwords
+        }
+        copies.close();
+        return all && copies.gone();
+    }
+
+    private void measure(RepoAnalysis app, Request q, List<String> addresses, Copies.Plan plan, String what, Copies copies, Path appDir,
+                         List<String> start, List<String> tests, LinkedInstall linked, Path logs, String id, Map<String, Object> out)
+            throws Refused, AngioException {
+        linked.check(copies.before(), copies.before().resolve(app.appPath()).normalize(), env);
+        linked.check(copies.after(), copies.after().resolve(app.appPath()).normalize(), env);
+        TestCommand.Result tb = null;
+        TestCommand.Result ta = null;
+        if (tests != null) {
+            say.accept("Proof: running your tests on your current code...");
+            tb = test(tests, app, linked, appDir, copies.before(), copies.beforeRoot(), logs.resolve(id + "-tests-before.log"));
+            say.accept("Proof: your tests on your current code: " + tb.describe(TEST_LIMIT) + ".");
+            if (!tb.finished()) throw new Refused("your tests on your current code " + tb.describe(TEST_LIMIT) + ", so there is nothing to compare the fix with");
+            say.accept("Proof: running your tests on " + what + "...");
+            ta = test(tests, app, linked, appDir, copies.after(), copies.afterRoot(), logs.resolve(id + "-tests-after.log"));
+            say.accept("Proof: your tests on " + what + ": " + ta.describe(TEST_LIMIT) + ".");
+            out.put("testsBefore", tb.toJson(TEST_LIMIT));
+            out.put("testsAfter", ta.toJson(TEST_LIMIT));
+        }
+
+        List<Side> before = new ArrayList<>();
+        List<Side> after = new ArrayList<>();
+        String afterProblem = null;
+        boolean broke = false;
+        List<Set<String>> clocks = addresses.stream().map(a -> Set.<String>of()).toList(); // lines that show the time now
+        for (boolean fix : new boolean[] {false, true, true, false}) {
+            if (fix && broke) continue; // its answers are wrong already: no more load
+            String name = fix ? what : "your current code";
+            Path copy = fix ? copies.after() : copies.before();
+            say.accept("Proof: starting " + name + " (run " + ((fix ? after : before).size() + 1) + " of 2)...");
+            RepoAnalysis there = in(app, copy, appDir, start);
+            AppStarter.Started s = AppStarter.start(service, there, line(there.startCommand()), q.baseUrl(), q.healthPath(), false, x -> { }, approver,
+                    linked.roots().isEmpty() ? Map.of() : Map.of("PYTHONPATH", linked.first(copy)));
+            if (s.failure() != null) {
+                say.accept("Proof: " + name + " did not start: " + s.failure()); // with the app's last lines and paths: for the page only
+                String reason = s.failure().lines().findFirst().orElse("").strip().replaceAll("[.:]+$", "");
+                if (!fix) throw new Refused("your current code did not start from its copy (" + reason + "). A copy has only "
+                        + "what is in git, .env files and SQLite databases: does the app need another local file?");
+                afterProblem = "the app did not start from " + what + " (" + reason + ")";
+                break;
+            }
+            Side side = side(q, addresses, s, fix, !broke);
+            service.stopApp();
+            portFree(q.baseUrl());
+            AnswerCheck.Diff diff = null;
+            if (!before.isEmpty()) {
+                // a line that differs only in a time: whether it is a clock is known after the second run of the old code
+                List<Set<String>> times = clocks(before.get(0).answers(), side.answers());
+                diff = answersDiff(addresses, without(before.get(0).answers(), times), side.answers());
+                if (!fix) clocks = times;
+            }
+            boolean same = diff == null || diff.same();
+            if (!fix && !same) {
+                throw new Refused("your current code's own answers changed during the proof (" + diff.line().replaceFirst("^changed: ", "") + "), so the data is changing and the fix can't be judged fairly. "
+                        + "Try again with data that stays the same");
+            }
+            if (fix && !same) broke = true;
+            if (fix || !broke) (fix ? after : before).add(side);
+        }
+
+        if (!after.isEmpty() && before.stream().anyMatch(Side::traced) != after.stream().allMatch(Side::traced)) {
+            throw new Refused("tracing worked on one copy only, so the times can't be compared fairly");
+        }
+        AnswerCheck.Diff answers = null;
+        for (Side a : after) {
+            answers = answersDiff(addresses, without(before.get(0).answers(), clocks), a.answers());
+            if (!answers.same()) break;
+        }
+        List<Map<String, Object>> bl = levels(before);
+        List<Map<String, Object>> al = levels(after);
+        ProofVerdict.Result v = ProofVerdict.decide(new ProofVerdict.Input(what, q.method() + " " + addresses.get(0), q.targetP95Ms(), bl, al, tb, ta,
+                TEST_LIMIT, answers, afterProblem));
+        boolean compared = !after.isEmpty() && before.get(0).answers().stream().allMatch(AnswerCheck.Answers::comparable);
+        if (v.users() != null) v = careful(v, p95s(before, v.users()), p95s(after, v.users()), compared);
+
+        out.putAll(v.toJson());
+        List<String> lines = new ArrayList<>();
+        for (String l : v.lines()) {
+            if (l.startsWith("Runs: before none, after none")) continue;
+            lines.add(l.equals("Tests not run: no --test-cmd") ? "Tests not run: there is no test command." : l);
+        }
+        int times = clocks.stream().mapToInt(Set::size).sum();
+        if (times > 0) lines.add("Not compared: " + times + (times == 1 ? " line that shows" : " lines that show") + " the current time (it changed for your current code too).");
+        Double cb = calls(before);
+        Double ca = calls(after);
+        if (cb != null && ca != null) {
+            lines.add("Database calls per request: " + Math.round(cb) + " -> " + Math.round(ca) + ".");
+            out.put("dbCallsBefore", Math.round(cb));
+            out.put("dbCallsAfter", Math.round(ca));
+        } else {
+            lines.add("Database calls not counted: " + (app.primaryLanguage().equals("go") ? "DevBuddy has no tracing for Go yet." : "the requests were not traced."));
+        }
+        if (Set.of("flask", "django").contains(app.primaryFramework()) && (start.contains("runserver") || start.contains("flask"))) {
+            lines.add("Measured on the development server: compare the two times with each other, not with production.");
+        }
+        out.put("headline", v.headline());
+        out.put("lines", lines);
+        out.put("beforeLevels", bl);
+        out.put("afterLevels", al);
+        if (answers != null) out.put("answersDiff", answers.toJson());
+        out.put("baselineHash", before.get(0).answers().get(0).baselineHash());
+        evidence(out, q, id);
+    }
+
+    /** {@code load} false: the answers only. Answers first, then a short warm-up that isn't counted, then the load. */
+    private Side side(Request q, List<String> addresses, AppStarter.Started s, boolean fix, boolean load) throws Refused, AngioException {
+        Set<String> ignored = AnswerCheck.ignoredFromEnv(env);
+        List<AnswerCheck.Answers> answers = new ArrayList<>();
+        for (String a : addresses) {
+            AnswerCheck.Answers got = AnswerCheck.settled(q.baseUrl(), "GET", a, null, ignored, answers.isEmpty() ? AnswerCheck.SETTLE : Duration.ofSeconds(5));
+            if (!fix && !got.working()) {
+                throw new Refused(a + " answered " + String.join(", ", got.statuses()) + " on your current code, so there is nothing to compare. "
+                        + "Check the address, the login and the data");
+            }
+            answers.add(got);
+        }
+        if (!load) return new Side(List.of(), answers, null, s.notTraced() == null);
+        PolyglotRepoService.QuickCheckRequest warm = new PolyglotRepoService.QuickCheckRequest(q.baseUrl(), "GET", addresses.get(0), null,
+                List.of(q.levels().get(0)), WARM_UP_SECONDS);
+        service.runQuickCheck(warm, null);
+        InsideLook look = s.notTraced() != null ? InsideLook.off(s.notTraced()) : InsideLook.on(service.paths(), s.analysis(), s.checkBegins());
+        PolyglotRepoService.QuickCheckResult r = service.runQuickCheck(new PolyglotRepoService.QuickCheckRequest(q.baseUrl(), "GET", addresses.get(0),
+                null, q.levels(), q.secondsPerLevel()), null, look.open("GET", addresses.get(0)));
+        say.accept("Proof: slowest 5% at " + r.levels().stream().map(l -> l.users() + (l.users() == 1 ? " user: " : " users: ") + Math.round(l.p95Ms()) + " ms")
+                .reduce((x, y) -> x + ", " + y).orElse("no level: nothing answered") + ".");
+        return new Side(r.levels(), answers, look.dbCalls(), s.notTraced() == null);
+    }
+
+    private TestCommand.Result test(List<String> words, RepoAnalysis app, LinkedInstall linked, Path appDir, Path copy, Path root, Path log) {
+        Path dir = copy.resolve(app.appPath()).normalize();
+        return new TestCommand(words(words, appDir, dir), TEST_LIMIT, linked.env(copy, env), clock).run(dir, root, log);
+    }
+
+    /**
+     * Two runs of the same code never take exactly as long. A faster or slower fix counts only when even its two runs
+     * closest to the old code's show the change; and PROVEN needs answers whose values could be compared.
+     */
+    static ProofVerdict.Result careful(ProofVerdict.Result v, List<Double> before, List<Double> after, boolean compared) {
+        ProofVerdict.Kind kind = v.kind();
+        List<String> lines = new ArrayList<>(v.lines());
+        boolean faster = kind == ProofVerdict.Kind.PROVEN || kind == ProofVerdict.Kind.IMPROVED;
+        if (faster || kind == ProofVerdict.Kind.WORSE) {
+            double bLow = before.stream().mapToDouble(x -> x).min().orElse(0);
+            double bHigh = before.stream().mapToDouble(x -> x).max().orElse(0);
+            double aLow = after.stream().mapToDouble(x -> x).min().orElse(0);
+            double aHigh = after.stream().mapToDouble(x -> x).max().orElse(0);
+            boolean clear = faster ? aHigh <= bLow * (1 - Thresholds.FIX_MIN_IMPROVEMENT) : aLow >= bHigh * (1 + Thresholds.FIX_MIN_IMPROVEMENT);
+            if (!clear) {
+                kind = ProofVerdict.Kind.NO_REAL_CHANGE;
+                lines.add(1, "The runs differ too much to call this a change: before " + ms(before) + ", after " + ms(after) + ".");
+            }
+        }
+        if (kind == ProofVerdict.Kind.PROVEN && !compared) {
+            kind = ProofVerdict.Kind.IMPROVED;
+            lines.add(1, "The page's answers are different every time, so DevBuddy can't tell whether they stayed right: not proven.");
+        }
+        if (kind == v.kind()) return v;
+        return new ProofVerdict.Result(kind, v.users(), v.beforeP95(), v.afterP95(), v.beforeRunId(), v.afterRunId(), v.broke(),
+                v.headline().replace(": " + v.kind().label, ": " + kind.label), lines);
+    }
+
+    private static String ms(List<Double> runs) {
+        return String.join(" and ", runs.stream().map(r -> Math.round(r) + " ms").toList());
+    }
+
+    private static List<Double> p95s(List<Side> sides, int users) {
+        return sides.stream().flatMap(s -> s.levels().stream()).filter(l -> l.users() == users).map(PolyglotRepoService.LevelSummary::p95Ms).toList();
+    }
+
+    /** Both runs of a copy as one: counts added, times averaged. A level one run didn't reach is left out. */
+    private static List<Map<String, Object>> levels(List<Side> sides) {
+        Map<Integer, List<PolyglotRepoService.LevelSummary>> by = new TreeMap<>();
+        for (Side s : sides) for (PolyglotRepoService.LevelSummary l : s.levels()) by.computeIfAbsent(l.users(), k -> new ArrayList<>()).add(l);
+        List<Map<String, Object>> out = new ArrayList<>();
+        by.forEach((users, runs) -> {
+            if (runs.size() < sides.size()) return;
+            long requests = runs.stream().mapToLong(PolyglotRepoService.LevelSummary::requests).sum();
+            long limited = runs.stream().mapToLong(PolyglotRepoService.LevelSummary::rateLimited).sum();
+            long errors = runs.stream().mapToLong(PolyglotRepoService.LevelSummary::errors).sum();
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("users", users);
+            m.put("requests", requests);
+            m.put("avgMs", mean(runs.stream().mapToDouble(PolyglotRepoService.LevelSummary::avgMs)));
+            m.put("p95Ms", mean(runs.stream().mapToDouble(PolyglotRepoService.LevelSummary::p95Ms)));
+            m.put("errors", errors);
+            m.put("errorShare", requests == limited ? 0.0 : (double) errors / (requests - limited));
+            m.put("rateLimited", limited);
+            out.add(m);
+        });
+        return out;
+    }
+
+    private static double mean(java.util.stream.DoubleStream values) {
+        return Math.round(values.average().orElse(0) * 100) / 100.0;
+    }
+
+    private static Double calls(List<Side> sides) {
+        if (sides.isEmpty() || sides.stream().anyMatch(s -> s.dbCalls() == null)) return null;
+        return sides.stream().mapToDouble(Side::dbCalls).average().orElse(0);
+    }
+
+    private static List<Set<String>> clocks(List<AnswerCheck.Answers> a, List<AnswerCheck.Answers> b) {
+        List<Set<String>> out = new ArrayList<>();
+        for (int i = 0; i < a.size(); i++) out.add(AnswerCheck.clockOnly(a.get(i), b.get(i)));
+        return out;
+    }
+
+    private static List<AnswerCheck.Answers> without(List<AnswerCheck.Answers> answers, List<Set<String>> paths) {
+        List<AnswerCheck.Answers> out = new ArrayList<>();
+        for (int i = 0; i < answers.size(); i++) out.add(answers.get(i).without(paths.get(i)));
+        return out;
+    }
+
+    /** All addresses as one comparison; the first that changed is named. */
+    static AnswerCheck.Diff answersDiff(List<String> addresses, List<AnswerCheck.Answers> before, List<AnswerCheck.Answers> after) {
+        AnswerCheck.Diff first = null;
+        int changed = 0;
+        String where = null;
+        for (int i = 0; i < addresses.size(); i++) {
+            AnswerCheck.Diff d = AnswerCheck.compare(before.get(i), after.get(i));
+            if (first == null || first.same() && !d.same()) {
+                first = d;
+                where = addresses.get(i);
+            }
+            if (!d.same()) changed++;
+        }
+        if (addresses.size() == 1) return first;
+        if (changed == 0) return new AnswerCheck.Diff(true, first.line() + " (" + addresses.size() + " addresses compared)", List.of(), List.of());
+        return new AnswerCheck.Diff(false, first.line() + " (at " + where + "; " + changed + " of " + addresses.size() + " addresses changed)",
+                first.missing(), first.added(), first.rowCountChanged(), first.orderChanged(), first.valuesChanged());
+    }
+
+    /** The addresses to compare, each one of the page that was asked for. */
+    static List<String> addresses(RepoAnalysis app, Request q) throws Refused {
+        List<String> out = new ArrayList<>();
+        for (String a : q.addresses()) if (!a.isBlank() && !out.contains(a.strip())) out.add(a.strip());
+        if (out.isEmpty()) out.add(PolyglotRepoService.sanitizePathParams(q.page()));
+        if (out.size() > MAX_ADDRESSES) throw new Refused("give at most " + MAX_ADDRESSES + " addresses to compare");
+        PolyglotEndpoint page = null;
+        for (String a : out) {
+            boolean plain = a.length() <= 300 && a.startsWith("/") && !a.startsWith("//") && a.chars().allMatch(c -> c > ' ' && c < 127 && "<>{}\"\\^`|".indexOf(c) < 0);
+            if (plain) {
+                try {
+                    URI.create(a);
+                } catch (IllegalArgumentException e) {
+                    plain = false;
+                }
+            }
+            if (!plain) throw new Refused("\"" + a + "\" is not an address like /users/1");
+            PolyglotEndpoint p = TracedCheck.page(app.endpoints(), "GET", a);
+            if (p == null) throw new Refused(a + " doesn't belong to exactly one GET page of the page list");
+            if (page != null && !p.path().equals(page.path())) throw new Refused("the addresses belong to different pages: " + page.path() + " and " + p.path());
+            page = p;
+        }
+        return out;
+    }
+
+    /** Changes a copy can't show fairly or safely. */
+    static void refuseChange(String nameStatus, boolean python) throws Refused {
+        for (String line : nameStatus.split("\\R")) {
+            String[] parts = line.split("\t");
+            if (parts.length < 2) continue;
+            String path = parts[parts.length - 1].strip();
+            String low = path.toLowerCase(Locale.ROOT);
+            String name = low.substring(low.lastIndexOf('/') + 1);
+            if (("/" + low).matches(".*/(migrations?|alembic/versions)/.*") && !name.equals("__init__.py")) {
+                throw new Refused("the fix changes the database (" + path + "). DevBuddy doesn't run migrations, because that would change your "
+                        + "real database. Prove the code change without the migration, or on a test database that already has it");
+            }
+            if (python && (PYTHON_PACKAGES.contains(name) || name.matches("(.*[-_.])?requirements([-_.].*)?\\.(txt|in)") || low.matches("(.*/)?requirements/.*\\.(txt|in)"))) {
+                throw new Refused("the fix changes the app's packages (" + path + "), but both copies use the packages installed now, so the "
+                        + "result could be wrong. Prove the code change on a branch without it");
+            }
+        }
+    }
+
+    private static List<String> split(String command, String what) throws Refused {
+        try {
+            return CommandWords.split(command);
+        } catch (CommandWords.CommandException e) {
+            throw new Refused("the " + what + " command can't be read" + (command.isBlank() ? ": it is empty" : ""));
+        }
+    }
+
+    /**
+     * The command for a copy: a program git leaves out (the app's own .venv) is taken from the person's folder, everything
+     * else from the copy.
+     */
+    static List<String> words(List<String> command, Path appDir, Path copyDir) {
+        List<String> here = CommandWords.resolveIn(command, copyDir);
+        return here.equals(command) ? CommandWords.resolveIn(command, appDir) : here;
+    }
+
+    private static RepoAnalysis in(RepoAnalysis a, Path copy, Path appDir, List<String> start) {
+        List<String> known = words(start, appDir, copy.resolve(a.appPath()).normalize());
+        return new RepoAnalysis(a.repoName(), copy, a.primaryLanguage(), a.primaryFramework(), a.runtime(), a.defaultPort(), a.suggestedBaseUrl(),
+                a.healthPath(), a.installCommand(), known, line(known), a.stacks(), a.endpoints(), a.totalFilesScanned(),
+                a.hasJavaCodeMapSupport(), a.warnings(), a.appPath(), a.database(), a.testCommand(), a.pagesFrom());
+    }
+
+    /** The words as one line that {@link CommandWords#split} reads back. */
+    private static String line(List<String> words) {
+        return String.join(" ", words.stream().map(w -> w.isEmpty() || w.chars().anyMatch(Character::isWhitespace) ? "\"" + w + "\"" : w).toList());
+    }
+
+    /** The evidence packet for the other tools; a write failure never changes the verdict. */
+    private void evidence(Map<String, Object> out, Request q, String id) {
+        try {
+            Instant now = clock.instant();
+            Map<String, Object> packet = EvidencePacket.fromProof(out, q.method() + " " + q.page(), q.targetP95Ms(), id, now);
+            out.put("evidenceFile", EvidencePacket.write(EvidencePacket.dir(env, service.paths().root()), packet).toString());
+        } catch (IOException | RuntimeException e) {
+            out.put("evidenceFile", "not written");
+        }
+    }
+}
