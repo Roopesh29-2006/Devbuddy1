@@ -106,6 +106,23 @@ class TracersTest {
         assertEquals(List.of(), tracerFolders("python"));
     }
 
+    /** Environments made by uv have no pip: the Python they were made from installs the same files. */
+    @Test
+    void withoutPipTheBasePythonInstalls() {
+        String base = dir.resolve("base/python.exe").toAbsolutePath().toString();
+        Tracers t = new Tracers(new AngioPaths(dir), (command, at, env, limit) -> {
+            ran.add(command);
+            if (command.contains("install")) return command.get(0).equals(base) ? new Tracers.Out(0, "") : new Tracers.Out(1, "python: No module named pip");
+            return new Tracers.Out(0, command.toString().contains("_base_executable") ? base + "\n" : version);
+        });
+        Tracers.Setup s = t.prepare(Tracers.PYTHON, List.of("python", "-m", "flask", "run"), "python", Map.of(), says(true), x -> { });
+        assertTrue(s.on(), s.why());
+        assertEquals(1, asked.size(), "asked once");
+        List<String> pip = ran.get(ran.size() - 1);
+        assertEquals(base, pip.get(0));
+        assertTrue(pip.containsAll(List.of("--require-hashes", "--no-deps", "--only-binary=:all:", "--target")), "the same checks");
+    }
+
     @Test
     void oldVersionsAreOnlyTimed() {
         version = "3.9";

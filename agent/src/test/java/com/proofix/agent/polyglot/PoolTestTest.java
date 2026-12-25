@@ -102,7 +102,7 @@ class PoolTestTest {
     }
 
     private static PoolTest.Run run(double p95, double errors, double wait, List<CallSites.Repeated> repeated) {
-        return new PoolTest.Run(p95, p95, errors, wait, new CallSites(20, 52, repeated, true, wait, p95, true, 5));
+        return new PoolTest.Run(p95, p95, errors, wait, new CallSites(20, 52, repeated, true, wait, p95, true, 5, null));
     }
 
     private static Map<String, Object> decide(double[] old, double[] with, double errorsOld, double errorsWith, double waitOld, double waitWith) {

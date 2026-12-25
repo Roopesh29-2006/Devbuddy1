@@ -270,7 +270,7 @@ const DBRepo = (() => {
   function badgeClass(status) {
     if (status === "PASS") return "pass";
     if (status === "DEGRADED") return "degraded";
-    if (status === "SCHEMA" || status === "AUTH" || status === "NOT_FOUND" || status === "SKIPPED") return "auth";
+    if (status === "SCHEMA" || status === "AUTH" || status === "NOT_FOUND" || status === "SKIPPED" || status === "NO_ADDRESS") return "auth";
     return "err";
   }
 
@@ -382,6 +382,8 @@ const DBRepo = (() => {
 
   DB.on("repo_pages", e => {
     if (e.analysis) fillPages(e.analysis);
+    const cmd = (e.analysis && e.analysis.startCommandDisplay) || "";
+    if (/^[A-Za-z_]\w*=/.test(cmd) && $("repo-cmd")) $("repo-cmd").value = cmd; // DevBuddy had to add a setting
   });
 
   DB.on("repo_app", e => {
@@ -427,7 +429,8 @@ const DBRepo = (() => {
     const note = $("sweep-note");
     const schemaPart = (e.schemaRequired || 0) > 0 ? ", " + e.schemaRequired + " SCHEMA" : "";
     const summary = "Done: " + (e.passed || 0) + " PASS, " + (e.degraded || 0) + " DEGRADED"
-      + schemaPart + ", " + (e.authRequired || 0) + " AUTH, " + (e.skipped || 0) + " SKIPPED (would change data), " + (e.errors || 0) + " ERROR";
+      + schemaPart + ", " + (e.authRequired || 0) + " AUTH, " + (e.skipped || 0) + " SKIPPED (would change data), "
+      + ((e.noAddress || 0) > 0 ? e.noAddress + " not tested (no real address found), " : "") + (e.errors || 0) + " ERROR";
     if (note) note.textContent = (e.loginNote ? e.loginNote + " " : "") + summary;
     setStatus(e.loginNote || "All Endpoints Sweep -> " + summary, (e.errors || 0) > 0 || (e.degraded || 0) > 0 ? "bad" : "good");
   });

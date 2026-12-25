@@ -172,7 +172,9 @@ public final class RepoProof {
         String changed = git.nameStatus(plan.before(), plan.after());
         refuseChange(changed, python);
         Path appDir = folder.resolve(app.appPath()).normalize();
-        List<String> start = split(q.startCommand().isBlank() ? app.startCommandDisplay() : q.startCommand(), "start");
+        CommandWords.WithSettings given = CommandWords.settings(split(q.startCommand().isBlank() ? app.startCommandDisplay() : q.startCommand(), "start"));
+        List<String> start = given.words();
+        if (start.isEmpty()) throw new Refused("the start command has only settings, no program");
         List<String> tests = q.testCommand().isBlank() ? null : split(q.testCommand(), "test");
         LinkedInstall linked = LinkedInstall.find(python ? CommandWords.resolveIn(start, appDir).get(0) : "", plan.top());
         List<String> files = LocalFiles.find(folder, git.ignored());
@@ -203,7 +205,7 @@ public final class RepoProof {
                 made.addAll(LocalFiles.copy(folder, files, copies.before()));
                 made.addAll(LocalFiles.copy(folder, files, copies.after()));
             }
-            measure(app, q, addresses, plan, what, copies, appDir, start, tests, linked, data.resolve("apps"), id, out);
+            measure(app, q, addresses, plan, what, copies, appDir, given, tests, linked, data.resolve("apps"), id, out);
         } finally {
             if (!cleanUp(copies, made)) {
                 String left = "DevBuddy could not delete every temporary copy. Please delete " + worktrees.resolve(id + "-before") + " and "
@@ -247,19 +249,20 @@ public final class RepoProof {
     }
 
     private void measure(RepoAnalysis app, Request q, List<String> addresses, Copies.Plan plan, String what, Copies copies, Path appDir,
-                         List<String> start, List<String> tests, LinkedInstall linked, Path logs, String id, Map<String, Object> out)
+                         CommandWords.WithSettings given, List<String> tests, LinkedInstall linked, Path logs, String id, Map<String, Object> out)
             throws Refused, AngioException {
+        List<String> start = given.words();
         linked.check(copies.before(), copies.before().resolve(app.appPath()).normalize(), env);
         linked.check(copies.after(), copies.after().resolve(app.appPath()).normalize(), env);
         TestCommand.Result tb = null;
         TestCommand.Result ta = null;
         if (tests != null) {
             say.accept("Proof: running your tests on your current code...");
-            tb = test(tests, app, linked, appDir, copies.before(), copies.beforeRoot(), logs.resolve(id + "-tests-before.log"));
+            tb = test(tests, given, app, linked, appDir, copies.before(), copies.beforeRoot(), logs.resolve(id + "-tests-before.log"));
             say.accept("Proof: your tests on your current code: " + tb.describe(TEST_LIMIT) + ".");
             if (!tb.finished()) throw new Refused("your tests on your current code " + tb.describe(TEST_LIMIT) + ", so there is nothing to compare the fix with");
             say.accept("Proof: running your tests on " + what + "...");
-            ta = test(tests, app, linked, appDir, copies.after(), copies.afterRoot(), logs.resolve(id + "-tests-after.log"));
+            ta = test(tests, given, app, linked, appDir, copies.after(), copies.afterRoot(), logs.resolve(id + "-tests-after.log"));
             say.accept("Proof: your tests on " + what + ": " + ta.describe(TEST_LIMIT) + ".");
             out.put("testsBefore", tb.toJson(TEST_LIMIT));
             out.put("testsAfter", ta.toJson(TEST_LIMIT));
@@ -279,7 +282,7 @@ public final class RepoProof {
             int run = (fix ? after : before).size() + 1;
             say.accept("Proof: starting " + name + " (run " + run + (run > 2 ? ", extra" : " of 2") + ")...");
             RepoAnalysis there = in(app, copy, appDir, start);
-            AppStarter.Started s = AppStarter.start(service, there, line(there.startCommand()), q.baseUrl(), q.healthPath(), false, x -> { }, approver,
+            AppStarter.Started s = AppStarter.start(service, there, AppStarter.line(java.util.stream.Stream.concat(given.prefix().stream(), there.startCommand().stream()).toList()), q.baseUrl(), q.healthPath(), false, x -> { }, approver,
                     linked.roots().isEmpty() ? Map.of() : Map.of("PYTHONPATH", linked.first(copy)));
             if (s.failure() != null) {
                 say.accept("Proof: " + name + " did not start: " + s.failure()); // with the app's last lines and paths: for the page only
@@ -423,9 +426,14 @@ public final class RepoProof {
         return new Side(r.levels(), answers, look.dbCalls(), s.notTraced() == null);
     }
 
-    private TestCommand.Result test(List<String> words, RepoAnalysis app, LinkedInstall linked, Path appDir, Path copy, Path root, Path log) {
+    /** The tests get the start command's settings; the test command's own come on top. */
+    private TestCommand.Result test(List<String> command, CommandWords.WithSettings start, RepoAnalysis app, LinkedInstall linked, Path appDir, Path copy, Path root, Path log) {
         Path dir = copy.resolve(app.appPath()).normalize();
-        return new TestCommand(words(words, appDir, dir), TEST_LIMIT, linked.env(copy, env), clock).run(dir, root, log);
+        CommandWords.WithSettings own = CommandWords.settings(command);
+        Map<String, String> all = new java.util.HashMap<>(env);
+        all.putAll(start.settings());
+        all.putAll(own.settings());
+        return new TestCommand(words(own.words(), appDir, dir), TEST_LIMIT, linked.env(copy, all), clock).run(dir, root, log);
     }
 
     /**
@@ -592,13 +600,8 @@ public final class RepoProof {
     private static RepoAnalysis in(RepoAnalysis a, Path copy, Path appDir, List<String> start) {
         List<String> known = words(start, appDir, copy.resolve(a.appPath()).normalize());
         return new RepoAnalysis(a.repoName(), copy, a.primaryLanguage(), a.primaryFramework(), a.runtime(), a.defaultPort(), a.suggestedBaseUrl(),
-                a.healthPath(), a.installCommand(), known, line(known), a.stacks(), a.endpoints(), a.totalFilesScanned(),
+                a.healthPath(), a.installCommand(), known, AppStarter.line(known), a.stacks(), a.endpoints(), a.totalFilesScanned(),
                 a.hasJavaCodeMapSupport(), a.warnings(), a.appPath(), a.database(), a.testCommand(), a.pagesFrom());
-    }
-
-    /** The words as one line that {@link CommandWords#split} reads back. */
-    private static String line(List<String> words) {
-        return String.join(" ", words.stream().map(w -> w.isEmpty() || w.chars().anyMatch(Character::isWhitespace) ? "\"" + w + "\"" : w).toList());
     }
 
     /** The evidence packet for the other tools; a write failure never changes the verdict. */

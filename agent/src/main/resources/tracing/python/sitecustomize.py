@@ -149,8 +149,47 @@ def install(trace_file, sample, lib, round_file, calls):
     provider = TracerProvider(resource=Resource({"service.name": SERVICE}),
                               sampler=ParentBased(FirstThenShare(TraceIdRatioBased(sample))))
 
+    now = threading.local()  # the request that this thread's server is answering
+
+    def sent(before):
+        if before:
+            now.span = None
+            return None
+        span, now.span = getattr(now, "span", None), None
+        if span is None:
+            return None
+
+        def report(pieces, size, sending, total):
+            begun = time.time_ns()
+            line = json.dumps({"resourceSpans": [{"resource": {"attributes": [attribute("service.name", SERVICE)]}, "scopeSpans": [{"spans": [{
+                "traceId": format(span.context.trace_id, "032x"), "spanId": os.urandom(8).hex(),
+                "parentSpanId": format(span.context.span_id, "016x"), "kind": 1,
+                "startTimeUnixNano": str(begun), "endTimeUnixNano": str(begun),
+                "attributes": [attribute("devbuddy.sent." + k, v) for k, v in
+                               (("pieces", pieces), ("bytes", size), ("ns", sending), ("total.ns", total))]}]}]}]}, separators=(",", ":")) + "\n"
+            try:
+                with lock, open(trace_file, "ab", buffering=0) as f:
+                    f.write(line.encode("ascii"))
+            except OSError:
+                pass
+        return report
+
+    def count_pieces(module, cls):
+        def on(m):
+            try:
+                app = getattr(m, cls)
+                app.__call__ = calls.counted(app.__call__, sent)
+            except Exception as e:
+                note("failed pieces " + type(e).__name__)
+        register_post_import_hook(on, module)
+
+    count_pieces("flask.app", "Flask")
+    count_pieces("django.core.handlers.wsgi", "WSGIHandler")
+
     class Places(SpanProcessor):
         def on_start(self, span, parent_context=None):
+            if span.kind.value == 1:
+                now.span = span
             scope = span.instrumentation_scope.name if span.instrumentation_scope else ""
             if span.kind.value == 2 and not scope.endswith(".requests"):
                 try:

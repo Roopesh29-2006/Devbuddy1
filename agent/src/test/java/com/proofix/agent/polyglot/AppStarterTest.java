@@ -112,6 +112,44 @@ class AppStarterTest {
         assertNull(AppStarter.rowsNote(null), "not allowed, so not counted and nothing claimed");
     }
 
+    // --- found on dribdat, pretalx and wger, which did not start ---
+
+    @Test
+    void theCommandsPortCanBeReadAndChanged() {
+        List<String> django = List.of("python", "src/manage.py", "runserver", "127.0.0.1:8000", "--noreload");
+        assertEquals(8000, SafeStart.port(django));
+        assertEquals("127.0.0.1:8123", SafeStart.withPort(django, 8123).get(3));
+        assertEquals(8001, SafeStart.port(List.of("python", "manage.py", "runserver", "8001")));
+        assertEquals(-1, SafeStart.port(List.of("python", "manage.py", "runserver", "--noreload")));
+        assertEquals(List.of("flask", "run", "--port=81"), SafeStart.withPort(List.of("flask", "run", "--port=5000"), 81));
+        assertEquals(5000, SafeStart.port(List.of("python", "-m", "flask", "run", "--host", "127.0.0.1", "--port", "5000")));
+        assertEquals(-1, SafeStart.port(List.of("python", "app.py", "8000")), "not known to be a port");
+    }
+
+    @Test
+    void settingsBeforeACommandAreNotItsProgram() throws Exception {
+        var s = com.proofix.agent.app.CommandWords.settings(com.proofix.agent.app.CommandWords.split("A=1 B_C=\"x y\" python manage.py test k=v"));
+        assertEquals(java.util.Map.of("A", "1", "B_C", "x y"), s.settings());
+        assertEquals(List.of("python", "manage.py", "test", "k=v"), s.words());
+        assertEquals("A=1 \"B_C=x y\"", AppStarter.line(s.prefix()));
+    }
+
+    @Test
+    void developmentSettingsAreNamedNotChosen() throws Exception {
+        Files.writeString(dir.resolve("manage.py"), "os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'settings.main')\n");
+        Files.createDirectories(dir.resolve("settings"));
+        for (String n : List.of("__init__", "main", "local_dev", "ci", "device")) Files.writeString(dir.resolve("settings/" + n + ".py"), "");
+        assertEquals(List.of("settings.local_dev"), DjangoSettings.forDevelopment(dir.resolve("manage.py")));
+        var plain = com.proofix.agent.app.CommandWords.settings(List.of("python", "manage.py", "runserver"));
+        assertTrue(AppStarter.otherSettings(dir, plain).endsWith("start with: DJANGO_SETTINGS_MODULE=settings.local_dev python manage.py runserver"));
+        assertNull(AppStarter.otherSettings(dir, com.proofix.agent.app.CommandWords.settings(List.of("DJANGO_SETTINGS_MODULE=x", "python", "manage.py", "runserver"))));
+
+        Files.writeString(dir.resolve("manage.py"), "os.environ.setdefault(\"DJANGO_SETTINGS_MODULE\", \"site1.settings\")\n");
+        Files.createDirectories(dir.resolve("site1"));
+        for (String n : List.of("settings", "settings_dev", "local_views")) Files.writeString(dir.resolve("site1/" + n + ".py"), "");
+        assertEquals(List.of("site1.settings_dev"), DjangoSettings.forDevelopment(dir.resolve("manage.py")));
+    }
+
     @Test
     void theAppIsTakenFromTheConfirmedCommand() {
         SafeStart.FlaskApp named = SafeStart.flaskApp(List.of("python", "-m", "flask", "--app", "shop:web", "run", "--port", "4000"));

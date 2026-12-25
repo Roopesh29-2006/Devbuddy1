@@ -7,6 +7,7 @@ import com.proofix.agent.polyglot.GitCloneService;
 import com.proofix.agent.polyglot.InsideLook;
 import com.proofix.agent.polyglot.LoginGate;
 import com.proofix.agent.polyglot.PolyglotRepoService;
+import com.proofix.agent.polyglot.RealAddresses;
 import com.proofix.agent.polyglot.PoolSetting;
 import com.proofix.agent.polyglot.PoolTest;
 import com.proofix.agent.polyglot.RepoProof;
@@ -128,6 +129,7 @@ public final class UiWorkbench implements AutoCloseable {
         emitProgress("Analyzing stack, runtime, and endpoints in " + handle.name() + "...");
         RepoAnalysis analysis = repoService.analyzeRepo(handle.localPath());
         currentAnalysis = analysis;
+        startFailed = false;
         inside = null;
         confirmedTestCommand = "";
         lastProofEvent = null;
@@ -150,6 +152,9 @@ public final class UiWorkbench implements AutoCloseable {
     }
 
     /** Java repos keep their own flow; the start, page-list and login rules below are for every other language. */
+    /** The last start or attach in this repo didn't work: whatever answers at its address isn't the app. */
+    private volatile boolean startFailed;
+
     private boolean notJava() {
         RepoAnalysis a = currentAnalysis;
         return a != null && !"java".equals(a.primaryLanguage());
@@ -347,6 +352,7 @@ public final class UiWorkbench implements AutoCloseable {
             }
             app = repoService.startApp(req, line -> emitProgress("app: " + line));
         }
+        startFailed = !app.ready();
         if (events != null) {
             events.emit("repo_app", Map.of("app", app));
             events.emit("notice", Map.of("text", app.message()));
@@ -418,14 +424,13 @@ public final class UiWorkbench implements AutoCloseable {
             }
             return Map.of("accepted", true, "mode", "advice");
         }
-        String refusal = writeRefusal(context);
+        String refusal = notConnected(context);
+        if (refusal == null) refusal = writeRefusal(context);
         if (refusal != null) return Map.of("accepted", false, "why", refusal);
         if (!checkRunning.compareAndSet(false, true)) {
             return Map.of("accepted", false, "why", "A Quick Check is already running.");
         }
-        String baseUrl = textOr(context, "baseUrl",
-                repoService.activeApp().map(PolyglotRepoService.RunningApp::baseUrl)
-                        .orElse(currentAnalysis != null ? currentAnalysis.suggestedBaseUrl() : "http://127.0.0.1:8080"));
+        String baseUrl = address(context);
         String defaultPath = currentAnalysis != null && currentAnalysis.healthPath() != null ? currentAnalysis.healthPath() : "/";
         String method = textOr(context, "method", "GET").toUpperCase();
         String path = textOr(context, "path", defaultPath);
@@ -452,6 +457,43 @@ public final class UiWorkbench implements AutoCloseable {
         return Map.of("accepted", true, "page", pageLabel, "baseUrl", baseUrl, "levels", levels);
     }
 
+    private String address(JsonNode body) {
+        return textOr(body, "baseUrl", repoService.activeApp().map(PolyglotRepoService.RunningApp::baseUrl)
+                .orElse(currentAnalysis != null ? currentAnalysis.suggestedBaseUrl() : "http://127.0.0.1:8080"));
+    }
+
+    /**
+     * Requests go only to an app DevBuddy started or was attached to: when a start fails, another program of the
+     * person's may answer at the same address. Null when it may be tested.
+     */
+    private String notConnected(JsonNode body) {
+        if (currentAnalysis == null || !notJava() && !startFailed) return null;
+        String url = address(body);
+        PolyglotRepoService.RunningApp app = repoService.activeApp().orElse(null);
+        if (app == null) {
+            return com.proofix.agent.app.ReadyCheck.portBusy(url)
+                    ? "DevBuddy didn't start the program that answers at " + url + ", so it doesn't test it. Start your app, or press Attach if that program is your app."
+                    : "Nothing answers at " + url + ". Start your app first, then check again.";
+        }
+        return sameAddress(app.baseUrl(), url) ? null
+                : "DevBuddy is connected to " + app.baseUrl() + ", not to " + url + ". Start or attach to the app at that address first.";
+    }
+
+    static boolean sameAddress(String a, String b) {
+        try {
+            java.net.URI x = java.net.URI.create(a.strip());
+            java.net.URI y = java.net.URI.create(b.strip());
+            return x.getPort() == y.getPort() && host(x).equals(host(y));
+        } catch (IllegalArgumentException e) {
+            return false;
+        }
+    }
+
+    private static String host(java.net.URI u) {
+        String h = String.valueOf(u.getHost()).toLowerCase(java.util.Locale.ROOT);
+        return h.equals("localhost") ? "127.0.0.1" : h;
+    }
+
     /** Why the page chosen in {@code body} must not get requests (it changes data and was not allowed), or null. */
     private static String writeRefusal(JsonNode body) {
         String method = textOr(body, "method", "GET");
@@ -462,14 +504,13 @@ public final class UiWorkbench implements AutoCloseable {
 
     /** Starts an asynchronous Quick Check load test and streams live progress into TelemetryCollector. */
     public Map<String, Object> startQuickCheck(JsonNode body) {
-        String refusal = writeRefusal(body);
+        String refusal = notConnected(body);
+        if (refusal == null) refusal = writeRefusal(body);
         if (refusal != null) return Map.of("accepted", false, "why", refusal);
         if (!checkRunning.compareAndSet(false, true)) {
             return Map.of("accepted", false, "why", "A Quick Check is already running.");
         }
-        String baseUrl = textOr(body, "baseUrl",
-                repoService.activeApp().map(PolyglotRepoService.RunningApp::baseUrl)
-                        .orElse(currentAnalysis != null ? currentAnalysis.suggestedBaseUrl() : "http://127.0.0.1:8080"));
+        String baseUrl = address(body);
         String method = textOr(body, "method", "GET").toUpperCase();
         String path = textOr(body, "path", currentAnalysis != null && currentAnalysis.healthPath() != null ? currentAnalysis.healthPath() : "/");
         String reqBody = textOr(body, "body", null);
@@ -495,15 +536,15 @@ public final class UiWorkbench implements AutoCloseable {
      * 401/403. Endpoints that change data are listed as skipped unless {@link WritePages} allows them.
      */
     public Map<String, Object> startCheckAll(JsonNode body, String chatQuestion) {
-        String baseUrl = textOr(body, "baseUrl",
-                repoService.activeApp().map(PolyglotRepoService.RunningApp::baseUrl)
-                        .orElse(currentAnalysis != null ? currentAnalysis.suggestedBaseUrl() : "http://127.0.0.1:8080"));
+        String baseUrl = address(body);
         if (baseUrl.endsWith("/")) baseUrl = baseUrl.substring(0, baseUrl.length() - 1);
         try {
             LoopbackGuard.check(baseUrl);
         } catch (AngioException e) {
             return Map.of("accepted", false, "why", e.getMessage());
         }
+        String refusal = notConnected(body);
+        if (refusal != null) return Map.of("accepted", false, "why", refusal);
         if (!com.proofix.agent.app.ReadyCheck.portBusy(baseUrl)) {
             return Map.of("accepted", false, "why", "Nothing answers at " + baseUrl + ". Start your app first, then check all pages.");
         }
@@ -544,10 +585,13 @@ public final class UiWorkbench implements AutoCloseable {
             HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3))
                     .followRedirects(HttpClient.Redirect.NEVER).proxy(HttpClient.Builder.NO_PROXY).build();
             int total = endpoints.size();
+            RealAddresses real = loginRules ? realAddresses(baseUrl, endpoints) : RealAddresses.NONE;
             for (int i = 0; i < total; i++) {
                 PolyglotEndpoint ep = endpoints.get(i);
                 String method = ep.method();
-                String path = PolyglotRepoService.sanitizePathParams(ep.path());
+                String known = "GET".equals(method) ? real.of(ep.path()) : null;
+                String path = known != null ? known : PolyglotRepoService.sanitizePathParams(ep.path());
+                boolean madeUp = loginRules && known == null && RealAddresses.needsOne(ep.path());
                 String endpointLabel = method + " " + path;
                 int httpCode = 0;
                 double probeMs = 0.0;
@@ -582,6 +626,9 @@ public final class UiWorkbench implements AutoCloseable {
                         status = "SCHEMA";
                     } else if (httpCode == 401 || httpCode == 403) {
                         status = "AUTH";
+                    } else if (httpCode == 404 && madeUp) {
+                        status = NO_ADDRESS; // nobody says that the page is broken
+                        probeMs = 0.0;
                     } else if (httpCode == 404 || httpCode == 405) {
                         status = "NOT_FOUND";
                     } else {
@@ -602,15 +649,16 @@ public final class UiWorkbench implements AutoCloseable {
                 row.put("p95Ms", probeMs);
                 row.put("rps", 0.0);
                 if (skipped != null) row.put("note", skipped);
+                if (NO_ADDRESS.equals(status)) row.put("note", "not tested: DevBuddy found no real address for " + ep.path());
                 if (login) {
                     row.put("login", true);
                     row.put("note", LoginGate.ONE);
                 }
-                row.put("errorRatePct", skipped != null || (httpCode >= 200 && httpCode < 400) || httpCode == 400 || httpCode == 422 || httpCode == 401 || httpCode == 403 ? 0.0 : 100.0);
+                row.put("errorRatePct", skipped != null || NO_ADDRESS.equals(status) || (httpCode >= 200 && httpCode < 400) || httpCode == 400 || httpCode == 422 || httpCode == 401 || httpCode == 403 ? 0.0 : 100.0);
                 row.put("loadTested", false);
                 rows.add(row);
 
-                if (skipped == null && !login) telemetry.updateLiveLoad(endpointLabel, 1, 0.0, probeMs, probeMs, probeMs, probeMs,
+                if (skipped == null && !login && !NO_ADDRESS.equals(status)) telemetry.updateLiveLoad(endpointLabel, 1, 0.0, probeMs, probeMs, probeMs, probeMs,
                         (double) row.get("errorRatePct"), i + 1L, "ERROR".equals(status) ? 1L : 0L, "probing");
                 if (events != null) {
                     events.emit("sweep_progress", Map.of(
@@ -621,7 +669,7 @@ public final class UiWorkbench implements AutoCloseable {
             int asked = 0;
             int needLogin = 0;
             for (Map<String, Object> r : rows) {
-                if (!"SKIPPED".equals(r.get("status"))) asked++;
+                if (!"SKIPPED".equals(r.get("status")) && !NO_ADDRESS.equals(r.get("status"))) asked++;
                 if (r.containsKey("login")) needLogin++;
             }
             boolean mostNeedLogin = LoginGate.most(needLogin, asked);
@@ -683,6 +731,7 @@ public final class UiWorkbench implements AutoCloseable {
             int schemaRequired = 0;
             int authRequired = 0;
             int skippedWrites = 0;
+            int noAddress = 0;
             int errors = 0;
             for (Map<String, Object> r : rows) {
                 String st = (String) r.get("status");
@@ -691,6 +740,7 @@ public final class UiWorkbench implements AutoCloseable {
                 else if ("SCHEMA".equals(st)) schemaRequired++;
                 else if ("AUTH".equals(st)) authRequired++;
                 else if ("SKIPPED".equals(st)) skippedWrites++;
+                else if (NO_ADDRESS.equals(st)) noAddress++;
                 else errors++;
             }
 
@@ -706,6 +756,7 @@ public final class UiWorkbench implements AutoCloseable {
                 doneEv.put("schemaRequired", schemaRequired);
                 doneEv.put("authRequired", authRequired);
                 doneEv.put("skipped", skippedWrites);
+                doneEv.put("noAddress", noAddress);
                 doneEv.put("errors", errors);
                 doneEv.put("loadTested", loadLimit);
                 doneEv.put("rows", rows);
@@ -715,13 +766,13 @@ public final class UiWorkbench implements AutoCloseable {
 
                 String summaryLine = "Sweep complete: " + rows.size() + " endpoints ("
                         + passed + " PASS, " + degraded + " DEGRADED, " + schemaRequired + " SCHEMA, "
-                        + authRequired + " AUTH, " + skippedWrites + " SKIPPED, " + errors + " ERROR)";
+                        + authRequired + " AUTH, " + skippedWrites + " SKIPPED, " + (noAddress == 0 ? "" : noAddress + " without a real address, ") + errors + " ERROR)";
                 events.emit("verdict", Map.of(
                         "page", "ALL (" + rows.size() + " endpoints)",
                         "missed", degraded > 0 || errors > 0,
                         "line", summaryLine));
                 if (fromChat || !rows.isEmpty()) {
-                    events.emit("agent", Map.of("text", (mostNeedLogin ? LoginGate.MOST + "\n" : "") + formatSweepSummary(rows, passed, degraded, schemaRequired, authRequired, skippedWrites, errors, loadLimit, baseUrl, targetMs)
+                    events.emit("agent", Map.of("text", (mostNeedLogin ? LoginGate.MOST + "\n" : "") + formatSweepSummary(rows, passed, degraded, schemaRequired, authRequired, skippedWrites, noAddress, errors, loadLimit, baseUrl, targetMs)
                             + (power == null ? "" : "\n" + power)));
                 }
             }
@@ -738,6 +789,23 @@ public final class UiWorkbench implements AutoCloseable {
         }
     }
 
+    /** A reading page whose address needs a name or a number that DevBuddy couldn't find: not tested, not an error. */
+    static final String NO_ADDRESS = "NO_ADDRESS";
+
+    /** Real addresses from the links on the app's own pages. */
+    private RealAddresses realAddresses(String baseUrl, List<PolyglotEndpoint> endpoints) {
+        try {
+            RealAddresses real = RealAddresses.find(baseUrl, endpoints);
+            if (real.needed() > 0 && events != null) {
+                events.emit("notice", Map.of("text", "Found real addresses for " + real.found() + " of " + real.needed()
+                        + " pages that need a name or a number, from the links on your app's pages."));
+            }
+            return real;
+        } catch (AngioException | RuntimeException e) {
+            return RealAddresses.NONE;
+        }
+    }
+
     private static int sweepRank(String status) {
         if ("ERROR".equals(status)) return 0;
         if ("DEGRADED".equals(status)) return 1;
@@ -748,7 +816,7 @@ public final class UiWorkbench implements AutoCloseable {
     }
 
     private static String formatSweepSummary(List<Map<String, Object>> rows, int passed, int degraded,
-                                             int schemaRequired, int authRequired, int skippedWrites, int errors,
+                                             int schemaRequired, int authRequired, int skippedWrites, int noAddress, int errors,
                                              int loadTested, String baseUrl, int targetMs) {
         StringBuilder sb = new StringBuilder();
         sb.append("Swept ").append(rows.size()).append(" endpoints at ").append(baseUrl)
@@ -758,12 +826,13 @@ public final class UiWorkbench implements AutoCloseable {
                 .append(" | SCHEMA (400/422): ").append(schemaRequired)
                 .append(" | AUTH (401/403): ").append(authRequired)
                 .append(" | SKIPPED (would change data): ").append(skippedWrites)
+                .append(noAddress == 0 ? "" : " | NOT TESTED (no real address found): " + noAddress)
                 .append(" | ERROR: ").append(errors).append("\n");
         int shown = Math.min(6, rows.size());
         sb.append("- Top findings:\n");
         for (int i = 0; i < shown; i++) {
             Map<String, Object> r = rows.get(i);
-            if ("SKIPPED".equals(r.get("status"))) {
+            if ("SKIPPED".equals(r.get("status")) || NO_ADDRESS.equals(r.get("status"))) {
                 sb.append("  * ").append(r.get("endpoint")).append(" -> ").append(r.get("note")).append("\n");
                 continue;
             }
@@ -794,7 +863,7 @@ public final class UiWorkbench implements AutoCloseable {
 
         List<Map<String, Object>> sweep = latestSweepRows;
         if (!sweep.isEmpty()) {
-            int passed = 0, degraded = 0, schema = 0, auth = 0, skipped = 0, errs = 0;
+            int passed = 0, degraded = 0, schema = 0, auth = 0, skipped = 0, noAddress = 0, errs = 0;
             List<Map<String, Object>> flagged = new ArrayList<>();
             for (Map<String, Object> r : sweep) {
                 String st = String.valueOf(r.get("status"));
@@ -803,12 +872,14 @@ public final class UiWorkbench implements AutoCloseable {
                 else if ("SCHEMA".equals(st)) schema++;
                 else if ("AUTH".equals(st)) auth++;
                 else if ("SKIPPED".equals(st)) skipped++;
+                else if (NO_ADDRESS.equals(st)) noAddress++;
                 else { errs++; flagged.add(r); }
             }
             sb.append("- Latest sweep across ").append(sweep.size()).append(" endpoints: ")
                     .append(passed).append(" PASS, ").append(degraded).append(" DEGRADED, ")
                     .append(schema).append(" SCHEMA (400/422), ").append(auth).append(" AUTH (401/403), ")
                     .append(skipped).append(" SKIPPED (would change data), ")
+                    .append(noAddress == 0 ? "" : noAddress + " not tested (no real address found), ")
                     .append(errs).append(" ERROR.\n");
             if (!flagged.isEmpty()) {
                 sb.append("- Endpoints needing attention:\n");
@@ -872,7 +943,7 @@ public final class UiWorkbench implements AutoCloseable {
             else if ("DEGRADED".equals(st)) degraded++;
             else if ("SCHEMA".equals(st)) schemaRequired++;
             else if ("AUTH".equals(st)) authRequired++;
-            else if ("SKIPPED".equals(st)) skipped++;
+            else if ("SKIPPED".equals(st) || NO_ADDRESS.equals(st)) skipped++;
             else errors++;
         }
 
@@ -930,7 +1001,7 @@ public final class UiWorkbench implements AutoCloseable {
             String band = ("ERROR".equals(st) || ms > targetMs)
                     ? "bad"
                     : ("DEGRADED".equals(st) || ms > targetMs * 0.8 ? "warn" : "neutral");
-            String full = "SKIPPED".equals(st) || r.containsKey("login") ? epLabel + " (" + r.get("note") + ")" : epLabel + " (HTTP " + r.get("httpCode") + ", " + ms + " ms)";
+            String full = "SKIPPED".equals(st) || NO_ADDRESS.equals(st) || r.containsKey("login") ? epLabel + " (" + r.get("note") + ")" : epLabel + " (HTTP " + r.get("httpCode") + ", " + ms + " ms)";
             Map<String, Object> epNode = flowNode(epId, epLabel, full, "endpoint", 2, share, band);
             epNode.put("method", r.get("method"));
             epNode.put("path", r.get("path"));
@@ -942,13 +1013,13 @@ public final class UiWorkbench implements AutoCloseable {
             epNode.put("errorRatePct", ((Number) r.get("errorRatePct")).doubleValue());
             epNode.put("loadTested", Boolean.TRUE.equals(r.get("loadTested")));
             nodes.add(epNode);
-            if (!"SKIPPED".equals(st)) edges.add(flowEdge("app", epId, Math.max(2.0, rps > 0.0 ? rps : 4.0), 1.0,
+            if (!"SKIPPED".equals(st) && !NO_ADDRESS.equals(st)) edges.add(flowEdge("app", epId, Math.max(2.0, rps > 0.0 ? rps : 4.0), 1.0,
                     Math.max(0.25, Math.min(2.5, ms / 1000.0)), i == 0 && ("bad".equals(band) || "warn".equals(band))));
 
             if ("PASS".equals(st) || "DEGRADED".equals(st)) hostSources.add(epId);
             else if ("SCHEMA".equals(st)) schemaSources.add(epId);
             else if ("AUTH".equals(st)) authSources.add(epId);
-            else if (!"SKIPPED".equals(st)) errSources.add(epId);
+            else if (!"SKIPPED".equals(st) && !NO_ADDRESS.equals(st)) errSources.add(epId);
         }
 
         double osCpu = currentOsCpuPct();

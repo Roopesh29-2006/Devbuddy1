@@ -57,8 +57,24 @@ public final class AppStarter {
         Path dir = analysis.repoPath().resolve(analysis.appPath()).normalize();
         boolean python = analysis.primaryLanguage().equals("python");
         Map<String, String> flaskApp = Map.of();
+        CommandWords.WithSettings given = CommandWords.settings(words);
+        words = given.words();
+        String url = asked.baseUrl();
         if (!words.isEmpty()) {
             if (python) {
+                int wanted = port(url);
+                int own = SafeStart.port(words);
+                if (own > 0 && wanted > 0 && own != wanted) {
+                    if (words.equals(analysis.startCommand())) { // DevBuddy's own suggestion: the person's address counts
+                        words = SafeStart.withPort(words, wanted);
+                    } else if (wanted == port(analysis.suggestedBaseUrl())) { // only the command was edited
+                        url = url.replaceFirst(":" + wanted + "(?=/|$)", ":" + own);
+                    } else {
+                        String why = "The start command uses port " + own + ", but the address says " + wanted + ". Make them the same.";
+                        return new Started(new PolyglotRepoService.RunningApp("", url, healthPath, true, -1, null, String.join(" ", words), false, why, 0),
+                                analysis, notes, why, "the app wasn't started", null);
+                    }
+                }
                 SafeStart.Command safe = SafeStart.withoutReloader(words);
                 SafeStart.FlaskApp named = SafeStart.flaskApp(safe.words());
                 words = named.words();
@@ -67,9 +83,10 @@ public final class AppStarter {
             }
             words = CommandWords.resolveIn(words, dir);
         }
-        PolyglotRepoService.StartAppRequest req = withEnv(new PolyglotRepoService.StartAppRequest(dir, words, asked.baseUrl(),
+        PolyglotRepoService.StartAppRequest req = withEnv(new PolyglotRepoService.StartAppRequest(dir, words, url,
                 asked.healthPath(), asked.readyTimeoutSeconds(),
-                python ? with(SafeStart.env(SafeStart.framework(words, analysis.primaryFramework())), flaskApp) : Map.of()), pathFirst(more, System.getenv("PYTHONPATH")));
+                python ? with(with(given.settings(), SafeStart.env(SafeStart.framework(words, analysis.primaryFramework()))), flaskApp) : given.settings()),
+                pathFirst(more, given.settings().getOrDefault("PYTHONPATH", System.getenv("PYTHONPATH"))));
 
         Deque<String> printed = new ArrayDeque<>();
         Consumer<String> keep = line -> {
@@ -82,20 +99,30 @@ public final class AppStarter {
         Tracers.Setup tracing = tracing(service, analysis, req, approver, keep);
         PolyglotRepoService.RunningApp app = service.startApp(tracing.on() ? withEnv(req, pathAfterBoot(tracing.env(), more, req.env())) : req, keep);
         String notTraced = Tracers.notTraced(tracing);
-        if (tracing.on() && !app.ready() && app.message().startsWith("App exited")) { // is it the tracing? then without it
-            synchronized (printed) {
-                printed.clear();
+        RepoAnalysis said = analysis;
+        if (python && !app.ready() && !req.env().containsKey(UTF8) && printed(printed).stream().anyMatch(StartFailure::notUtf8)) {
+            printed(printed, true);
+            req = withEnv(req, Map.of(UTF8, "1"));
+            app = service.startApp(tracing.on() ? withEnv(req, pathAfterBoot(tracing.env(), more, req.env())) : req, keep);
+            if (app.ready()) {
+                List<String> again = new ArrayList<>(List.of(UTF8 + "=1"));
+                again.addAll(asked.startCommand());
+                said = analysis.withStart(line(again));
+                notes.add("Added " + UTF8 + "=1 to the start command: this app reads files with special characters, which Python on Windows "
+                        + "doesn't expect by default.");
             }
+        }
+        if (tracing.on() && !app.ready() && app.message().startsWith("App exited")) { // is it the tracing? then without it
+            printed(printed, true);
             app = service.startApp(req, keep);
             notTraced = "the app didn't start with tracing on, so DevBuddy started it without";
         }
-        List<String> lines;
-        synchronized (printed) {
-            lines = List.copyOf(printed);
-        }
+        List<String> lines = printed(printed);
+        analysis = said;
         if (!app.ready()) {
             // without a log file the app never ran (no command, port busy, program not found): the message says it all
-            return new Started(app, analysis, notes, app.logFile() == null ? app.message() : StartFailure.text(app.message(), lines), notTraced, null);
+            return new Started(app, analysis, notes, app.logFile() == null ? app.message()
+                    : StartFailure.text(app.message(), lines, StartFailure.settingsProblem(lines) ? otherSettings(dir, given) : null), notTraced, null);
         }
         if (lines.stream().anyMatch(l -> l.contains("unapplied migration"))) {
             notes.add("Migrations not run: Django says some are not applied. Pages that need those tables will fail.");
@@ -125,6 +152,47 @@ public final class AppStarter {
         String rows = rowsNote(listing.rows());
         if (rows != null) notes.add(rows);
         return new Started(app, known, notes, null, notTraced, tracing.round());
+    }
+
+    private static final String UTF8 = "PYTHONUTF8";
+
+    private static List<String> printed(Deque<String> lines) {
+        return printed(lines, false);
+    }
+
+    private static List<String> printed(Deque<String> lines, boolean clear) {
+        synchronized (lines) {
+            List<String> all = List.copyOf(lines);
+            if (clear) lines.clear();
+            return all;
+        }
+    }
+
+    private static int port(String url) {
+        try {
+            return java.net.URI.create(url).getPort();
+        } catch (IllegalArgumentException e) {
+            return -1;
+        }
+    }
+
+    /** The words as one line that {@link CommandWords#split} reads back. */
+    static String line(List<String> words) {
+        return String.join(" ", words.stream().map(w -> w.isEmpty() || w.chars().anyMatch(Character::isWhitespace) ? "\"" + w + "\"" : w).toList());
+    }
+
+    /** What to try when a Django app's default settings don't work here; null when the project has no development settings. */
+    static String otherSettings(Path dir, CommandWords.WithSettings given) {
+        List<String> words = given.words();
+        if (!SafeStart.framework(words, "").equals("django") || given.settings().containsKey(DjangoSettings.NAME)) return null;
+        String manage = words.stream().filter(w -> w.endsWith("manage.py")).findFirst().orElse("manage.py");
+        List<String> found = DjangoSettings.forDevelopment(dir.resolve(manage).normalize());
+        if (found.isEmpty()) return null;
+        List<String> next = new ArrayList<>(List.of(DjangoSettings.NAME + "=" + found.get(0)));
+        next.addAll(given.prefix());
+        next.addAll(words);
+        return "This project also has " + String.join(", ", found) + ", which " + (found.size() == 1 ? "looks" : "look")
+                + " made for development. To use " + (found.size() == 1 ? "it" : "the first") + ", start with: " + line(next);
     }
 
     /** The page list an Express app wrote while it built its routers, with every mount prefix. */

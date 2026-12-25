@@ -42,6 +42,7 @@ public final class PolyglotAnalyzer {
     private static final Pattern SERVER_PORT_PROPS = Pattern.compile("(?m)^\\s*server\\.port\\s*=\\s*(\\d{2,5})\\b");
     private static final Pattern FASTAPI_APP = Pattern.compile("(?m)^\\s*(\\w+)\\s*=\\s*FastAPI\\s*\\(");
     private static final Pattern FLASK_APP = Pattern.compile("(?m)^(\\w+)\\s*(?::\\s*\\w+\\s*)?=\\s*Flask\\s*\\(");
+    private static final Pattern MADE_APP = Pattern.compile("(?m)^(?:app|application)\\s*=\\s*\\w*app\\w*\\s*\\(");
     private static final Pattern FLASK_RUN_PORT = Pattern.compile("\\.run\\s*\\([^)]*?\\bport\\s*=\\s*(\\d{4,5})\\b");
     private static final Pattern FLASKENV_PORT = Pattern.compile("(?m)^\\s*(?:export\\s+)?FLASK_RUN_PORT\\s*=\\s*[\"']?(\\d{4,5})\\b");
     private static final Pattern FLASKENV_APP = Pattern.compile("(?m)^\\s*(?:export\\s+)?FLASK_APP\\s*=\\s*[\"']?([\\w./:-]+)");
@@ -533,6 +534,10 @@ public final class PolyglotAnalyzer {
                 .filter(f -> !isPythonTest(f)).sorted(java.util.Comparator
                         .comparingLong((ScannedFile f) -> f.path().chars().filter(c -> c == '/').count())
                         .thenComparing(ScannedFile::path)).limit(MAX_CODE_FILES).toList();
+        for (ScannedFile f : py) { // "app = init_app(...)" beside the code: made to be started, unlike the module with the factory
+            String file = fromStack(f.path(), stackPath);
+            if (!file.contains("/") && MADE_APP.matcher(readTextSafe(repoRoot.resolve(f.path()))).find()) return flaskTarget(file, "");
+        }
         for (ScannedFile f : py) {
             String text = readTextSafe(repoRoot.resolve(f.path()));
             if (text.contains("Flask(")) return flaskTarget(fromStack(f.path(), stackPath), text);

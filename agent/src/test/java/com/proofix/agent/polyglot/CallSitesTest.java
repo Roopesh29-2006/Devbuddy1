@@ -179,11 +179,59 @@ class CallSitesTest {
                 assert d.debug_only("SELECT QUOTE(?)") and d.debug_only("SELECT QUOTE(?), QUOTE(?)")
                 assert not d.debug_only("SELECT QUOTE(?), a FROM t") and not d.debug_only("SELECT 1")
                 assert "canary" not in f("canary") and len(f("canary")) == 16
+                sent, turns = [], []
+                class Body:
+                    def __iter__(self): return iter([b"a", b"bc"])
+                    def close(self): turns.append("closed")
+                class App:
+                    body = Body()
+                    def __call__(self, environ, start_response): return self.body
+                App.__call__ = d.counted(App.__call__, lambda before: turns.append(before) or (None if before else (lambda *a: sent.append(a))))
+                answer = App()({}, None)
+                assert b"".join(answer) == b"abc" and not sent
+                answer.close(); answer.close()
+                assert turns[:3] == [True, False, "closed"] and len(sent) == 1 and sent[0][:2] == (2, 3) and sent[0][2] <= sent[0][3], (turns, sent)
+                App.body = [b"x"]
+                assert App()({}, None) is App.body, "one piece stays as it is"
+                App.body = Body()
+                assert App()({"wsgi.file_wrapper": Body}, None) is App.body, "a file stays as it is"
                 print("fine")
                 """.formatted(dir, pkg));
         Process p = new ProcessBuilder(python, "main.py").directory(app.toFile()).redirectErrorStream(true).start();
         String out = new String(p.getInputStream().readAllBytes());
         p.waitFor();
         assertEquals("fine", out.strip());
+    }
+
+    private void sent(String trace, int pieces, int bytes, int ms, int total) {
+        span(trace, 1, 0, "devbuddy.sent.pieces", "" + pieces, "devbuddy.sent.bytes", "" + bytes, "devbuddy.sent.ns", ms + MS, "devbuddy.sent.total.ns", total + MS);
+    }
+
+    @Test
+    void anAnswerSentInTinyPiecesIsNamedFirstWhenItTakesMostOfTheTime() throws Exception {
+        request("a", 500);
+        calls("a", 52, "q", "app.py|7|names");
+        sent("a", 12504, 12504, 1600, 2100);
+        List<Finding> f = read().refine(many(), "run");
+        assertEquals(List.of(Findings.SMALL_PIECES, Findings.MANY_DB_CALLS), f.stream().map(Finding::kind).toList());
+        assertEquals("The answer leaves in about 12504 pieces of about 1 byte each. Sending them takes about 1600 of 2100 ms per request. "
+                + "Sending the answer in one piece, or in larger pieces, avoids that.", f.get(0).text());
+    }
+
+    @Test
+    void aSmallerShareComesAfterTheBiggerCause() throws Exception {
+        request("a", 500);
+        calls("a", 52, "q", "app.py|7|names");
+        sent("a", 1000, 1000, 150, 500);
+        assertEquals(List.of(Findings.MANY_DB_CALLS, Findings.SMALL_PIECES), read().refine(many(), "run").stream().map(Finding::kind).toList());
+    }
+
+    @Test
+    void normalAnswersAreNotBlamed() throws Exception {
+        request("a", 500);
+        for (int[] s : new int[][]{{1, 90_000, 300, 500}, {300, 3_000_000, 300, 500}, {5000, 5000, 5, 500}, {5000, 5000, 15, 20}}) {
+            sent("a", s[0], s[1], s[2], s[3]);
+            assertTrue(read().refine(List.of(), "run").isEmpty(), java.util.Arrays.toString(s));
+        }
     }
 }

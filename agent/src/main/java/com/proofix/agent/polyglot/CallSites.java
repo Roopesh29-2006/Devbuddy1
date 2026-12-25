@@ -25,7 +25,7 @@ import java.util.Set;
  * same query, the line of the app's own code that makes them, and the wait for a pooled connection. Makes the rules' answers
  * ({@link Findings}) exact; without these extras (Node) it changes nothing.
  */
-record CallSites(long traced, double calls, List<Repeated> repeated, boolean known, double waitMs, double serverMs, boolean waitMeasured, Integer poolSize) {
+record CallSites(long traced, double calls, List<Repeated> repeated, boolean known, double waitMs, double serverMs, boolean waitMeasured, Integer poolSize, Sending sending) {
 
     /** A query run at least this often in one request counts as repeated. */
     static final int REPEATS = 5;
@@ -33,6 +33,29 @@ record CallSites(long traced, double calls, List<Repeated> repeated, boolean kno
     /** Waits shorter than this don't matter, whatever their share of a very fast request. */
     static final double MIN_WAIT_MS = 5;
     private static final ObjectMapper JSON = new ObjectMapper();
+
+    /** How the answers left, on average per request that was counted. */
+    record Sending(double pieces, double bytes, double sendMs, double totalMs) {
+        static final int MANY = 200;
+        static final double TINY_BYTES = 256;
+        static final double SHARE = 0.2;
+        static final double MIN_MS = 20;
+
+        /** Very many tiny pieces that take a large part of the request's time. */
+        boolean slow() {
+            return pieces >= MANY && bytes / pieces <= TINY_BYTES && sendMs >= MIN_MS && sendMs >= SHARE * totalMs;
+        }
+
+        boolean most() {
+            return sendMs > totalMs / 2;
+        }
+
+        String text() {
+            long size = Math.max(1, Math.round(bytes / pieces));
+            return "The answer leaves in about " + Math.round(pieces) + " pieces of about " + size + (size == 1 ? " byte" : " bytes") + " each. Sending them takes about "
+                    + Math.round(sendMs) + " of " + Math.round(totalMs) + " ms per request. Sending the answer in one piece, or in larger pieces, avoids that.";
+        }
+    }
 
     record Place(String file, int line, String function) {
         static Place of(String text) {
@@ -60,6 +83,7 @@ record CallSites(long traced, double calls, List<Repeated> repeated, boolean kno
         Map<String, Long> server = new HashMap<>();
         Map<String, Integer> sizes = new HashMap<>();
         Map<Call, Call> same = new HashMap<>();
+        Map<String, Sending> sent = new HashMap<>();
         try (BufferedReader r = Files.newBufferedReader(traces, StandardCharsets.UTF_8)) {
             String line;
             while ((line = r.readLine()) != null) {
@@ -71,13 +95,13 @@ record CallSites(long traced, double calls, List<Repeated> repeated, boolean kno
                 }
                 for (JsonNode rs : root.path("resourceSpans")) {
                     for (JsonNode ss : rs.path("scopeSpans")) {
-                        for (JsonNode span : ss.path("spans")) read(span, method, route, byTrace, waits, server, sizes, same);
+                        for (JsonNode span : ss.path("spans")) read(span, method, route, byTrace, waits, server, sizes, same, sent);
                     }
                 }
             }
         }
         long n = server.size();
-        if (n == 0) return new CallSites(0, 0, List.of(), false, 0, 0, false, null);
+        if (n == 0) return new CallSites(0, 0, List.of(), false, 0, 0, false, null, null);
         double calls = 0;
         boolean known = false;
         Map<Site, double[]> places = new HashMap<>();
@@ -104,11 +128,22 @@ record CallSites(long traced, double calls, List<Repeated> repeated, boolean kno
         double wait = server.keySet().stream().mapToLong(t -> waits.getOrDefault(t, 0L)).sum() / 1e6 / n;
         double took = server.values().stream().mapToLong(Long::longValue).sum() / 1e6 / n;
         return new CallSites(n, calls / n, List.copyOf(repeated), known, wait, took, server.keySet().stream().anyMatch(waits::containsKey),
-                server.keySet().stream().map(sizes::get).filter(java.util.Objects::nonNull).max(Integer::compare).orElse(null));
+                server.keySet().stream().map(sizes::get).filter(java.util.Objects::nonNull).max(Integer::compare).orElse(null),
+                average(server.keySet().stream().map(sent::get).filter(java.util.Objects::nonNull).toList()));
+    }
+
+    private static Sending average(List<Sending> all) {
+        if (all.isEmpty()) return null;
+        return new Sending(all.stream().mapToDouble(Sending::pieces).average().orElse(0), all.stream().mapToDouble(Sending::bytes).average().orElse(0),
+                all.stream().mapToDouble(Sending::sendMs).average().orElse(0), all.stream().mapToDouble(Sending::totalMs).average().orElse(0));
+    }
+
+    private static double number(String text) {
+        return text != null && text.matches("\\d{1,18}") ? Long.parseLong(text) : 0;
     }
 
     private static void read(JsonNode span, String method, String route, Map<String, Map<Call, Integer>> byTrace,
-                             Map<String, Long> waits, Map<String, Long> server, Map<String, Integer> sizes, Map<Call, Call> same) {
+                             Map<String, Long> waits, Map<String, Long> server, Map<String, Integer> sizes, Map<Call, Call> same, Map<String, Sending> sent) {
         String trace = span.path("traceId").asText("");
         if (trace.isEmpty()) return;
         Map<String, String> a = new HashMap<>();
@@ -117,6 +152,10 @@ record CallSites(long traced, double calls, List<Repeated> repeated, boolean kno
         if (wait != null && wait.matches("\\d{1,18}")) waits.merge(trace, Long.parseLong(wait), Long::sum);
         String size = a.get("devbuddy.pool.size");
         if (size != null && size.matches("\\d{1,6}")) sizes.put(trace, Integer.valueOf(size));
+        if (number(a.get("devbuddy.sent.pieces")) > 0) {
+            sent.put(trace, new Sending(number(a.get("devbuddy.sent.pieces")), number(a.get("devbuddy.sent.bytes")),
+                    number(a.get("devbuddy.sent.ns")) / 1e6, number(a.get("devbuddy.sent.total.ns")) / 1e6));
+        }
         int kind = span.path("kind").asInt();
         if (kind == 3 && a.containsKey("db.system.name")) {
             Place at = Place.of(a.get("devbuddy.site"));
@@ -172,6 +211,11 @@ record CallSites(long traced, double calls, List<Repeated> repeated, boolean kno
                     + " of " + ms(serverMs) + " per request (" + Math.round(Math.min(1, waitMs / serverMs) * 100) + "%). This shows that all connections "
                     + "are busy, not why: a small pool, or requests that hold a connection for long.",
                     List.of(new Finding.Evidence(runId, "poolWaitMs", null)), Map.of("poolWaitMs", waitMs, "serverMs", serverMs)));
+        }
+        if (sending != null && sending.slow()) {
+            int at = sending.most() ? 0 : (int) out.stream().filter(Finding::isPossibleCause).count();
+            out.add(at, new Finding(Findings.SMALL_PIECES, Finding.POSSIBLE_CAUSE, sending.text(), List.of(new Finding.Evidence(runId, "sendMs", null)),
+                    Map.of("piecesPerAnswer", sending.pieces(), "bytesPerPiece", sending.bytes() / sending.pieces(), "sendMs", sending.sendMs(), "requestMs", sending.totalMs())));
         }
         return out;
     }

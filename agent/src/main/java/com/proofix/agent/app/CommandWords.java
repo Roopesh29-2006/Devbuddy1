@@ -49,6 +49,27 @@ public final class CommandWords {
         return words;
     }
 
+    /** A command and the settings written before it, as in {@code NAME=value python manage.py runserver}. */
+    public record WithSettings(Map<String, String> settings, List<String> words) {
+        /** The settings as words again, to put before another command. */
+        public List<String> prefix() {
+            return settings.entrySet().stream().map(e -> e.getKey() + "=" + e.getValue()).toList();
+        }
+    }
+
+    private static final Pattern SETTING = Pattern.compile("([A-Za-z_][A-Za-z0-9_]*)=(.*)", Pattern.DOTALL);
+
+    public static WithSettings settings(List<String> words) {
+        Map<String, String> found = new java.util.LinkedHashMap<>();
+        int i = 0;
+        for (; i < words.size(); i++) {
+            Matcher m = SETTING.matcher(words.get(i));
+            if (!m.matches()) break;
+            found.put(m.group(1), m.group(2));
+        }
+        return new WithSettings(found, List.copyOf(words.subList(i, words.size())));
+    }
+
     /** The placeholders the words use, e.g. "pool_size". */
     public static List<String> placeholders(List<String> words) {
         List<String> out = new ArrayList<>();

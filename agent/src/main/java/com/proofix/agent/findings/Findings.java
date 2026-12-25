@@ -42,6 +42,8 @@ public final class Findings {
 
     public static final String MANY_DB_CALLS = "MANY_DB_CALLS";
     public static final String POOL_WAIT = "POOL_WAIT";
+    /** The answer leaves in very many tiny pieces, and sending them takes a large part of the request (measured for Python apps). */
+    public static final String SMALL_PIECES = "SMALL_PIECES";
     public static final String SLOW_DB_STEP = "SLOW_DB_STEP";
     public static final String UNEXPLAINED_TIME = "UNEXPLAINED_TIME";
     /** Database calls that are slow only with more users: the query itself isn't slow. */

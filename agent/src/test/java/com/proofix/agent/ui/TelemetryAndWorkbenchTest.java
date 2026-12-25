@@ -215,6 +215,7 @@ class TelemetryAndWorkbenchTest {
                 assertEquals(200, cloneRes.statusCode(), cloneRes.body());
                 assertTrue(page.workbench().hasClonedRepo());
 
+                page.workbench().startOrAttach(true, "", targetBase, "/");
                 // 2. Ask in chat to test selected templated endpoint
                 String askBody = JSON.writeValueAsString(Map.of(
                         "text", "test with 4 users",
@@ -306,6 +307,7 @@ class TelemetryAndWorkbenchTest {
                         .build(), HttpResponse.BodyHandlers.ofString());
                 assertEquals(200, cloneRes.statusCode(), cloneRes.body());
 
+                page.workbench().startOrAttach(true, "", targetBase, "/");
                 String sweepBody = JSON.writeValueAsString(Map.of(
                         "baseUrl", targetBase,
                         "levels", java.util.List.of(4),
@@ -460,6 +462,7 @@ class TelemetryAndWorkbenchTest {
                     assertEquals(Boolean.FALSE, n.get("loadTested"));
                 }
 
+                page.workbench().startOrAttach(true, "", targetBase, "/");
                 // 2. Sweep must emit ALL 10 endpoints (no 6-endpoint cap) with enriched telemetry metadata
                 String sweepBody = JSON.writeValueAsString(Map.of(
                         "baseUrl", targetBase,

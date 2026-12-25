@@ -62,6 +62,7 @@ class WritePagesTest {
         Events events = new Events();
         try (TelemetryCollector tc = new TelemetryCollector(0); UiWorkbench wb = new UiWorkbench(events, tc)) {
             wb.cloneAndAnalyze(dir.toString());
+            wb.startOrAttach(true, "", base, "/");
             assertEquals(true, wb.startCheckAll(body(body), null).get("accepted"));
             long deadline = System.currentTimeMillis() + 20_000;
             while (events.of("sweep_done").isEmpty() && System.currentTimeMillis() < deadline) Thread.sleep(50);
@@ -102,6 +103,26 @@ class WritePagesTest {
                 "allowWrite", List.of("post /a", "DELETE /a/{id}")));
         assertEquals(List.of("DELETE /a/1", "POST /a"), writesSeen());
         assertEquals(2, done.get("skipped"));
+    }
+
+    /** An app failed to start, and the check went to another program of the person's at the same address. */
+    @Test
+    void aProgramDevBuddyIsNotConnectedToGetsNoRequest() throws Exception {
+        try (TelemetryCollector tc = new TelemetryCollector(0); UiWorkbench wb = new UiWorkbench(new Events(), tc)) {
+            wb.cloneAndAnalyze(dir.toString());
+            seen.clear();
+            JsonNode b = body(Map.of("baseUrl", base, "method", "GET", "path", "/a", "levels", List.of(1)));
+            for (Map<String, Object> r : List.of(wb.startCheckAll(b, null), wb.startQuickCheck(b), wb.handleChatQuestion("test with 2 users", b))) {
+                assertEquals(false, r.get("accepted"));
+                assertTrue(String.valueOf(r.get("why")).startsWith("DevBuddy didn't start the program that answers"), r.toString());
+            }
+            assertEquals(List.of(), List.copyOf(seen));
+            wb.startOrAttach(true, "", base, "/");
+            Map<String, Object> other = wb.startQuickCheck(body(Map.of("baseUrl", "http://127.0.0.1:1", "path", "/a")));
+            assertTrue(String.valueOf(other.get("why")).startsWith("DevBuddy is connected to"), other.toString());
+        }
+        assertTrue(UiWorkbench.sameAddress("http://localhost:8000/", "http://127.0.0.1:8000"));
+        assertFalse(UiWorkbench.sameAddress("http://127.0.0.1:8000", "http://127.0.0.1:8123"));
     }
 
     @Test

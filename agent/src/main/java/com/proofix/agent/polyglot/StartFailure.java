@@ -36,6 +36,18 @@ public final class StartFailure {
     private static final Pattern NAMED_SECRET = Pattern.compile(
             "(?i)\\b(?!KeyError)(\\w*(?:password|passwd|secret|token|api_?key|_key)\\w*['\"]?\\s*[=:]\\s*)(?:\"[^\"]*\"|'[^']*'|\\S+)");
 
+    /** Python on Windows reads text files as the system's own character set unless told otherwise. */
+    static boolean notUtf8(String line) {
+        return line.contains("UnicodeDecodeError: 'charmap' codec can't decode");
+    }
+
+    /** The app's settings are the likely reason, not its code or packages. */
+    static boolean settingsProblem(List<String> lines) {
+        String cause = likelyCause(lines);
+        return cause != null && (cause.startsWith("Missing setting") || cause.startsWith("Missing or wrong setting") || cause.startsWith("Database not reachable")
+                || cause.startsWith("The database"));
+    }
+
     /** The likely cause, or null when no known message was printed. The last message counts most. */
     public static String likelyCause(List<String> lines) {
         boolean readsEnvironment = lines.stream().anyMatch(l -> l.contains("environ"));
@@ -100,9 +112,15 @@ public final class StartFailure {
 
     /** The whole message: the cause, then the last lines. */
     public static String text(String what, List<String> lines) {
+        return text(what, lines, null);
+    }
+
+    /** {@code next}: what the person can try, or null. */
+    static String text(String what, List<String> lines, String next) {
         String cause = likelyCause(lines);
         StringBuilder sb = new StringBuilder("The app didn't start. ")
                 .append(cause != null ? "Likely cause: " + cause : "DevBuddy doesn't recognise the cause.");
+        if (next != null) sb.append("\n").append(next);
         if (what != null && !what.isBlank()) sb.append("\n").append(what);
         List<String> last = lastLines(lines);
         if (last.isEmpty()) return sb.append("\nThe app printed nothing.").toString();

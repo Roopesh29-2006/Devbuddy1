@@ -63,6 +63,15 @@ class DetectTheAppTest {
         assertEquals("django", analyze().primaryFramework(), "Django beside Flask packages");
     }
 
+    /** Found on dribdat: the file made for starting has a name of its own, and Flask can't use init_app(). */
+    @Test
+    void theFileThatMakesTheAppIsStarted() throws IOException {
+        file("requirements.txt", "flask\n");
+        file("autoapp.py", "from hack.app import init_app\nCONFIG = 1\n\napp = init_app(CONFIG)\n");
+        file("hack/app.py", "from flask import Flask\ndef init_app(config):\n    app = Flask(__name__)\n    return app\n");
+        assertTrue(analyze().startCommandDisplay().contains("--app autoapp run"), analyze().startCommandDisplay());
+    }
+
     @Test
     void flaskFactoryInAPackageAndAnAppWithAnotherName() throws IOException {
         file("requirements.txt", "flask\nflask-sqlalchemy\npsycopg[binary]\n");

@@ -112,4 +112,67 @@ class AnswerValuesTest {
         assertEquals(ProofVerdict.Kind.BROKE_SOMETHING, r.kind());
         assertEquals("What broke: POST /orders answers changed: row count changed: lines [2] -> [4].", r.lines().get(0));
     }
+
+    // --- over HTTP: answers that only look like JSON, and very large ones ---
+
+    private static AnswerCheck.Diff compareBodies(byte[] before, byte[] after) throws Exception {
+        java.util.concurrent.atomic.AtomicReference<byte[]> body = new java.util.concurrent.atomic.AtomicReference<>(before);
+        var server = com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/", x -> {
+            x.sendResponseHeaders(200, body.get().length);
+            try (var out = x.getResponseBody()) {
+                out.write(body.get());
+            }
+        });
+        server.start();
+        try {
+            String url = "http://127.0.0.1:" + server.getAddress().getPort();
+            AnswerCheck.Answers a = AnswerCheck.check(url, "GET", "/x", null, Set.of());
+            body.set(after);
+            return AnswerCheck.compare(a, AnswerCheck.check(url, "GET", "/x", null, Set.of()));
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    private static byte[] utf8(String s) {
+        return s.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+    }
+
+    @Test
+    void aCsvFileIsComparedToItsEnd() throws Exception {
+        String csv = "\"id\",\"name\"\r\n\"1\",\"a\"\r\n\"2\",\"b\"\r\n";
+        assertTrue(compareBodies(utf8(csv), utf8(csv)).same());
+        AnswerCheck.Diff dropped = compareBodies(utf8(csv), utf8("\"id\",\"name\"\r\n\"1\",\"a\"\r\n"));
+        assertFalse(dropped.same(), "a dropped row");
+        assertFalse(compareBodies(utf8(csv), utf8(csv.replace("\"b\"", "\"c\""))).same(), "a changed value");
+        assertFalse(compareBodies(utf8("12 items left"), utf8("12 items sold")).same(), "text that starts with a number");
+        assertFalse(compareBodies(utf8("{\"a\":1}\n{\"a\":2}\n"), utf8("{\"a\":1}\n{\"a\":3}\n")).same(), "one JSON value per line");
+    }
+
+    @Test
+    void anAnswerThatLostItsContentIsAChange() throws Exception {
+        String page = "<html>\n<p>Hello</p>\n</html>";
+        assertFalse(compareBodies(utf8(page), utf8("")).same(), "a page that turned blank");
+        assertFalse(compareBodies(utf8(""), utf8(page)).same(), "a blank page that got content");
+        assertFalse(compareBodies(utf8(page), utf8("[1,2]")).same(), "a page that turned into a list");
+        assertFalse(compareBodies(utf8("[1,2]"), utf8("")).same(), "a list that turned blank");
+        assertFalse(compareBodies(utf8("{\"x\":[1]}"), utf8("{\"x\":null}")).same(), "a list that turned into nothing");
+        assertFalse(compareBodies(utf8("{\"x\":[]}"), utf8("{\"x\":null}")).same(), "an empty list that turned into nothing");
+        assertTrue(compareBodies(utf8(""), utf8("")).same());
+        assertEquals("changed: row count changed: lines [2] -> [0]",
+                compareBodies(utf8("{\"lines\":[{\"a\":1},{\"a\":2}]}"), utf8("{\"lines\":[]}")).line().replace("missing fields: lines[].a; ", ""));
+        assertEquals("changed: row count changed: text lines [3] -> [2]", compareBodies(utf8("a\nb\nc"), utf8("a\nb")).line());
+    }
+
+    @Test
+    void theEndOfAVeryLargeAnswerCounts() throws Exception {
+        byte[] big = new byte[AnswerCheck.MAX_BODY + 1000];
+        for (int i = 0; i < big.length; i++) big[i] = (byte) (i % 8000 == 7999 ? '\n' : 'x');
+        byte[] other = big.clone();
+        other[other.length - 5] = 'y';
+        assertTrue(compareBodies(big, big).same());
+        assertFalse(compareBodies(big, other).same());
+        assertFalse(compareBodies(big, java.util.Arrays.copyOf(big, AnswerCheck.MAX_BODY)).same(), "the end is missing");
+    }
 }

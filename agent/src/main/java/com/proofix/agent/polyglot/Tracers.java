@@ -162,9 +162,13 @@ public final class Tracers {
         String why = install(at, new Approver.InstallProposal("Python " + name, packages.size(), packages, "pypi.org", "8 MB", at.toString()),
                 approver, say, staging -> {
                     Files.writeString(staging.resolve("requirements.txt"), pins);
-                    return commands.run(with(python, "-I", "-m", "pip", "--isolated", "--disable-pip-version-check", "install", "--quiet",
-                            "--no-deps", "--require-hashes", "--only-binary=:all:", "--index-url", "https://pypi.org/simple",
-                            "--target", staging.resolve("lib").toString(), "-r", "requirements.txt"), staging, env, INSTALL);
+                    Out out = commands.run(pip(python, staging), staging, env, INSTALL);
+                    if (!out.text().contains(NO_PIP)) return out;
+                    // uv makes environments without pip; the Python they were made from is the same version and usually has it
+                    Out base = commands.run(with(python, "-I", "-c", "import sys; print(getattr(sys, '_base_executable', None) or '')"), staging, env, ASK_VERSION);
+                    String made = base.text().strip();
+                    if (base.exit() != 0 || made.isEmpty() || made.contains("\n") || !Path.of(made).isAbsolute()) return out;
+                    return commands.run(pip(List.of(made), staging), staging, env, INSTALL);
                 });
         if (why != null) return Setup.off(why);
         Path boot = at.resolve("boot");
@@ -210,6 +214,14 @@ public final class Tracers {
         out.put("NODE_OPTIONS", (own == null || own.isBlank() ? "" : own + " ")
                 + "--require \"" + at.resolve("register.cjs").toString().replace('\\', '/') + "\"");
         return new Setup(out, Path.of(out.get("DEVBUDDY_TRACE_STATUS")), null);
+    }
+
+    private static final String NO_PIP = "No module named pip";
+
+    private static List<String> pip(List<String> python, Path staging) {
+        return with(python, "-I", "-m", "pip", "--isolated", "--disable-pip-version-check", "install", "--quiet",
+                "--no-deps", "--require-hashes", "--only-binary=:all:", "--index-url", "https://pypi.org/simple",
+                "--target", staging.resolve("lib").toString(), "-r", "requirements.txt");
     }
 
     private Map<String, String> common() throws IOException {
@@ -263,7 +275,7 @@ public final class Tracers {
     }
 
     static String reason(String output) {
-        if (output.contains("No module named pip")) return ": the app's Python has no pip";
+        if (output.contains(NO_PIP)) return ": the app's Python has no pip";
         if (output.contains("DO NOT MATCH THE HASHES") || output.contains("EINTEGRITY")) {
             return ": a download did not match its checksum, so nothing was kept";
         }

@@ -43,7 +43,9 @@ import java.util.function.Consumer;
 public final class PolyglotRepoService implements AutoCloseable {
 
     private static final Duration HEALTH_TIMEOUT = Duration.ofSeconds(5);
-    private static final int DEFAULT_READY_TIMEOUT_S = 45;
+    /** Large apps need 30 to 60 seconds with tracing on; one that crashes is reported at once, whatever this says. */
+    static final int DEFAULT_READY_TIMEOUT_S = 180;
+    private static final Duration STILL_STARTING_EVERY = Duration.ofSeconds(30);
 
     public record RepoHandle(
             String id,
@@ -323,7 +325,13 @@ public final class PolyglotRepoService implements AutoCloseable {
 
         String readyUrl = baseUrl + healthPath;
         long deadline = System.nanoTime() + Duration.ofSeconds(request.readyTimeoutSeconds()).toNanos();
+        long nextWord = System.nanoTime() + STILL_STARTING_EVERY.toNanos();
         while (System.nanoTime() < deadline) {
+            if (logListener != null && System.nanoTime() >= nextWord) {
+                nextWord += STILL_STARTING_EVERY.toNanos();
+                logListener.accept("DevBuddy: still starting after " + Math.round(elapsedMs(t0) / 1000.0) + " s; it waits up to "
+                        + request.readyTimeoutSeconds() + " s.");
+            }
             if (!proc.isAlive()) {
                 awaitLog(logs);
                 RunningApp failed = new RunningApp(id, baseUrl, healthPath, true, proc.pid(), logFile, cmdDisplay, false,
