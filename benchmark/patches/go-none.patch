@@ -1,0 +1,9 @@
+diff --git a/shop.go b/shop.go
+index 44556e4..a662d36 100644
+--- a/shop.go
++++ b/shop.go
+@@ -130,3 +130,4 @@ func fail(w http.ResponseWriter, err error) {
+ 	log.Print(err)
+ 	http.Error(w, "internal error", http.StatusInternalServerError)
+ }
++// a comment, nothing else

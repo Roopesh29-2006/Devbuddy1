@@ -111,6 +111,7 @@ Backlog
 - agent: after a change in runner only, `agent package` can keep the old runner code in `devbuddy-agent.jar`, because Maven reuses the finished jar. Until the build is fixed, delete `agent/target/*.jar` before packaging.
 - A measurement on battery now says so for repos opened in the page (Quick Check, all pages, a fix, a setting). Still open: the same for the chat's own Java checks and `devbuddy.yml` runs, for a power-saving mode, and for a busy machine.
 - Found on a real app (FlaskBB), still open: a fix can't be tried when the app needs a local settings file that is not in git (only `.env` files and SQLite databases are copied; other files may hold passwords, so this needs a decision).
+- Found by the benchmark (`benchmark/`), still open: in 1 of 3 rounds a slow calculation in Django was blamed on the database (109 ms per call, limit 100 ms), probably because database time includes waiting for other calculations; and on SQLite, on battery, a healthy Flask page was called DEGRADED (25 to 108 ms).
 - A page that shows the current time: the proof of cloned apps leaves out lines that also changed for the old code. The proof of Java apps runs the old code only once, so there such a line can still look like a change.
 
 Test any Spring app (devbuddy.yml)

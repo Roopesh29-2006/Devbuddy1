@@ -1,0 +1,9 @@
+diff --git a/app.py b/app.py
+index 2c86065..47a85e8 100644
+--- a/app.py
++++ b/app.py
+@@ -96,3 +96,4 @@ def seed():
+             db.session.add(CartItem(id=(c - 1) * 50 + k + 1, cart_id=c, product_id=product, quantity=1 + (c + k) % 3))
+     db.session.commit()
+     print("demo data: 200 products, 20 carts with 50 items each")
++# a comment, nothing else
