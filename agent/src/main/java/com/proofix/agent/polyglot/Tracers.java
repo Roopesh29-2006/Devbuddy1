@@ -54,7 +54,11 @@ public final class Tracers {
     private static final Pattern NODE_DIRECT = Pattern.compile("\"(@opentelemetry/[a-z0-9-]+)\"\\s*:\\s*\"([0-9.]+)\"");
 
     /** The extra environment of the start; {@code why}: null, or the plain reason there is no tracing. */
-    public record Setup(Map<String, String> env, Path status, String why) {
+    public record Setup(Map<String, String> env, Path status, String why, List<String> words) {
+        Setup(Map<String, String> env, Path status, String why) {
+            this(env, status, why, List.of());
+        }
+
         static Setup off(String why) {
             return new Setup(Map.of(), null, why);
         }
@@ -128,7 +132,7 @@ public final class Tracers {
         try {
             Map<String, String> env = AppEnv.forApp(inherited, Map.of());
             Files.createDirectories(home());
-            if (language.equals(JAVA)) return java(env);
+            if (language.equals(JAVA)) return java(env, SafeStart.program(words).startsWith("gradle"));
             return language.equals(PYTHON) ? python(python(words, fallbackPython), env, approver, say) : node(words, env, approver, say);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
@@ -161,24 +165,64 @@ public final class Tracers {
 
     /**
      * The verified OpenTelemetry agent that comes with DevBuddy, through {@code JAVA_TOOL_OPTIONS}: a wrapper (mvnw, gradlew)
-     * hands it on to the app. Its settings write traces to DevBuddy's local file only.
+     * hands it on to the app. Its settings write traces to DevBuddy's local file only. Gradle builds the app first, and an agent
+     * inside the build can break it (Spring's AOT step then writes the agent's own classes into the app): there a script given
+     * with the command ({@link Setup#words}) hands the agent to the task that runs the app, and to nothing else.
      */
-    private Setup java(Map<String, String> env) throws IOException {
+    private Setup java(Map<String, String> env, boolean gradle) throws IOException {
         String own = env.get("JAVA_TOOL_OPTIONS");
         if (own != null && own.contains("-javaagent")) return Setup.off("the app already gets a Java agent through JAVA_TOOL_OPTIONS, and DevBuddy leaves that alone");
         Path agent = TracingAgent.find(paths);
         if (agent == null) return Setup.off("DevBuddy's tracing file for Java is missing or failed its check (tools\\angio\\fetch-agent.ps1 gets it)");
         Files.createDirectories(paths.live());
+        trim(paths.liveTraces());
         Path settings = Files.createDirectories(home().resolve(JAVA)).resolve("otel.yaml");
         try {
             Files.writeString(settings, AgentConfig.rateYaml(paths.liveTraces(), JAVA_SAMPLE));
         } catch (AngioException e) {
             return Setup.off(e.getMessage());
         }
+        if (gradle) {
+            Path script = settings.resolveSibling("devbuddy.init.gradle");
+            Files.writeString(script, GRADLE.formatted(groovy("-javaagent:" + agent.toAbsolutePath()), groovy("-Dotel.config.file=" + settings.toAbsolutePath())));
+            return new Setup(Map.of(), null, null, List.of("--init-script", script.toAbsolutePath().toString()));
+        }
         Map<String, String> out = new LinkedHashMap<>();
         out.put("JAVA_TOOL_OPTIONS", (own == null || own.isBlank() ? "" : own + " ") + quoted("-javaagent:" + agent.toAbsolutePath())
                 + " " + quoted("-Dotel.config.file=" + settings.toAbsolutePath()));
         return new Setup(out, null, null);
+    }
+
+    private static final String GRADLE = """
+            // Written by DevBuddy for one start: traces the task that runs the app, never the build.
+            class DevBuddyTracing implements org.gradle.process.CommandLineArgumentProvider {
+                @org.gradle.api.tasks.Input
+                List<String> words
+                Iterable<String> asArguments() { words }
+            }
+            allprojects {
+                tasks.withType(JavaExec).configureEach { task ->
+                    if (task.name in ['bootRun', 'run']) task.jvmArgumentProviders.add(new DevBuddyTracing(words: [%s, %s]))
+                }
+            }
+            """;
+
+    private static String groovy(String word) {
+        return "'" + word.replace('\\', '/').replace("'", "\\'") + "'";
+    }
+
+    private static final long MOST_TRACES = 200L * 1024 * 1024;
+
+    /** The trace file only matters during a check, which keeps its own copy: before an app starts, a big one is emptied. */
+    static void trim(Path traces) {
+        try {
+            if (!Files.isRegularFile(traces) || Files.size(traces) <= MOST_TRACES) return;
+            try (java.nio.channels.FileChannel c = java.nio.channels.FileChannel.open(traces, java.nio.file.StandardOpenOption.WRITE)) {
+                c.truncate(0);
+            }
+        } catch (IOException e) {
+            // next time
+        }
     }
 
     private static String quoted(String word) {
@@ -264,6 +308,7 @@ public final class Tracers {
 
     private Map<String, String> common() throws IOException {
         Files.createDirectories(paths.live());
+        trim(paths.liveTraces());
         Path states = home().resolve("status");
         Files.createDirectories(states);
         Map<String, String> out = new LinkedHashMap<>();

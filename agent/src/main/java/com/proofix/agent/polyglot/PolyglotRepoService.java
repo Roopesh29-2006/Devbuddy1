@@ -47,6 +47,7 @@ public final class PolyglotRepoService implements AutoCloseable {
     static final int DEFAULT_READY_TIMEOUT_S = 180;
     private static final Duration STILL_STARTING_EVERY = Duration.ofSeconds(30);
     /** An app may open a second port first; it gets this long to answer at the address it was asked for. */
+    private static final Duration NOTE_EVERY = Duration.ofSeconds(3);
     private static final Duration OTHER_PORT_AFTER = Duration.ofSeconds(8);
 
     public record RepoHandle(
@@ -225,6 +226,11 @@ public final class PolyglotRepoService implements AutoCloseable {
     private Process managedProcess;
     private RunningApp currentApp;
     private final Thread shutdownHook;
+    private String managedId;
+
+    private Path notes() {
+        return workspaceRoot.resolve("running");
+    }
 
     public PolyglotRepoService() {
         this(defaultWorkspaceRoot(), defaultPaths());
@@ -296,6 +302,10 @@ public final class PolyglotRepoService implements AutoCloseable {
                     "No start command detected. Provide a start command or attach to an already-running URL.", elapsedMs(t0));
         }
 
+        int left = OwnApps.stopLeftovers(notes());
+        if (left > 0 && logListener != null) {
+            logListener.accept("DevBuddy: stopped " + (left == 1 ? "an app" : left + " apps") + " that an earlier DevBuddy had started and left running.");
+        }
         if (ReadyCheck.portBusy(baseUrl)) {
             return new RunningApp(id, baseUrl, healthPath, false, -1, null, cmdDisplay, false,
                     "Port for " + baseUrl + " is already in use. Attach to the running URL or stop the existing process.", elapsedMs(t0));
@@ -321,6 +331,8 @@ public final class PolyglotRepoService implements AutoCloseable {
                 pb.redirectErrorStream(true);
                 proc = pb.start();
                 managedProcess = proc;
+                managedId = id;
+                OwnApps.note(notes(), id, proc.toHandle());
             } catch (IOException | RuntimeException e) {
                 return new RunningApp(id, baseUrl, healthPath, true, -1, null, cmdDisplay, false,
                         "Failed to launch start command: " + e.getMessage(), elapsedMs(t0));
@@ -334,6 +346,7 @@ public final class PolyglotRepoService implements AutoCloseable {
             if (logListener != null) logListener.accept(line);
         }));
         long otherPortSince = 0;
+        long nextNote = System.nanoTime() + NOTE_EVERY.toNanos();
 
         String readyUrl = baseUrl + healthPath;
         long deadline = System.nanoTime() + Duration.ofSeconds(request.readyTimeoutSeconds()).toNanos();
@@ -344,6 +357,10 @@ public final class PolyglotRepoService implements AutoCloseable {
                 logListener.accept("DevBuddy: still starting after " + Math.round(elapsedMs(t0) / 1000.0) + " s; it waits up to "
                         + request.readyTimeoutSeconds() + " s.");
             }
+            if (System.nanoTime() >= nextNote) {
+                nextNote = System.nanoTime() + NOTE_EVERY.toNanos();
+                OwnApps.note(notes(), id, proc.toHandle());
+            }
             if (!proc.isAlive()) {
                 awaitLog(logs);
                 RunningApp failed = new RunningApp(id, baseUrl, healthPath, true, proc.pid(), logFile, cmdDisplay, false,
@@ -352,6 +369,13 @@ public final class PolyglotRepoService implements AutoCloseable {
                 return failed;
             }
             if (ReadyCheck.answers(readyUrl) || ReadyCheck.answers(baseUrl + "/")) {
+                String stranger = proc.isAlive() ? OwnApps.stranger(URI.create(baseUrl).getPort(), proc.toHandle()) : null;
+                if (stranger != null) {
+                    stopApp();
+                    return new RunningApp(id, baseUrl, healthPath, true, -1, null, cmdDisplay, false, "Another program answers at " + baseUrl + ": " + stranger
+                            + ". It isn't the app DevBuddy just started, so nothing was tested. Stop that program, or use another port, and start again.", elapsedMs(t0));
+                }
+                OwnApps.note(notes(), id, proc.toHandle());
                 RunningApp ok = new RunningApp(id, baseUrl, healthPath, true, proc.pid(), logFile, cmdDisplay, true,
                         "App is running and responding at " + baseUrl, elapsedMs(t0));
                 synchronized (appLock) {
@@ -437,8 +461,10 @@ public final class PolyglotRepoService implements AutoCloseable {
     /** Stops the currently managed app process tree if one is running. */
     public boolean stopApp() {
         Process toStop;
+        String id;
         synchronized (appLock) {
             toStop = managedProcess;
+            id = managedId;
             managedProcess = null;
             if (currentApp != null && currentApp.managed()) {
                 currentApp = null;
@@ -446,13 +472,20 @@ public final class PolyglotRepoService implements AutoCloseable {
         }
         if (toStop == null) return true;
         try {
-            toStop.descendants().forEach(ProcessHandle::destroy);
+            java.util.Set<ProcessHandle> started = new java.util.LinkedHashSet<>(toStop.descendants().toList());
+            started.forEach(ProcessHandle::destroy);
+            toStop.descendants().forEach(p -> { // started meanwhile
+                started.add(p);
+                p.destroy();
+            });
             toStop.destroy();
             if (!toStop.waitFor(3, TimeUnit.SECONDS)) {
                 toStop.descendants().forEach(ProcessHandle::destroyForcibly);
                 toStop.destroyForcibly();
                 toStop.waitFor(2, TimeUnit.SECONDS);
             }
+            started.stream().filter(ProcessHandle::isAlive).forEach(ProcessHandle::destroyForcibly);
+            if (!toStop.isAlive()) OwnApps.forget(notes(), id);
             return !toStop.isAlive();
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();

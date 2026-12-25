@@ -97,7 +97,7 @@ const DBProofCard = (() => {
 
   DB.on("proof", () => generate({}));
   DB.on("quick_check_done", e => {
-    if (!e.error) generate({});
+    if (!e.error && !e.sustain) generate({});
   });
 
   document.addEventListener("DOMContentLoaded", () => {

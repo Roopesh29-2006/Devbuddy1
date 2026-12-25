@@ -380,8 +380,6 @@ public final class UiWorkbench implements AutoCloseable {
             "(?i)\\b(test|check|chek|load|benchmark|stress|run|users?|concurrent|latency|p95|rps|throughput|endpoint|selected|handle|break|capacity|scale|perf|performance|probe)\\b");
     private static final java.util.regex.Pattern ALL_ENDPOINTS_INTENT = java.util.regex.Pattern.compile(
             "(?i)\\b(all\\s+endpoints?|every\\s+endpoint|sweep|all\\s+routes?|all\\s+apis?)\\b");
-    private static final java.util.regex.Pattern USER_COUNT = java.util.regex.Pattern.compile(
-            "(?i)\\b(\\d{1,3})\\s*(?:virtual\\s+)?(?:users?|concurrent|vus?|threads?)\\b");
 
     public boolean hasClonedRepo() {
         return currentAnalysis != null;
@@ -394,12 +392,10 @@ public final class UiWorkbench implements AutoCloseable {
 
     /** Builds a sensible step-up ramp up to N users if the question mentions a user count (e.g. "100 users"). */
     static List<Integer> extractRampFromQuestion(String question) {
-        if (question == null) return List.of();
-        java.util.regex.Matcher m = USER_COUNT.matcher(question);
-        if (!m.find()) return List.of();
-        int n = Integer.parseInt(m.group(1));
+        long n = Capacity.users(question);
         if (n <= 0) return List.of();
-        int cap = Math.min(n, 500);
+        if (n > Capacity.MOST) return Capacity.LEVELS; // see Capacity: far fewer users at once can answer it
+        int cap = (int) n;
         if (cap <= 5) return List.of(cap);
         if (cap <= 15) return List.of(Math.max(1, cap / 2), cap);
         int s1 = Math.max(5, cap / 10);
@@ -454,8 +450,14 @@ public final class UiWorkbench implements AutoCloseable {
             events.emit("user", Map.of("text", question));
             events.emit("busy", Map.of("busy", true, "text", "Testing " + pageLabel + " (" + levels + " users)..."));
         }
-        runner.submit(() -> runCheckAsync(req, pageLabel, targetMs, true));
+        long wanted = Capacity.sustained(question);
+        runner.submit(() -> runCheckAsync(req, pageLabel, targetMs, true, wanted));
         return Map.of("accepted", true, "page", pageLabel, "baseUrl", baseUrl, "levels", levels);
+    }
+
+    /** The command of the app DevBuddy started; null when it was attached to. */
+    private String startedWith() {
+        return repoService.activeApp().filter(PolyglotRepoService.RunningApp::managed).map(PolyglotRepoService.RunningApp::startCommandDisplay).orElse(null);
     }
 
     private String address(JsonNode body) {
@@ -1089,6 +1091,11 @@ public final class UiWorkbench implements AutoCloseable {
     }
 
     private void runCheckAsync(PolyglotRepoService.QuickCheckRequest asked, String pageLabel, int targetMs, boolean fromChat) {
+        runCheckAsync(asked, pageLabel, targetMs, fromChat, 0);
+    }
+
+    /** {@code wanted}: more users than DevBuddy sends, as the question named them; 0: none. */
+    private void runCheckAsync(PolyglotRepoService.QuickCheckRequest asked, String pageLabel, int targetMs, boolean fromChat, long wanted) {
         boolean reading = opened() && "GET".equals(asked.method());
         String not = reading && LoginGate.asksForLogin(asked.baseUrl(), asked.path()) ? LoginGate.ONE : null;
         Moved.To to = reading && not == null ? Moved.follow(asked.baseUrl(), asked.path()) : new Moved.To(null, not);
@@ -1108,6 +1115,16 @@ public final class UiWorkbench implements AutoCloseable {
         }
         telemetry.resetLoadTest(pageLabel);
         String sessionId = "qc-" + System.currentTimeMillis();
+        if (wanted > 0 && events != null && "GET".equals(req.method())) {
+            try {
+                sustain(req, pageLabel, targetMs, wanted, sessionId);
+            } finally {
+                telemetry.markLoadFinished();
+                checkRunning.set(false);
+                events.emit("busy", Map.of("busy", false, "text", ""));
+            }
+            return;
+        }
         if (events != null) {
             events.emit("notice", Map.of("text", "Starting Quick Check on " + pageLabel + " (" + req.baseUrl() + ")..."));
             emitPolyglotFlow(pageLabel, "starting " + req.levels().get(0) + " users", false,
@@ -1140,6 +1157,8 @@ public final class UiWorkbench implements AutoCloseable {
                 }
             }, levelRun);
             String power = measured.levels().isEmpty() ? null : Power.note(before, Power.now());
+            String dev = measured.breakingPointUsers() == null && measured.peakP95Ms() <= targetMs || wanted > 0 ? null : com.proofix.agent.polyglot.DevMode.note(startedWith());
+            if (dev != null) power = power == null ? dev : dev + "\n" + power;
             InsideLook.Seen seen = look == null || measured.levels().isEmpty() ? InsideLook.NOTHING : look.seen();
             PolyglotRepoService.QuickCheckResult result = WaitingLine.judge(measured, targetMs, look != null && look.dbCalls() != null, seen.problem())
                     .labelled(targetMs, seen.problem());
@@ -1193,7 +1212,8 @@ public final class UiWorkbench implements AutoCloseable {
                         "power", power == null ? "" : power,
                         "findings", com.proofix.agent.findings.Finding.json(seen.findings())));
                 if (fromChat) {
-                    events.emit("agent", Map.of("text", formatChatSummary(result, req, targetMs)
+                    String capacity = wanted > 0 ? Capacity.answer(wanted, result, targetMs, com.proofix.agent.polyglot.DevMode.instead(startedWith())) : null;
+                    events.emit("agent", Map.of("text", (capacity == null ? "" : capacity + "\n\n") + formatChatSummary(result, req, targetMs)
                             + (seen.text().isEmpty() ? "" : "\n" + seen.text()) + (power == null ? "" : "\n" + power)));
                 } else {
                     if (!seen.text().isEmpty()) events.emit("notice", Map.of("text", pageLabel + ": " + seen.text()));
@@ -1217,6 +1237,57 @@ public final class UiWorkbench implements AutoCloseable {
             if (fromChat && events != null) {
                 events.emit("busy", Map.of("busy", false, "text", ""));
             }
+        }
+    }
+
+    /** "Can it sustain N users?": see {@link Sustain}. Then a short look inside the requests for a known cause. */
+    private void sustain(PolyglotRepoService.QuickCheckRequest req, String pageLabel, int targetMs, long wanted, String sessionId) {
+        events.emit("notice", Map.of("text", "Testing whether " + pageLabel + " sustains " + Sustain.number(wanted) + " users: " + Sustain.number(Sustain.rateFor(wanted))
+                + " requests per second. DevBuddy warms the app up first; this takes one to three minutes."));
+        int first = (int) Math.min(Integer.MAX_VALUE, wanted);
+        events.emit("progress", Map.of("tag", "stepup", "state", "warmup", "page", pageLabel, "users", first));
+        try {
+            SustainLoad traffic = new SustainLoad(req.baseUrl(), PolyglotRepoService.sanitizePathParams(req.path()), (rate, seconds, answered, errors, p95) -> {
+                int users = (int) Sustain.usersFor(rate);
+                double per = seconds > 0 ? (double) answered / seconds : 0;
+                telemetry.updateLiveLoad(pageLabel, users, per, p95, p95, p95, p95, answered > 0 ? errors * 100.0 / answered : 0, answered, errors, "running");
+                events.emit("busy", Map.of("busy", true, "text", "Sending " + Sustain.number(rate) + " requests per second, like " + Sustain.number(users) + " users (" + seconds + " s)..."));
+            });
+            Sustain flow = new Sustain(traffic, targetMs);
+            Sustain.Result r = flow.run(wanted, com.proofix.agent.polyglot.DevMode.instead(startedWith()));
+            for (Sustain.Step s : r.steps()) {
+                int users = (int) Sustain.usersFor(s.rate());
+                double errors = s.errorShare() * 100;
+                telemetry.recordLevelPoint(new TelemetryCollector.LevelPoint(users, s.answered(), s.p95Ms(), s.p95Ms(), s.p95Ms(), errors));
+                events.emit("level", Map.of("tag", "stepup", "session", sessionId, "page", pageLabel, "users", users, "p95Ms", s.p95Ms(), "errors", Math.round(s.errorShare() * s.rate()),
+                        "requests", Math.round(s.answered()), "meetsTarget", flow.went(s)));
+            }
+            InsideLook.Seen seen = InsideLook.NOTHING;
+            if (inside != null && !r.steps().isEmpty()) {
+                events.emit("busy", Map.of("busy", true, "text", "Looking inside the requests for a cause..."));
+                PolyglotRepoService.LevelRun looked = inside.open(req.method(), req.path(), req.baseUrl());
+                repoService.runQuickCheck(new PolyglotRepoService.QuickCheckRequest(req.baseUrl(), "GET", req.path(), null, List.of(5, 50), 5), null, looked);
+                seen = inside.seen();
+            }
+            StringBuilder text = new StringBuilder(r.headline()).append("\n").append(r.reason());
+            if (!r.steps().isEmpty()) {
+                if (!seen.findings().isEmpty()) {
+                    text.append(r.answer() == Sustain.Answer.CAN ? "\nWorth fixing anyway: " : "\nPossible cause: ").append(seen.findings().get(0).text());
+                } else if (r.answer() != Sustain.Answer.CAN) {
+                    text.append(seen.problem() || seen.text().isEmpty() || seen.text().startsWith("Timing only") ? "\nDevBuddy couldn't look for a cause inside the requests."
+                            : "\nDevBuddy's rules found no known cause inside the requests.");
+                }
+            }
+            String details = r.steps().isEmpty() ? "" : flow.details(r) + (seen.text().isEmpty() ? "" : "\n" + seen.text());
+            events.emit("agent", Map.of("text", text.toString(), "details", details));
+            double most = r.steps().stream().mapToDouble(Sustain.Step::answered).max().orElse(0);
+            events.emit("verdict", Map.of("page", pageLabel, "missed", r.answer() != Sustain.Answer.CAN, "line", r.headline()));
+            events.emit("quick_check_done", Map.of("page", pageLabel, "sustain", true, "verdict", r.headline(), "peakRps", most, "summary", text.toString(), "inside", seen.text(),
+                    "findings", com.proofix.agent.findings.Finding.json(seen.findings())));
+        } catch (AngioException | RuntimeException e) {
+            String msg = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+            events.emit("quick_check_done", Map.of("page", pageLabel, "error", msg));
+            events.emit("agent", Map.of("text", "NOT KNOWN: the test of " + pageLabel + " didn't finish (" + msg + "). Is the app running?"));
         }
     }
 

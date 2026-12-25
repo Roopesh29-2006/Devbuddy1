@@ -192,4 +192,17 @@ class TracersTest {
         assertEquals(List.of("py", "-3.12"), Tracers.python(List.of("py", "-3.12", "app.py"), "python"));
         assertEquals(List.of("python"), Tracers.python(List.of("flask", "run"), "python"));
     }
+
+    @Test
+    void aBigTraceFileIsEmptiedAndASmallOneKept() throws Exception {
+        Path f = dir.resolve("t.jsonl");
+        Files.writeString(f, "small");
+        Tracers.trim(f);
+        assertEquals(5, Files.size(f));
+        try (java.io.RandomAccessFile big = new java.io.RandomAccessFile(f.toFile(), "rw")) {
+            big.setLength(201L * 1024 * 1024);
+        }
+        Tracers.trim(f);
+        assertEquals(0, Files.size(f));
+    }
 }

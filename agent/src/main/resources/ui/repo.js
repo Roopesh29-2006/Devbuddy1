@@ -397,6 +397,10 @@ const DBRepo = (() => {
       setStatus("Quick Check failed: " + e.error, "bad");
     } else {
       const verdict = e.verdict || "complete";
+      if (e.sustain) {
+        setStatus(verdict, verdict.startsWith("CAN SUSTAIN") ? "good" : verdict.startsWith("CAN'T") ? "bad" : "");
+        return;
+      }
       const tone = verdict === "HEALTHY" ? "good" : verdict.startsWith("FAST ENOUGH") ? "" : "bad";
       setStatus("Quick Check done: " + verdict + " (peak " + Math.round(e.peakRps || 0) + " req/s)", tone);
     }
