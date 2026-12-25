@@ -35,7 +35,7 @@ export async function buildIndex(repo: string): Promise<void> {
 async function promptHint(prompt: string, cwd: string): Promise<string | null> {
   if (/^\s*[/!#<]/.test(prompt) || prompt.trim().split(/\s+/).length < 4) return null;
   if (DIRECT_ORDER.test(prompt)) return null;
-  const { ContextCompiler, hasDiskIndex, tokenizeQuery } = await import("@ctx-compile/compiler");
+  const { ContextCompiler, hasDiskIndex, queryWords } = await import("@ctx-compile/compiler");
   if (!(await hasDiskIndex(cwd))) {
     // The first index takes seconds; build it in the background instead of delaying the prompt.
     const { spawn } = await import("node:child_process");
@@ -51,15 +51,10 @@ async function promptHint(prompt: string, cwd: string): Promise<string | null> {
     task: prompt.slice(0, 1500),
     tokenBudget: 1500,
   });
-  const words = tokenizeQuery(prompt).filter((w) => w.length > 2);
-  const relevant = result.items
-    .filter((i) => i.score >= 0.3)
-    .filter((i) => {
-      const text = `${i.filePath} ${i.content}`.toLowerCase();
-      return words.some((w) => text.includes(w));
-    })
-    .slice(0, MAX_HINT_SYMBOLS);
-  if (relevant.length === 0) return null; // empty project, or a prompt that is not about code
+  // One shared word is chance: an empty project, or a prompt that is not about this code.
+  const enough = Math.min(2, queryWords(prompt).size / 5);
+  if (!result.items.some((i) => i.named || (i.matched?.length && i.matched.length >= enough))) return null;
+  const relevant = result.items.slice(0, MAX_HINT_SYMBOLS);
 
   const { routeStep } = await import("@ctx-compile/compiler/steps");
   const route = routeStep({
@@ -68,12 +63,12 @@ async function promptHint(prompt: string, cwd: string): Promise<string | null> {
     codeTokens: result.rawBaselineTokens,
   });
   const where = route.agent
-    ? `${route.tier} model, ${route.effort} effort (subagent ${route.agent})`
+    ? `${route.tier === "mid" ? "this chat's" : route.tier} model${route.effort === "medium" ? "" : `, ${route.effort} effort`} (subagent ${route.agent})`
     : "small job, stay in this chat";
   return [
     `CTXbuddy: ${route.step} step -> ${where}.`,
     `Likely code: ${relevant.map((i) => `${i.filePath}:${i.startLine} ${i.name}`).join("; ")}.`,
-    "Use compile_context for the source instead of reading whole files.",
+    "compile_context gives their code in one call. Read any file it leaves out, and always read what you will change.",
   ].join("\n");
 }
 

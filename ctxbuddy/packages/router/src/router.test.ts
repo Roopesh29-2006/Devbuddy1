@@ -51,6 +51,7 @@ function makeMockCompileResult(
     items: [],
     formattedPacket: "# Compiled Context Packet",
     activeEdges: [],
+    otherPlaces: [],
     metrics: {
       complexityScore: 0.25,
       totalIndexedFiles: 10,

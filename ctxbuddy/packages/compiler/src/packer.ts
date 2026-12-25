@@ -1,4 +1,5 @@
 import type { CodeGraph } from "./graph.js";
+import { blend, pagesIn, type Ranking } from "./rank.js";
 import { routeStep } from "./stepRouter.js";
 import { countTokens } from "./tokenizer.js";
 import type {
@@ -6,26 +7,37 @@ import type {
   CompileResult,
   GraphEdge,
   GraphMetrics,
+  OtherPlace,
   ResolutionTier,
   SymbolNode,
 } from "./types.js";
 
-export const DEFAULT_MIN_RELEVANCE_SCORE = 0.12;
+/** Pieces that score below this share of the best one are left out. */
+export const DEFAULT_MIN_RELEVANCE_SCORE = 0.3;
 export const DEFAULT_MAX_SYMBOLS = 24;
-export const DEFAULT_MAX_PER_FILE = 4;
+export const DEFAULT_MAX_PER_FILE = 8;
 
 /** Links below this are guesses from a common name (`text`, `json`), not a call that was resolved. */
 const CERTAIN_LINK = 0.95;
 /** About what the line above a symbol costs. */
-const HEADER_TOKENS = 25;
-/** Share of the budget that the functions called by the best match may take in full. */
-const CALLEE_SHARE = 0.5;
+const HEADER_TOKENS = 32;
+/** Shares of the budget: what the best match calls, one piece nobody named, and the list of other places. */
+const CALLEE_SHARE = 0.4;
+/** The same when the request names no function: the best match is then a guess, and so is what it calls. */
+const GUESSED_CALLEE_SHARE = 0.15;
+const PIECE_SHARE = 0.25;
+const LIST_SHARE = 0.12;
+/** Every piece already sent from a file makes the next one from it this much less likely. */
+const SAME_FILE = 0.92;
+/** A class up to this size is sent as it is, a longer one as an outline. */
+const SMALL_CLASS = 300;
+/** A symbol without a word of the request needs a link to the matches at least this strong. */
+const MIN_LINK = 0.12;
 
 export interface PackOptions {
   task: string;
   tokenBudget: number;
-  seeds: Map<string, number>;
-  ranks: Map<string, number>;
+  ranking: Ranking;
   compileTimeMs: number;
   minRelevanceScore?: number;
   maxSymbols?: number;
@@ -47,7 +59,7 @@ function namedSymbols(sorted: SymbolNode[], task: string, focusSymbols: string[]
   const words = new Set(
     (task.match(/[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*/g) ?? []).filter((w) => /[a-z\d][A-Z]|_|\./.test(w))
   );
-  const pages = new Set((task.match(/\b(?:GET|POST|PUT|PATCH|DELETE)\s+\/[^\s,;)"'`]*/g) ?? []).map((p) => p.replace(/[.:?!]+$/, "")));
+  const pages = new Set(pagesIn(task));
   const named = sorted.filter(
     (s) =>
       focus.has(s.name.toLowerCase()) ||
@@ -66,178 +78,103 @@ function calledBy(graph: CodeGraph, sym: SymbolNode): Set<string> {
   return new Set(calls.map((e) => e.to));
 }
 
-/**
- * The best match, then what the task names, then what the best match calls, then the rest, each in
- * ranking order. What it calls is on the path the task asks about, so the budget may not go to a
- * shared helper or to code that only looks similar first.
- */
-function packingOrder(sorted: SymbolNode[], named: Set<string>, callees: Set<string>): SymbolNode[] {
-  const place = (s: SymbolNode) => (s === sorted[0] ? 0 : named.has(s.id) ? 1 : callees.has(s.id) ? 2 : 3);
-  return [...sorted].sort((a, b) => place(a) - place(b));
+/** The symbols inside `sym`, without those inside one of them. */
+function membersOf(graph: CodeGraph, sym: SymbolNode): SymbolNode[] {
+  if (sym.kind === "function" || sym.kind === "method") return [];
+  const inside = (graph.files.get(sym.filePath)?.symbolIds ?? [])
+    .map((id) => graph.nodes.get(id))
+    .filter((s): s is SymbolNode => s !== undefined && s !== sym && contains(sym, s) && !contains(s, sym))
+    .sort((a, b) => a.startLine - b.startLine || b.endLine - a.endLine);
+  return inside.filter((s) => !inside.some((o) => o !== s && contains(o, s)));
+}
+
+/** Code as the file has it, so Claude sees that other files can use it. */
+export function withExport(sym: SymbolNode, code: string): string {
+  if (!sym.exportText) return code;
+  const at = sym.docComment && code.startsWith(`${sym.docComment}\n`) ? sym.docComment.length + 1 : 0;
+  // A shortened comment first: no safe place for the word.
+  return /^\s*[/*]/.test(code.slice(at)) ? code : code.slice(0, at) + sym.exportText + code.slice(at);
+}
+
+const docLines = (s: SymbolNode): number => (s.docComment ? s.docComment.split("\n").length : 0);
+
+/** A class with its fields, and of every method only the first line and where it is. */
+function outline(sym: SymbolNode, members: SymbolNode[]): string {
+  const lines = (sym.docComment ? sym.body.slice(sym.docComment.length + 1) : sym.body).split("\n");
+  const out: string[] = [];
+  let next = sym.startLine;
+  for (const m of members) {
+    if (m.startLine < next) continue; // on the same line as the one before
+    out.push(...lines.slice(next - sym.startLine, Math.max(next, m.startLine - docLines(m)) - sym.startLine));
+    const first = lines[m.startLine - sym.startLine] ?? "";
+    if (m.endLine - m.startLine < 2) {
+      out.push(...lines.slice(m.startLine - sym.startLine, m.endLine + 1 - sym.startLine));
+    } else {
+      const header = m.signature.split("\n").slice(docLines(m)).join(" ").replace(/\s+/g, " ").replace(/\s*\{ \/\* \.\.\. \*\/ \}$|:? \.\.\.$/, "");
+      out.push(`${/^\s*/.exec(first)?.[0] ?? ""}${header.trim()} ... // ${m.startLine}-${m.endLine}`);
+    }
+    next = m.endLine + 1;
+  }
+  out.push(...lines.slice(next - sym.startLine));
+  return out.filter((l, i) => l.trim() !== "" || (out[i - 1] ?? "").trim() !== "").join("\n");
 }
 
 export function packContext(
   graph: CodeGraph,
   options: PackOptions
 ): CompileResult {
-  const { task, tokenBudget, seeds, ranks, compileTimeMs } = options;
-  const minRelevanceScore =
-    options.minRelevanceScore ?? DEFAULT_MIN_RELEVANCE_SCORE;
+  const { task, tokenBudget, ranking, compileTimeMs } = options;
+  const minScore = options.minRelevanceScore ?? DEFAULT_MIN_RELEVANCE_SCORE;
   const maxSymbols = options.maxSymbols ?? DEFAULT_MAX_SYMBOLS;
   const maxPerFile = options.maxPerFile ?? DEFAULT_MAX_PER_FILE;
-  const focusFileSet = new Set(
-    (options.focusFiles ?? []).map((f) => f.replace(/\\/g, "/").toLowerCase())
+  const focusFiles = [...(options.focusFiles ?? []), ...(task.match(/[\w./\\-]+\.(?:[cm]?[jt]sx?|py|java|go|rs|cs|php|rb|kt|swift|c|h|cpp|hpp)\b/g) ?? [])].map((f) =>
+    f.replace(/\\/g, "/").replace(/^\.\//, "").toLowerCase()
   );
-  const neighborFloor = Math.min(minRelevanceScore, 0.08);
+  const isFocused = (file: string) => focusFiles.some((f) => file.toLowerCase() === f || file.toLowerCase().endsWith(`/${f}`));
 
-  // Normalize raw PageRank and direct seed scores, then blend so direct
-  // task/focus matches are prioritized over high-degree utility hubs.
-  let maxRawRank = 0;
-  let maxRawSeed = 0;
+  const scores = new Map<string, number>();
+  let best = 0;
   for (const sym of graph.nodes.values()) {
-    const r = ranks.get(sym.id) ?? 0;
-    const s = seeds.get(sym.id) ?? 0;
-    if (r > maxRawRank) maxRawRank = r;
-    if (s > maxRawSeed) maxRawSeed = s;
+    const s = blend(ranking.signals.get(sym.id)!) + (isFocused(sym.filePath) ? 0.5 : 0);
+    scores.set(sym.id, s);
+    if (s > best) best = s;
   }
+  const scoreOf = (s: SymbolNode) => (best > 0 ? scores.get(s.id)! / best : 0);
+  const sorted = Array.from(graph.nodes.values()).sort((a, b) => scores.get(b.id)! - scores.get(a.id)!);
 
-  const blendedScores = new Map<string, number>();
-  let maxBlended = 0;
-  for (const sym of graph.nodes.values()) {
-    const normR = maxRawRank > 0 ? (ranks.get(sym.id) ?? 0) / maxRawRank : 0;
-    const normS = maxRawSeed > 0 ? (seeds.get(sym.id) ?? 0) / maxRawSeed : 0;
-    const combined = maxRawSeed > 0 ? 0.45 * normR + 0.55 * normS : normR;
-    blendedScores.set(sym.id, combined);
-    if (combined > maxBlended) maxBlended = combined;
-  }
-
-  // Sort all symbols by blended relevance score descending
-  const sorted = Array.from(graph.nodes.values()).sort((a, b) => {
-    const ra = blendedScores.get(a.id) ?? 0;
-    const rb = blendedScores.get(b.id) ?? 0;
-    return rb - ra;
-  });
-
-  // Identify 1-hop neighbors and cross-stack HTTP endpoint links of top seeds
-  const topSeedIds = new Set(
-    Array.from(seeds.entries())
-      .sort((a, b) => b[1] - a[1])
-      .slice(0, 6)
-      .map(([id]) => id)
-  );
-
-  const oneHopFromSeed = new Set<string>();
-  const endpointLinkedFromSeed = new Set<string>();
-  for (const seedId of topSeedIds) {
-    for (const e of graph.outgoing.get(seedId) ?? []) {
-      oneHopFromSeed.add(e.to);
-      if (e.kind === "calls_endpoint") endpointLinkedFromSeed.add(e.to);
-    }
-    for (const e of graph.incoming.get(seedId) ?? []) {
-      oneHopFromSeed.add(e.from);
-      if (e.kind === "calls_endpoint") endpointLinkedFromSeed.add(e.from);
-    }
-  }
-
-  const hasMatch = sorted.length > 0 && (blendedScores.get(sorted[0].id) ?? 0) > 0;
-  const bestCallees = hasMatch ? calledBy(graph, sorted[0]) : new Set<string>();
+  const excluded = new Set(options.excludeSymbols ?? []);
+  const isExcluded = (s: SymbolNode) => excluded.has(s.id) || excluded.has(s.qualifiedName) || excluded.has(s.name);
   const named = namedSymbols(sorted, task, options.focusSymbols);
-  const ordered = packingOrder(sorted, named, bestCallees);
-  let calleeBudget = tokenBudget * CALLEE_SHARE;
-  // Room for the signature of each named symbol still to come: one long function may not push the
-  // others the task names out of the packet.
-  const waiting = new Map(ordered.filter((s) => named.has(s.id)).map((s) => [s.id, s.tokensSig + HEADER_TOKENS]));
+  // The function to start from: one the request names, or else the best match.
+  const main = sorted.find((s) => named.has(s.id)) ?? (best > 0 ? sorted[0] : undefined);
+  const callees = main ? calledBy(graph, main) : new Set<string>();
+  const sure = main !== undefined && named.has(main.id);
+  let calleeBudget = tokenBudget * (sure ? CALLEE_SHARE : GUESSED_CALLEE_SHARE);
 
   const items: CompiledItem[] = [];
   const selectedIds = new Set<string>();
   const touchedFiles = new Set<string>();
   const fileCounts = new Map<string, number>();
-  const excluded = new Set(options.excludeSymbols ?? []);
   // Headers are sent to the model too, so they count against the budget.
   let usedTokens = PACKET_HEADER_TOKENS + countTokens(task);
-  let tier1Count = 0;
-  let tier2Count = 0;
-  let tier3Count = 0;
+  const tierCounts = [0, 0, 0];
+  // Room for the signature of each named symbol still to come: one long function may not push the
+  // others the task names out of the packet.
+  const waiting = new Map(sorted.filter((s) => named.has(s.id)).map((s) => [s.id, s.tokensSig + HEADER_TOKENS]));
 
-  for (let i = 0; i < ordered.length; i++) {
-    if (items.length >= maxSymbols) break;
-
-    const sym = ordered[i];
-    const isCallee = bestCallees.has(sym.id);
-    // Asked for by name, or called by the best match: only the budget may leave it out.
-    const isWanted = isCallee || named.has(sym.id);
+  const send = (sym: SymbolNode, limit: number): boolean => {
     waiting.delete(sym.id);
-    if (
-      excluded.has(sym.id) ||
-      excluded.has(sym.qualifiedName) ||
-      excluded.has(sym.name)
-    ) {
-      continue;
-    }
+    if (selectedIds.has(sym.id) || isExcluded(sym) || items.length >= maxSymbols) return false;
     // A method inside a class that is already included in full would be sent twice.
-    if (items.some((it) => it.tier === 1 && !it.isSkeleton && contains(it, sym))) {
-      continue;
-    }
-    const rawScore = blendedScores.get(sym.id) ?? 0;
-    if (rawScore <= 0 && items.length >= 3 && !isWanted) break;
-
-    const normScore =
-      maxBlended > 0 ? Number((rawScore / maxBlended).toFixed(3)) : 0;
-    const reason = buildReason(
-      sym,
-      topSeedIds,
-      oneHopFromSeed,
-      endpointLinkedFromSeed
-    );
-
-    const isFocusedFile = Array.from(focusFileSet).some(
-      (ff) =>
-        sym.filePath.toLowerCase() === ff ||
-        sym.filePath.toLowerCase().endsWith(`/${ff}`)
-    );
-
-    // Per-file diversity cap so one service file cannot flood 19/24 slots
-    const currentFileCount = fileCounts.get(sym.filePath) ?? 0;
-    if (
-      !isFocusedFile &&
-      !isWanted &&
-      items.length >= 3 &&
-      currentFileCount >= maxPerFile
-    ) {
-      continue;
-    }
-
-    if (items.length >= 3 && !isWanted) {
-      if (normScore < neighborFloor) break;
-      const isDirectOrLinked =
-        reason === "direct-seed-match" ||
-        reason === "1-hop-dependency" ||
-        reason === "cross-stack-endpoint";
-      if (!isDirectOrLinked && normScore < minRelevanceScore) {
-        continue;
-      }
-    }
-
-    const memberAlreadySent = items.some((it) => contains(sym, it));
-    const isTypeOnly =
-      sym.kind === "interface" || sym.kind === "type" || sym.kind === "enum";
-    const desiredTier = memberAlreadySent
-      ? 2
-      : isCallee && !isTypeOnly
-        ? sym.tokensFull <= calleeBudget
-          ? 1
-          : 2
-        : chooseDesiredTier(sym, i, topSeedIds, normScore);
-    const headerTokens = countTokens(
-      `${itemHeader({ ...sym, name: sym.qualifiedName, tier: desiredTier })}\n\n`
-    );
-    const kept = [...waiting.values()].reduce((sum, tokens) => sum + tokens, 0);
-    const left = tokenBudget - usedTokens - headerTokens;
-    const chosen = fitWithinBudget(sym, desiredTier, left - kept) ?? fitWithinBudget(sym, desiredTier, left);
-
-    if (!chosen) continue;
-
-    items.push({
+    if (items.some((it) => it.tier === 1 && !it.isSkeleton && contains(it, sym))) return false;
+    const members = membersOf(graph, sym);
+    const memberSent = items.some((it) => contains(sym, it));
+    const kept = Array.from(waiting.values()).reduce((sum, tokens) => sum + tokens, 0);
+    const left = tokenBudget - usedTokens - HEADER_TOKENS;
+    const chosen =
+      fitPiece(sym, members, memberSent, Math.min(limit, left - kept)) ?? (named.has(sym.id) || sym === main ? fitPiece(sym, members, memberSent, left) : null);
+    if (!chosen) return false;
+    const item: CompiledItem = {
       symbolId: sym.id,
       name: sym.qualifiedName,
       kind: sym.kind,
@@ -246,24 +183,60 @@ export function packContext(
       endLine: sym.endLine,
       tier: chosen.tier,
       ...(chosen.isSkeleton ? { isSkeleton: true } : {}),
-      score: normScore,
-      tokens: chosen.tokens,
-      reason,
-      content: chosen.content,
-    });
-
+      ...(chosen.isOutline ? { isOutline: true } : {}),
+      score: Number(scoreOf(sym).toFixed(3)),
+      tokens: chosen.tokens + (sym.exportText ? 2 : 0),
+      reason: whyChosen(graph, ranking, sym, { main, named, callees, items, focused: isFocused(sym.filePath) }),
+      matched: ranking.matched.get(sym.id) ?? [],
+      ...(named.has(sym.id) ? { named: true } : {}),
+      content: withExport(sym, chosen.content),
+    };
+    items.push(item);
     selectedIds.add(sym.id);
     touchedFiles.add(sym.filePath);
-    if (isCallee) calleeBudget -= chosen.tokens;
-    else fileCounts.set(sym.filePath, currentFileCount + 1);
-    usedTokens += chosen.tokens + headerTokens;
+    fileCounts.set(sym.filePath, (fileCounts.get(sym.filePath) ?? 0) + 1);
+    usedTokens += item.tokens + countTokens(`${itemHeader(item)}\n\n`);
+    tierCounts[chosen.tier - 1]++;
+    return true;
+  };
 
-    if (chosen.tier === 1) tier1Count++;
-    else if (chosen.tier === 2) tier2Count++;
-    else tier3Count++;
-
-    if (usedTokens >= tokenBudget * 0.98) break;
+  // 1. Where to start, 2. everything else the request names, 3. what the first one calls.
+  if (main) send(main, tokenBudget);
+  for (const sym of sorted) if (named.has(sym.id)) send(sym, tokenBudget);
+  for (const sym of sorted) {
+    if (!callees.has(sym.id) || (!sure && scoreOf(sym) < minScore)) continue;
+    const before = usedTokens;
+    send(sym, Math.max(calleeBudget, sym.tokensSig));
+    calleeBudget -= usedTokens - before;
   }
+
+  // 4. The best of the rest, as long as it matches well enough.
+  const list = tokenBudget * LIST_SHARE;
+  const fits = (sym: SymbolNode) => {
+    const s = ranking.signals.get(sym.id)!;
+    return scoreOf(sym) >= minScore && (s.words > 0 || s.links >= MIN_LINK || isFocused(sym.filePath));
+  };
+  const rest = sorted.slice(0, 400).filter((s) => !selectedIds.has(s.id) && fits(s));
+  while (rest.length > 0 && items.length < maxSymbols && usedTokens < tokenBudget - list) {
+    let at = 0;
+    let top = -1;
+    rest.forEach((s, i) => {
+      const value = scoreOf(s) * SAME_FILE ** (fileCounts.get(s.filePath) ?? 0);
+      if (value > top) [at, top] = [i, value];
+    });
+    const [sym] = rest.splice(at, 1);
+    if ((fileCounts.get(sym.filePath) ?? 0) >= maxPerFile && !isFocused(sym.filePath)) continue;
+    send(sym, Math.min(tokenBudget * PIECE_SHARE, tokenBudget - list - usedTokens));
+  }
+
+  // 5. Where else to look: one short line per file instead of code that may not matter.
+  const otherPlaces = listOtherPlaces(
+    sorted.filter((s) => !selectedIds.has(s.id) && !isExcluded(s) && !items.some((it) => it.tier === 1 && contains(it, s))),
+    ranking,
+    scoreOf,
+    tokenBudget - usedTokens
+  );
+  usedTokens += countTokens(formatOtherPlaces(otherPlaces));
 
   // Baseline: raw token cost if an agent read all touched files completely
   let rawBaselineTokens = 0;
@@ -305,9 +278,9 @@ export function packContext(
     totalEdges: graph.edges.length,
     selectedSymbols: items.length,
     crossFileHops,
-    tier1Count,
-    tier2Count,
-    tier3Count,
+    tier1Count: tierCounts[0],
+    tier2Count: tierCounts[1],
+    tier3Count: tierCounts[2],
     recommendedModelTier: complexityScore >= 0.55 ? "frontier" : "fast",
   };
 
@@ -318,7 +291,8 @@ export function packContext(
     tokenBudget,
     rawBaselineTokens,
     savingsPercent,
-    metrics
+    metrics,
+    otherPlaces
   );
 
   return {
@@ -330,6 +304,7 @@ export function packContext(
     savingsPercent,
     compileTimeMs,
     items,
+    otherPlaces,
     formattedPacket,
     metrics,
     activeEdges,
@@ -357,93 +332,92 @@ function contains(outer: Located, inner: Located): boolean {
 
 /** One-line header above a symbol in a packet. Kept short: a packet holds up to 24 of them. */
 export function itemHeader(
-  item: Located & { name: string; tier: ResolutionTier; isSkeleton?: boolean }
+  item: Located & { name: string; tier: ResolutionTier; isSkeleton?: boolean; isOutline?: boolean; reason?: string }
 ): string {
-  const label = item.isSkeleton ? "skeleton" : TIER_LABELS[item.tier];
-  return `// [${label}] ${item.filePath}:${item.startLine}-${item.endLine} ${item.name}`;
+  const label = item.isSkeleton ? "skeleton" : item.isOutline ? "outline" : TIER_LABELS[item.tier];
+  return `// [${label}] ${item.filePath}:${item.startLine}-${item.endLine} ${item.name}${item.reason ? ` - ${item.reason}` : ""}`;
 }
 
-function chooseDesiredTier(
+/** The most useful form of a symbol that fits: all of it, its outline or skeleton, or its first line. */
+function fitPiece(
   sym: SymbolNode,
-  rankIndex: number,
-  topSeedIds: Set<string>,
-  normScore: number
-): ResolutionTier {
-  if (
-    sym.kind === "interface" ||
-    sym.kind === "type" ||
-    sym.kind === "enum"
-  ) {
-    return rankIndex < 4 && normScore >= 0.65 ? 1 : 3;
+  members: SymbolNode[],
+  memberSent: boolean,
+  limit: number
+): { tier: ResolutionTier; isSkeleton?: boolean; isOutline?: boolean; tokens: number; content: string } | null {
+  if (members.length > 0 && (memberSent || sym.tokensFull > SMALL_CLASS)) {
+    const content = outline(sym, members);
+    const tokens = countTokens(content);
+    if (tokens <= limit) return { tier: 2, isOutline: true, tokens, content };
+  } else if (sym.tokensFull <= limit) {
+    return { tier: 1, tokens: sym.tokensFull, content: sym.body };
+  } else if (sym.tokensSkeleton > 0 && sym.tokensSkeleton <= limit && sym.tokensSkeleton < sym.tokensFull) {
+    return { tier: 1, isSkeleton: true, tokens: sym.tokensSkeleton, content: sym.skeleton };
   }
-  if (topSeedIds.has(sym.id) || (rankIndex < 4 && normScore >= 0.45)) {
-    return 1;
-  }
-  if (normScore >= 0.15 || rankIndex < 12) {
-    return 2;
-  }
-  return 3;
-}
-
-function fitWithinBudget(
-  sym: SymbolNode,
-  desiredTier: ResolutionTier,
-  remainingBudget: number
-): { tier: ResolutionTier; isSkeleton?: boolean; tokens: number; content: string } | null {
-  if (desiredTier === 1) {
-    if (sym.tokensFull <= remainingBudget) {
-      return { tier: 1, tokens: sym.tokensFull, content: sym.body };
-    }
-    if (
-      sym.tokensSkeleton > 0 &&
-      sym.tokensSkeleton <= remainingBudget &&
-      sym.tokensSkeleton < sym.tokensFull
-    ) {
-      return {
-        tier: 1,
-        isSkeleton: true,
-        tokens: sym.tokensSkeleton,
-        content: sym.skeleton,
-      };
-    }
-    if (sym.tokensSig <= remainingBudget) {
-      return { tier: 2, tokens: sym.tokensSig, content: sym.signature };
-    }
-    if (sym.tokensStub <= remainingBudget) {
-      return { tier: 3, tokens: sym.tokensStub, content: sym.typeStub };
-    }
-    return null;
-  }
-
-  if (desiredTier === 2) {
-    if (sym.tokensSig <= remainingBudget) {
-      return { tier: 2, tokens: sym.tokensSig, content: sym.signature };
-    }
-    if (sym.tokensStub <= remainingBudget) {
-      return { tier: 3, tokens: sym.tokensStub, content: sym.typeStub };
-    }
-    return null;
-  }
-
-  if (sym.tokensStub <= remainingBudget) {
-    return { tier: 3, tokens: sym.tokensStub, content: sym.typeStub };
-  }
+  if (sym.tokensSig <= limit) return { tier: 2, tokens: sym.tokensSig, content: sym.signature };
+  if (sym.tokensStub <= limit) return { tier: 3, tokens: sym.tokensStub, content: sym.typeStub };
   return null;
 }
 
-function buildReason(
+/** Says in a few words why a piece was picked. */
+function whyChosen(
+  graph: CodeGraph,
+  ranking: Ranking,
   sym: SymbolNode,
-  topSeedIds: Set<string>,
-  oneHopFromSeed: Set<string>,
-  endpointLinkedFromSeed: Set<string>
+  c: { main?: SymbolNode; named: Set<string>; callees: Set<string>; items: CompiledItem[]; focused: boolean }
 ): string {
-  if (topSeedIds.has(sym.id)) return "direct-seed-match";
-  if (endpointLinkedFromSeed.has(sym.id)) return "cross-stack-endpoint";
-  if (oneHopFromSeed.has(sym.id)) return "1-hop-dependency";
-  if (sym.kind === "interface" || sym.kind === "type" || sym.kind === "enum") {
-    return "referenced-type";
+  const words = ranking.matched.get(sym.id) ?? [];
+  const matches = words.length > 0 ? `matches ${words.slice(0, 5).join(", ")}` : "";
+  if (c.named.has(sym.id)) return "named in the request";
+  if (sym === c.main) return `best match${matches ? `: ${matches.slice(8)}` : ""}`;
+  if (c.callees.has(sym.id)) return `called by ${c.main!.qualifiedName}`;
+  const s = ranking.signals.get(sym.id)!;
+  if (words.length < 2 && s.links >= MIN_LINK) {
+    const sent = new Map(c.items.map((i) => [i.symbolId, i.name]));
+    const to = (graph.outgoing.get(sym.id) ?? []).find((e) => e.kind !== "git_cochange" && sent.has(e.to));
+    const from = (graph.incoming.get(sym.id) ?? []).find((e) => e.kind !== "git_cochange" && sent.has(e.from));
+    if (from) return `${from.kind === "references_type" ? "type used by" : "called by"} ${sent.get(from.from)}`;
+    if (to) return `${to.kind === "references_type" ? "uses" : "calls"} ${sent.get(to.to)}`;
   }
-  return "pagerank-neighbor";
+  if (matches) return matches;
+  if (c.focused) return "in a file the request names";
+  return s.history > s.file ? "changed before by similar work" : "linked to the matches";
+}
+
+const MAX_PLACES = 10;
+const NAMES_PER_PLACE = 5;
+
+/** The best files that are not in the packet yet, or have more to look at, each with its likely functions. */
+function listOtherPlaces(
+  left: SymbolNode[],
+  ranking: Ranking,
+  scoreOf: (s: SymbolNode) => number,
+  room: number
+): OtherPlace[] {
+  const byFile = new Map<string, SymbolNode[]>();
+  for (const s of left) {
+    const g = ranking.signals.get(s.id)!;
+    if (scoreOf(s) < 0.2 || (g.words === 0 && g.links < MIN_LINK && g.history < 0.5)) continue;
+    const own = byFile.get(s.filePath);
+    if (own) {
+      if (own.length < NAMES_PER_PLACE) own.push(s);
+    } else if (byFile.size < MAX_PLACES) byFile.set(s.filePath, [s]);
+  }
+  const out: OtherPlace[] = [];
+  for (const [filePath, symbols] of byFile) {
+    const place = { filePath, symbols: symbols.map((s) => ({ symbolId: s.id, name: s.qualifiedName, line: s.startLine })) };
+    if (countTokens(formatOtherPlaces([...out, place])) > room) break;
+    out.push(place);
+  }
+  return out;
+}
+
+export function formatOtherPlaces(places: OtherPlace[]): string {
+  if (places.length === 0) return "";
+  return [
+    "\n\n// Not sent, but may matter too (expand_symbols gets their code):",
+    ...places.map((p) => `// ${p.filePath}: ${p.symbols.map((s) => `${s.name}:${s.line}`).join(", ")}`),
+  ].join("\n");
 }
 
 function computeComplexityScore(
@@ -479,7 +453,8 @@ function formatCompiledPacket(
   tokenBudget: number,
   rawBaselineTokens: number,
   savingsPercent: number,
-  metrics: GraphMetrics
+  metrics: GraphMetrics,
+  otherPlaces: OtherPlace[]
 ): string {
   const header = [
     `# Compiled Context Packet`,
@@ -490,5 +465,5 @@ function formatCompiledPacket(
     "",
   ].join("\n");
 
-  return `${header}${items.map((i) => `${itemHeader(i)}\n${i.content}`).join("\n\n")}`;
+  return `${header}${items.map((i) => `${itemHeader(i)}\n${i.content}`).join("\n\n")}${formatOtherPlaces(otherPlaces)}`;
 }

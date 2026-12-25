@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import { ContextCompiler, type SymbolNode } from "@ctx-compile/compiler";
+import { ContextCompiler, type SymbolNode, withExport } from "@ctx-compile/compiler";
 import { z } from "zod";
 import {
   capFormattedPacket,
-  DEFAULT_INLINE_MAX_CHARS,
+  defaultMaxChars,
 } from "./packetCap.js";
 import { registerCodeTools } from "./codeTools.js";
 import { registerPerfTools } from "./perfTools.js";
@@ -48,7 +48,7 @@ async function resolveSymbolForExpand(
 }
 
 function formatExpandedSymbol(sym: SymbolNode): string {
-  return `// [full] ${sym.filePath}:${sym.startLine}-${sym.endLine} ${sym.qualifiedName}\n${sym.body}`;
+  return `// [full] ${sym.filePath}:${sym.startLine}-${sym.endLine} ${sym.qualifiedName}\n${withExport(sym, sym.body)}`;
 }
 
 server.tool(
@@ -83,7 +83,7 @@ server.tool(
       .max(40000)
       .optional()
       .describe(
-        `Maximum inline character length (default: ${DEFAULT_INLINE_MAX_CHARS}) to prevent tool output spooling to disk`
+        "Longest text to return, for clients that save long tool output to a file (default: enough for the token budget)"
       ),
   },
   async ({
@@ -105,7 +105,7 @@ server.tool(
 
     const capped = capFormattedPacket(
       result,
-      maxChars ?? DEFAULT_INLINE_MAX_CHARS
+      maxChars ?? defaultMaxChars(tokenBudget)
     );
 
     return {

@@ -248,6 +248,7 @@ describe("ctx-compile init MCP auto-installer", () => {
         recommendedModelTier: "fast" as const,
       },
       activeEdges: [],
+      otherPlaces: [],
     } satisfies CompileResult;
 
     const capped = capFormattedPacket(fakeResult, 1800);

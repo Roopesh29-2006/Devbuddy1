@@ -1,10 +1,16 @@
 import {
+  formatOtherPlaces,
   itemHeader,
   type CompiledItem,
   type CompileResult,
 } from "@ctx-compile/compiler";
 
-export const DEFAULT_INLINE_MAX_CHARS = 7200;
+/** A token of code is about four characters, so a packet within its budget is not cut. */
+const CHARS_PER_TOKEN = 4.5;
+
+export function defaultMaxChars(tokenBudget = 4000): number {
+  return Math.min(40_000, Math.round(tokenBudget * CHARS_PER_TOKEN));
+}
 
 function formatItemBlock(item: CompiledItem): string {
   return `${itemHeader(item)}\n${item.content}`;
@@ -29,7 +35,7 @@ function buildOmittedFooter(
  */
 export function capFormattedPacket(
   result: CompileResult,
-  maxChars = DEFAULT_INLINE_MAX_CHARS
+  maxChars = defaultMaxChars(result.tokenBudget)
 ): string {
   if (result.formattedPacket.length <= maxChars || result.items.length === 0) {
     return result.formattedPacket;
@@ -46,6 +52,7 @@ export function capFormattedPacket(
         ].join("\n");
 
   const blocks = result.items.map(formatItemBlock);
+  const places = formatOtherPlaces(result.otherPlaces ?? []).trim();
   let kept = new Set<number>();
   const render = (indexes: Set<number>): string => {
     const omittedIds = result.items.filter((_, i) => !indexes.has(i)).map((item) => item.symbolId);
@@ -53,6 +60,7 @@ export function capFormattedPacket(
     if (omittedIds.length > 0) {
       parts.push(buildOmittedFooter(indexes.size, result.items.length, maxChars, omittedIds));
     }
+    if (places) parts.push(places);
     return parts.join("\n\n");
   };
 

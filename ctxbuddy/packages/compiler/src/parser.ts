@@ -825,6 +825,7 @@ function extractTsJsSymbols(
     const tokensFull = countTokens(body);
     const skeleton = makeSkeletonFromNode(body, language, tokensFull);
     const routes = extractRoutesFromText(node.text, routerPrefixes);
+    const before = (lines[node.startPosition.row] ?? "").slice(0, node.startPosition.column).trim();
 
     out.push({
       id: `${filePath}::${qualifiedName}:${startLine}`,
@@ -836,6 +837,7 @@ function extractTsJsSymbols(
       startLine,
       endLine,
       exported,
+      ...(/^export(?:\s+default)?$/.test(before) ? { exportText: `${before} ` } : {}),
       docComment,
       body,
       skeleton,

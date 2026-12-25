@@ -41,6 +41,8 @@ export interface SymbolNode {
   startLine: number;
   endLine: number;
   exported: boolean;
+  /** `export ` or `export default `, which stands before the declaration and is not in `body`. */
+  exportText?: string;
   docComment: string;
   /** Tier 1: Full source code of the symbol */
   body: string;
@@ -112,10 +114,23 @@ export interface CompiledItem {
   endLine: number;
   tier: ResolutionTier;
   isSkeleton?: boolean;
+  /** A class with its fields, and of every method only the first line and where it is. */
+  isOutline?: boolean;
   score: number;
   tokens: number;
+  /** Why it was picked, in plain words. */
   reason: string;
+  /** The request's words found in it. */
+  matched?: string[];
+  /** The request, or `focusSymbols`, names it. */
+  named?: boolean;
   content: string;
+}
+
+/** A file that may matter but whose code was not sent, with its likely functions. */
+export interface OtherPlace {
+  filePath: string;
+  symbols: Array<{ symbolId: string; name: string; line: number }>;
 }
 
 export interface GraphMetrics {
@@ -142,6 +157,7 @@ export interface CompileResult {
   savingsPercent: number;
   compileTimeMs: number;
   items: CompiledItem[];
+  otherPlaces: OtherPlace[];
   formattedPacket: string;
   metrics: GraphMetrics;
   activeEdges: GraphEdge[];
