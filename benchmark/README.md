@@ -1,0 +1,40 @@
+# Benchmark
+
+How often is DevBuddy right? This runs it on the practice shops (`demo/SHOPS.md`), where the right answers are known, and
+scores its answers with code.
+
+| Part | Cases | Question |
+|---|---|---|
+| Finding problems | 4 | Does it name the real cause? |
+| No false alarm | 4 | Does it stay quiet about a healthy page, and not blame the database for a slow calculation? |
+| Judging fixes | 12 | Good, wrong, useless and test-breaking fixes: is the verdict right? A bad fix called PROVEN is the worst mistake. |
+
+Every case runs three times, which also shows how often DevBuddy says the same thing.
+
+## Run it
+
+Build DevBuddy first. Needs Windows, Docker Desktop, Java 21, Python 3.11+ and Go; plug the laptop in and leave it alone
+meanwhile (three rounds take more than an hour).
+
+```
+python benchmark/run.py
+python benchmark/run.py --rounds 1 --only flask
+python benchmark/run.py --rounds 1 --database sqlite
+```
+
+- `--wait-for-power` starts when the laptop is plugged in. The laptop stays awake during a run; don't close the lid.
+- SQLite needs no Docker but skips the two cases about waiting for a connection.
+- The first run makes the shops in `%LOCALAPPDATA%\DevBuddy\benchmark` and installs their packages from pypi.org. After a
+  change of a shop or a patch, delete that folder yourself; the benchmark never deletes it.
+- It uses ports 5000, 8000, 8080, 55433 and 19190, and refuses when a program already uses the shop's or DevBuddy's port.
+- No AI and no Gemini key are used.
+
+The result is in `benchmark/results/REPORT.md`, with every answer in `results.json` (not in git: it has
+folder paths of your computer).
+
+## Rules
+
+- The right answers are in `cases.json`. Don't change one because DevBuddy got it wrong; fix DevBuddy, or explain in the
+  commit why the answer itself was wrong.
+- "No answer" is counted apart and never as right. A run that could not be made (setup failed) is shown, not scored.
+- `python -m unittest discover benchmark` tests the scoring.

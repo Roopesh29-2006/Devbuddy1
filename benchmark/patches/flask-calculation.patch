@@ -1,0 +1,31 @@
+diff --git a/app.py b/app.py
+index 2c86065..7c86e50 100644
+--- a/app.py
++++ b/app.py
+@@ -39,6 +39,14 @@ def cart_lines(cart_id):
+     return lines
+ 
+ 
++def checksum(prices):
++    total = 0
++    for _ in range(20000):
++        for price in prices:
++            total = (total * 31 + price) % 1000003
++    return total
++
++
+ def database_url():
+     url = os.environ.get("DATABASE_URL", "")
+     if not url:
+@@ -63,6 +71,11 @@ def create_app(url=None):
+         rows = db.session.scalars(select(Product).order_by(Product.id).limit(50)).all()
+         return jsonify(products=[{"id": p.id, "name": p.name, "priceCents": p.price_cents} for p in rows])
+ 
++    @app.get("/report")
++    def report():
++        prices = db.session.scalars(select(Product.price_cents).order_by(Product.id).limit(50)).all()
++        return jsonify(checksum=checksum(prices))
++
+     @app.get("/carts/<int:cart_id>/summary")
+     def cart_summary(cart_id):
+         if db.session.scalar(select(Cart.id).where(Cart.id == cart_id)) is None:

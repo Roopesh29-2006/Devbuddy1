@@ -44,6 +44,9 @@ public final class TracedCheck implements PolyglotRepoService.LevelRun {
     private long traced;
     private double dbCalls;
     private String runId;
+    private int runUsers;
+    private String lightRunId;
+    private int lightUsers;
     private CallSites sites;
     private final Map<Integer, CallSites> perLevel = new java.util.HashMap<>();
     private String why;
@@ -177,6 +180,11 @@ public final class TracedCheck implements PolyglotRepoService.LevelRun {
             }
             try {
                 runId = RunMapper.map(graph, m.dir(), paths).run().id();
+                runUsers = spec.users();
+                if (lightRunId == null || runUsers < lightUsers) {
+                    lightRunId = runId;
+                    lightUsers = runUsers;
+                }
             } catch (AngioException | GraphStore.GraphStoreException | DyeAim.AimException | RuntimeException e) {
                 why = "the traces couldn't be put on the code map";
             }
@@ -203,7 +211,11 @@ public final class TracedCheck implements PolyglotRepoService.LevelRun {
         if (runId == null) return List.of();
         try {
             Map<String, Object> answer = RunQueries.hotspots(graph, aim.method(), aim.path(), runId);
-            return sites == null ? Findings.from(answer) : sites.refine(Findings.from(answer), runId);
+            List<Finding> found = Findings.from(answer);
+            if (lightUsers < runUsers && found.stream().anyMatch(f -> f.kind().equals(Findings.SLOW_DB_STEP))) {
+                found = Findings.checkedWithFewerUsers(found, runUsers, RunQueries.hotspots(graph, aim.method(), aim.path(), lightRunId), lightUsers);
+            }
+            return sites == null ? found : sites.refine(found, runId);
         } catch (GraphStore.GraphStoreException | GraphQueries.QuestionException e) {
             why = "the traces couldn't be read back";
             return List.of();
@@ -218,7 +230,7 @@ public final class TracedCheck implements PolyglotRepoService.LevelRun {
         if (runId == null || why != null && findings.isEmpty()) return timingOnly(why);
         StringBuilder s = new StringBuilder("Inside the requests (").append(traced).append(" of ").append(requests).append(" traced): ");
         s.append(dbCalls == 0 ? "no database calls." : "about " + Math.round(dbCalls) + " database call" + (Math.round(dbCalls) == 1 ? "" : "s") + " each.");
-        if (dbCalls == 0) s.append(" If the page uses a database, its driver isn't one DevBuddy can trace.");
+        if (dbCalls == 0) s.append(" The answer may come from a cache; or the page uses a database driver DevBuddy can't trace.");
         if (sites != null) {
             if (sites.manyDifferent()) s.append(" They are mostly different queries, not one repeated per record.");
             s.append(sites.waitText());

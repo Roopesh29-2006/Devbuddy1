@@ -368,7 +368,7 @@ public final class PolyglotRepoService implements AutoCloseable {
     PageLister.Listing listPages(StartAppRequest started, RepoAnalysis analysis, boolean countRows) {
         String python = analysis.startCommand().isEmpty() ? "python"
                 : CommandWords.resolveIn(analysis.startCommand(), started.repoPath()).get(0);
-        return PageLister.list(started.startCommand(), python, analysis.primaryFramework(), started.repoPath(),
+        return PageLister.list(started.startCommand(), python, SafeStart.framework(started.startCommand(), analysis.primaryFramework()), started.repoPath(),
                 AppEnv.forApp(System.getenv(), started.env()), countRows, workspaceRoot.resolve("tools"), analysis.endpoints());
     }
 
@@ -498,7 +498,7 @@ public final class PolyglotRepoService implements AutoCloseable {
                     baseUrl, request.method(), effectivePath, health, List.of(),
                     null, null, "Endpoint unreachable: " + health.error(),
                     "UNREACHABLE",
-                    "Health check failed for " + baseUrl + effectivePath + ": " + health.error(),
+                    "Nothing answers at " + baseUrl + effectivePath + " (" + health.error() + "). Is your app running? Start it, then check again.",
                     0, 0, 0, 0, 0);
         }
 

@@ -1,0 +1,13 @@
+diff --git a/app.py b/app.py
+index 2c86065..ec53371 100644
+--- a/app.py
++++ b/app.py
+@@ -60,7 +60,7 @@ def create_app(url=None):
+ 
+     @app.get("/products")
+     def products():
+-        rows = db.session.scalars(select(Product).order_by(Product.id).limit(50)).all()
++        rows = db.session.scalars(select(Product).order_by(Product.id.desc()).limit(50)).all()
+         return jsonify(products=[{"id": p.id, "name": p.name, "priceCents": p.price_cents} for p in rows])
+ 
+     @app.get("/carts/<int:cart_id>/summary")

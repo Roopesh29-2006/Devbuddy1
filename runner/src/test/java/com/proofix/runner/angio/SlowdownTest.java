@@ -37,6 +37,17 @@ class SlowdownTest {
     }
 
     @Test
+    void withUsersTheRiseMustBeOnePeopleNotice() {
+        long[][] healthy = {{ms(25), ms(108)}, {ms(27.4), ms(94.7)}}; // a healthy Flask page; CTFd's scoreboard
+        for (long[] p : healthy) {
+            assertFalse(Slowdown.breaks(p[0], p[1], Slowdown.USERS_MIN_RISE_MS));
+            assertTrue(Slowdown.onlySlower(p[0], p[1], Slowdown.USERS_MIN_RISE_MS));
+        }
+        assertTrue(Slowdown.breaks(ms(10), ms(110), Slowdown.USERS_MIN_RISE_MS));
+        assertFalse(Slowdown.breaks(ms(10), ms(110) - 1, Slowdown.USERS_MIN_RISE_MS));
+    }
+
+    @Test
     void aTinyRiseIsNotEvenWorthANote() {
         assertFalse(Slowdown.breaks(ms(1), ms(4)));
         assertFalse(Slowdown.onlySlower(ms(1), ms(4)));

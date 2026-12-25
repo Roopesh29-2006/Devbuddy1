@@ -56,17 +56,20 @@ public final class AppStarter {
         List<String> words = asked.startCommand();
         Path dir = analysis.repoPath().resolve(analysis.appPath()).normalize();
         boolean python = analysis.primaryLanguage().equals("python");
+        Map<String, String> flaskApp = Map.of();
         if (!words.isEmpty()) {
             if (python) {
                 SafeStart.Command safe = SafeStart.withoutReloader(words);
-                words = safe.words();
+                SafeStart.FlaskApp named = SafeStart.flaskApp(safe.words());
+                words = named.words();
+                flaskApp = named.env();
                 if (safe.note() != null) notes.add(safe.note());
             }
             words = CommandWords.resolveIn(words, dir);
         }
         PolyglotRepoService.StartAppRequest req = withEnv(new PolyglotRepoService.StartAppRequest(dir, words, asked.baseUrl(),
                 asked.healthPath(), asked.readyTimeoutSeconds(),
-                python ? SafeStart.env(analysis.primaryFramework()) : Map.of()), pathFirst(more, System.getenv("PYTHONPATH")));
+                python ? with(SafeStart.env(SafeStart.framework(words, analysis.primaryFramework())), flaskApp) : Map.of()), pathFirst(more, System.getenv("PYTHONPATH")));
 
         Deque<String> printed = new ArrayDeque<>();
         Consumer<String> keep = line -> {
@@ -104,7 +107,7 @@ public final class AppStarter {
             notes.add("Tracing is on for this start: a Quick Check also looks inside the requests."
                     + (missed.isEmpty() ? "" : " Not traced, for example because of their version: " + String.join(", ", missed) + "."));
         }
-        String framework = analysis.primaryFramework();
+        String framework = SafeStart.framework(req.startCommand(), analysis.primaryFramework());
         if (!framework.equals("flask") && !framework.equals("django")) {
             RepoAnalysis known = notTraced == null ? nodePages(tracing.pages(), analysis, notes) : analysis;
             return new Started(app, known, notes, null, notTraced, tracing.round());
@@ -149,7 +152,7 @@ public final class AppStarter {
     private static Tracers.Setup tracing(PolyglotRepoService service, RepoAnalysis analysis, PolyglotRepoService.StartAppRequest req,
                                          Approver approver, Consumer<String> say) {
         String language = analysis.primaryLanguage();
-        String framework = analysis.primaryFramework();
+        String framework = SafeStart.framework(req.startCommand(), analysis.primaryFramework());
         boolean python = language.equals("python");
         if (!python && !language.equals("javascript") && !language.equals("typescript")) {
             return Tracers.Setup.off("DevBuddy has no tracing for " + language + " yet");
@@ -162,6 +165,12 @@ public final class AppStarter {
                 ? CommandWords.resolveIn(analysis.startCommand(), req.repoPath()).get(0) : "python";
         return new Tracers(service.paths()).prepare(python ? Tracers.PYTHON : Tracers.NODE, req.startCommand(), own, System.getenv(),
                 approver, say);
+    }
+
+    private static Map<String, String> with(Map<String, String> env, Map<String, String> more) {
+        Map<String, String> out = new HashMap<>(env);
+        out.putAll(more);
+        return out;
     }
 
     private static Map<String, String> pathFirst(Map<String, String> more, String own) {

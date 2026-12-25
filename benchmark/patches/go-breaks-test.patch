@@ -1,0 +1,13 @@
+diff --git a/shop.go b/shop.go
+index 44556e4..fd6faaa 100644
+--- a/shop.go
++++ b/shop.go
+@@ -68,7 +68,7 @@ func routes(db *sql.DB) http.Handler {
+ 		answer(w, map[string]string{"status": "ok"})
+ 	})
+ 	mux.HandleFunc("GET /products", func(w http.ResponseWriter, r *http.Request) {
+-		rows, err := db.QueryContext(r.Context(), "SELECT id, name, price_cents FROM products ORDER BY id LIMIT 50")
++		rows, err := db.QueryContext(r.Context(), "SELECT id, name, price_cents FROM products ORDER BY id LIMIT 1")
+ 		if err != nil {
+ 			fail(w, err)
+ 			return

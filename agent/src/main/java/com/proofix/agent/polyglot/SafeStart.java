@@ -41,6 +41,31 @@ public final class SafeStart {
     }
 
     /** "flask run" or "python -m flask run". */
+    /** A Flask command's {@code --app x} (Flask 2.2 and later) as {@code FLASK_APP=x}, which every version knows. */
+    record FlaskApp(List<String> words, Map<String, String> env) {}
+
+    static FlaskApp flaskApp(List<String> words) {
+        int run = words.indexOf("run");
+        if (!isFlask(words) || run < 0) return new FlaskApp(words, Map.of());
+        for (int i = 0; i < run; i++) {
+            String w = words.get(i);
+            boolean two = (w.equals("--app") || w.equals("-A")) && i + 1 < run;
+            if (!two && !w.startsWith("--app=")) continue;
+            List<String> left = new ArrayList<>(words);
+            String app = two ? left.remove(i + 1) : w.substring("--app=".length());
+            left.remove(i);
+            return new FlaskApp(left, Map.of("FLASK_APP", app));
+        }
+        return new FlaskApp(words, Map.of());
+    }
+
+    /** What the confirmed command starts; it says more than what the code looked like. */
+    static String framework(List<String> words, String analysed) {
+        if (words.isEmpty()) return analysed;
+        if (isFlask(words)) return "flask";
+        return words.contains("runserver") && words.stream().anyMatch(w -> w.endsWith("manage.py")) ? "django" : analysed;
+    }
+
     static boolean isFlask(List<String> words) {
         int m = words.indexOf("-m");
         return m > 0 && m + 1 < words.size() && words.get(m + 1).equals("flask") || !words.isEmpty() && program(words).equals("flask");

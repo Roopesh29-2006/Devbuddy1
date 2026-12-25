@@ -1,0 +1,9 @@
+diff --git a/shop/views.py b/shop/views.py
+index 59aa7b8..00be6d2 100644
+--- a/shop/views.py
++++ b/shop/views.py
+@@ -36,3 +36,4 @@ def cart_summary(request, cart_id):
+         "totalCents": sum(quantity * p.price_cents for quantity, p in lines),
+         "lines": [{"product": p.name, "quantity": quantity, "priceCents": p.price_cents} for quantity, p in lines],
+     })
++# a comment, nothing else

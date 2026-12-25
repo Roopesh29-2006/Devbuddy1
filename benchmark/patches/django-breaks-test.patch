@@ -1,0 +1,13 @@
+diff --git a/shop/views.py b/shop/views.py
+index 59aa7b8..e8791e9 100644
+--- a/shop/views.py
++++ b/shop/views.py
+@@ -21,7 +21,7 @@ def health(request):
+ 
+ @require_GET
+ def products(request):
+-    rows = Product.objects.order_by("id")[:50]
++    rows = Product.objects.order_by("-id")[:50]
+     return JsonResponse({"products": [{"id": p.id, "name": p.name, "priceCents": p.price_cents} for p in rows]})
+ 
+ 

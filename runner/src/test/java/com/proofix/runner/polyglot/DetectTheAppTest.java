@@ -43,6 +43,26 @@ class DetectTheAppTest {
         assertEquals("/people/", a.endpoints().get(0).path(), "the slash is part of the page's address");
     }
 
+    /** Found on CTFd: a Flask app with a manage.py, its port in .flaskenv, and SQLite unless told otherwise. */
+    @Test
+    void aFlaskAppWithAManagePyIsNotDjango() throws IOException {
+        file("requirements.txt", "flask==2.1.3\nflask-sqlalchemy==2.5.1\npymysql==1.1.1\n");
+        file("manage.py", "from flask.cli import FlaskGroup\nfrom board import create_app\ncli = FlaskGroup(create_app())\n");
+        file("wsgi.py", "from board import create_app\napp = create_app()\n");
+        file(".flaskenv", "FLASK_ENV=development\nFLASK_RUN_PORT=4000\n");
+        file("board/__init__.py", "from flask import Flask\ndef create_app():\n    return Flask(__name__)\n");
+        file("board/config.py", "url = f\"sqlite:///{folder}/board.db\"\n");
+        file("tests/test_board.py", "def test_x(): pass\n");
+        RepoAnalysis a = analyze();
+        assertEquals("flask", a.primaryFramework());
+        assertTrue(a.startCommandDisplay().contains("-m flask --app wsgi run --host 127.0.0.1 --port 4000"), a.startCommandDisplay());
+        assertTrue(a.database().name().contains("SQLite"), a.database().plain());
+        assertTrue(a.testCommand().endsWith("-m pytest"), a.testCommand());
+
+        file("manage.py", "import os\nos.environ.setdefault('DJANGO_SETTINGS_MODULE', 'x.settings')\n");
+        assertEquals("django", analyze().primaryFramework(), "Django beside Flask packages");
+    }
+
     @Test
     void flaskFactoryInAPackageAndAnAppWithAnotherName() throws IOException {
         file("requirements.txt", "flask\nflask-sqlalchemy\npsycopg[binary]\n");

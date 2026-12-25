@@ -1,0 +1,36 @@
+diff --git a/config/urls.py b/config/urls.py
+index f57a562..a5a5d4f 100644
+--- a/config/urls.py
++++ b/config/urls.py
+@@ -5,5 +5,6 @@ from shop import views
+ urlpatterns = [
+     path("health", views.health),
+     path("products", views.products),
++    path("report", views.report),
+     path("carts/<int:cart_id>/summary", views.cart_summary),
+ ]
+diff --git a/shop/views.py b/shop/views.py
+index 59aa7b8..18e13ae 100644
+--- a/shop/views.py
++++ b/shop/views.py
+@@ -25,6 +25,20 @@ def products(request):
+     return JsonResponse({"products": [{"id": p.id, "name": p.name, "priceCents": p.price_cents} for p in rows]})
+ 
+ 
++def checksum(prices):
++    total = 0
++    for _ in range(20000):
++        for price in prices:
++            total = (total * 31 + price) % 1000003
++    return total
++
++
++@require_GET
++def report(request):
++    prices = list(Product.objects.order_by("id").values_list("price_cents", flat=True)[:50])
++    return JsonResponse({"checksum": checksum(prices)})
++
++
+ @require_GET
+ def cart_summary(request, cart_id):
+     if not Cart.objects.filter(id=cart_id).exists():

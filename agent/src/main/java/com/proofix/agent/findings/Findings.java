@@ -44,6 +44,8 @@ public final class Findings {
     public static final String POOL_WAIT = "POOL_WAIT";
     public static final String SLOW_DB_STEP = "SLOW_DB_STEP";
     public static final String UNEXPLAINED_TIME = "UNEXPLAINED_TIME";
+    /** Database calls that are slow only with more users: the query itself isn't slow. */
+    public static final String DB_SLOWER_UNDER_LOAD = "DB_SLOWER_UNDER_LOAD";
 
     /** The findings of one run, from its hotspots answer. */
     public static List<Finding> from(Map<String, Object> answer) {
@@ -94,6 +96,38 @@ public final class Findings {
         all.addAll(symptoms);
         all.addAll(limits);
         return all;
+    }
+
+    /**
+     * {@code found} at {@code users}, checked against the same page with fewer users: a database call that is far below the
+     * limit there isn't a slow query. Its time under load includes waiting, for the database or for the app's own busy
+     * processor (a Python app calculates for one request at a time), so the query isn't named as the cause.
+     */
+    public static List<Finding> checkedWithFewerUsers(List<Finding> found, int users, Map<String, Object> light, int fewer) {
+        List<Finding> out = new ArrayList<>();
+        for (Finding f : found) {
+            String node = f.evidence().isEmpty() ? null : f.evidence().get(0).node();
+            Double then = f.kind().equals(SLOW_DB_STEP) && node != null ? msPerCall(light, node, f.evidence().get(0).metric()) : null;
+            if (then == null || then >= SLOW_CALL_MS / 2) {
+                out.add(f);
+                continue;
+            }
+            double now = f.numbers().get("msPerCall");
+            out.add(new Finding(DB_SLOWER_UNDER_LOAD, Finding.SYMPTOM, "Database calls take about " + Math.round(now) + " ms each with " + users
+                    + " users, but only " + Math.round(then) + " ms with " + fewer + ", so the query itself isn't slow. Under load they wait: "
+                    + "for the database, or because the app is busy with its own work.", f.evidence(),
+                    Map.of("msPerCall", now, "msPerCallWithFewerUsers", then)));
+        }
+        return out;
+    }
+
+    private static Double msPerCall(Map<String, Object> answer, String node, String metric) {
+        for (Object o : (List<?>) answer.get("hotspots")) {
+            Map<?, ?> h = (Map<?, ?>) o;
+            double calls = num(h.get("callsPerRequest"));
+            if (node.equals(String.valueOf(h.get("key"))) && calls > 0) return num(h.get(metric)) / calls;
+        }
+        return null;
     }
 
     private static Finding manyCalls(String runId, Map<?, ?> db, List<Map<?, ?>> hot, String per) {

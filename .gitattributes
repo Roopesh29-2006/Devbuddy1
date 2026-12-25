@@ -8,3 +8,4 @@ packaging/devbuddy.cmd text eol=crlf
 # ---- Practice shops: the fixes are patches, so line endings must not change ----
 demo/*-shop/** text eol=lf
 tools/shops/fixes/*.patch text eol=lf
+benchmark/patches/*.patch text eol=lf

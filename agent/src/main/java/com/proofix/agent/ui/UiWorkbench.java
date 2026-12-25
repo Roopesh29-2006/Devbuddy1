@@ -504,6 +504,9 @@ public final class UiWorkbench implements AutoCloseable {
         } catch (AngioException e) {
             return Map.of("accepted", false, "why", e.getMessage());
         }
+        if (!com.proofix.agent.app.ReadyCheck.portBusy(baseUrl)) {
+            return Map.of("accepted", false, "why", "Nothing answers at " + baseUrl + ". Start your app first, then check all pages.");
+        }
         if (!checkRunning.compareAndSet(false, true)) {
             return Map.of("accepted", false, "why", "A check is already running.");
         }

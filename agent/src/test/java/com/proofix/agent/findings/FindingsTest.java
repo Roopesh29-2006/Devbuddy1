@@ -135,6 +135,18 @@ class FindingsTest {
         assertEquals("Postgres calls take about 150 ms per call (2 calls per checkout) - possible slow database step.", d.text());
     }
 
+    /** Found by the benchmark: a Python page busy with a calculation, whose one query seemed to take 109 ms. */
+    @Test
+    void aQueryThatIsFastWithFewerUsersIsNotTheCause() {
+        List<Finding> found = Findings.from(answer(0, db(1, 109)));
+        Finding f = Findings.checkedWithFewerUsers(found, 5, answer(0, db(1, 3)), 1).get(0);
+        assertEquals(Findings.DB_SLOWER_UNDER_LOAD, f.kind());
+        assertEquals(Finding.SYMPTOM, f.role());
+        assertTrue(f.text().startsWith("Database calls take about 109 ms each with 5 users, but only 3 ms with 1, so the query itself isn't slow."), f.text());
+        assertEquals(found, Findings.checkedWithFewerUsers(found, 5, answer(0, db(1, 60)), 1), "already slow with 1 user");
+        assertEquals(found, Findings.checkedWithFewerUsers(found, 5, answer(0), 1), "not measured with 1 user");
+    }
+
     // --- UNEXPLAINED_TIME -------------------------------------------------------------------
 
     @Test

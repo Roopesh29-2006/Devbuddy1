@@ -43,6 +43,7 @@ public final class PolyglotAnalyzer {
     private static final Pattern FASTAPI_APP = Pattern.compile("(?m)^\\s*(\\w+)\\s*=\\s*FastAPI\\s*\\(");
     private static final Pattern FLASK_APP = Pattern.compile("(?m)^(\\w+)\\s*(?::\\s*\\w+\\s*)?=\\s*Flask\\s*\\(");
     private static final Pattern FLASK_RUN_PORT = Pattern.compile("\\.run\\s*\\([^)]*?\\bport\\s*=\\s*(\\d{4,5})\\b");
+    private static final Pattern FLASKENV_PORT = Pattern.compile("(?m)^\\s*(?:export\\s+)?FLASK_RUN_PORT\\s*=\\s*[\"']?(\\d{4,5})\\b");
     private static final Pattern FLASKENV_APP = Pattern.compile("(?m)^\\s*(?:export\\s+)?FLASK_APP\\s*=\\s*[\"']?([\\w./:-]+)");
     private static final Pattern IMPORT_LINE = Pattern.compile("(?m)^\\s*(?:import|from)\\s+[\\w.]+.*$");
     /** Default ports of databases: a number after "port" in a connection setting is not the app's port. */
@@ -198,6 +199,10 @@ public final class PolyglotAnalyzer {
         String pyBin = pythonOf(repoRoot, stackDir);
         List<ScannedFile> own = under(files, s.path());
         String managePy = findManagePy(stackDir, s.path(), own);
+        // Flask apps have a manage.py too (Flask-Script, FlaskGroup): Django's names Django
+        boolean flaskManage = managePy != null && reqs.contains("flask")
+                && !readTextSafe(stackDir.resolve(managePy)).toLowerCase(Locale.ROOT).contains("django");
+        if (flaskManage) managePy = null;
 
         if (reqs.contains("fastapi") || entryText.contains("FastAPI(")) {
             framework = "fastapi";
@@ -206,7 +211,7 @@ public final class PolyglotAnalyzer {
             String appVar = extractVar(entryText, FASTAPI_APP, "app");
             port = detectPortInText(entryText, 8000);
             startCmd = List.of(pyBin, "-m", "uvicorn", mod + ":" + appVar, "--host", "127.0.0.1", "--port", String.valueOf(port));
-        } else if (managePy != null || reqs.contains("django")) {
+        } else if (managePy != null || !flaskManage && reqs.contains("django")) {
             framework = "django";
             evidence.add("Django detected");
             port = 8000;
@@ -218,7 +223,8 @@ public final class PolyglotAnalyzer {
             framework = "flask";
             evidence.add("Flask detected");
             Matcher runPort = FLASK_RUN_PORT.matcher(entryText);
-            port = runPort.find() ? parsePort(runPort.group(1), 5000) : 5000;
+            Matcher envPort = FLASKENV_PORT.matcher(readTextSafe(stackDir.resolve(".flaskenv")));
+            port = runPort.find() ? parsePort(runPort.group(1), 5000) : envPort.find() ? parsePort(envPort.group(1), 5000) : 5000;
             List<String> cmd = new ArrayList<>(List.of(pyBin, "-m", "flask"));
             String app = findFlaskApp(repoRoot, stackDir, s.path(), own);
             if (app != null) cmd.addAll(List.of("--app", app));

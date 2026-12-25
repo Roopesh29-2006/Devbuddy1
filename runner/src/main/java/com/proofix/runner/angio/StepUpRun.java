@@ -180,7 +180,7 @@ public final class StepUpRun {
         j.put("levels", ls);
         Map<String, Object> rule = new LinkedHashMap<>();
         rule.put("p95MoreThanFirstLevelTimes", Slowdown.FACTOR);
-        rule.put("p95RiseAtLeastMs", Slowdown.MIN_RISE_MS);
+        rule.put("p95RiseAtLeastMs", Slowdown.USERS_MIN_RISE_MS);
         rule.put("errorShareAtLeast", StepUp.ERROR_SHARE);
         rule.put("stopWhenErrorShareAbove", StepUp.STOP_ERROR_SHARE);
         j.put("rule", rule);
