@@ -51,7 +51,7 @@ public final class JourneyRunner {
     public static JourneyResult run(JourneyConfig config, Consumer<JourneyProgress> onProgress) {
         if (config == null) throw new IllegalArgumentException("config must not be null");
 
-        HttpClient client = HttpClient.newBuilder()
+        HttpClient client = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1)
                 .connectTimeout(Duration.ofMillis(Math.min(config.requestTimeoutMs(), 5000)))
                 .followRedirects(HttpClient.Redirect.NORMAL)
                 .build();

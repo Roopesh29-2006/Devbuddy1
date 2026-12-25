@@ -240,7 +240,7 @@ public final class IdDiscovery {
 
     /** Reads the app over HTTP: GET only, to the verified address only, no redirects followed, short timeouts. */
     public static Fetch http(VerifiedTarget target, RequestAuth auth) {
-        HttpClient client = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).proxy(HttpClient.Builder.NO_PROXY)
+        HttpClient client = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).followRedirects(HttpClient.Redirect.NEVER).proxy(HttpClient.Builder.NO_PROXY)
                 .connectTimeout(Duration.ofSeconds(5)).build();
         return path -> {
             try {

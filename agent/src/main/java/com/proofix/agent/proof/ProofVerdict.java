@@ -147,6 +147,10 @@ public final class ProofVerdict {
         lines.add(p95Line);
         lines.add(testLine);
         lines.add(in.page() + " answers: " + (in.answers() == null ? "not checked" : in.answers().line()));
+        if (noSpeed.isEmpty() && users != null && b.get(users).get("dbCallsPerRequest") instanceof Number was
+                && a.get(users).get("dbCallsPerRequest") instanceof Number now && was.doubleValue() + now.doubleValue() > 0) {
+            lines.add("Database calls per request: " + Math.round(was.doubleValue()) + " -> " + Math.round(now.doubleValue()) + ".");
+        }
         lines.add("Runs: before " + (bid == null ? "none" : bid) + ", after " + (aid == null ? "none" : aid));
         return new Result(kind, users, bp, ap, bid, aid, broke, headline, lines);
     }

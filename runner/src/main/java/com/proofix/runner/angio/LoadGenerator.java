@@ -192,10 +192,14 @@ public final class LoadGenerator {
             throw new AngioException("the base URL must be scheme://host:port only (no path or query)");
         }
         URI target;
-        try {
-            target = new URI(base.getScheme(), null, base.getHost(), base.getPort(), s.path(), null, null);
-        } catch (java.net.URISyntaxException e) {
-            throw new AngioException("endpoint path is not a valid URL path");
+        try { // as it is: "?" begins the query and "%20" is encoded already
+            target = new URI(base.getScheme() + "://" + base.getRawAuthority() + s.path());
+        } catch (java.net.URISyntaxException asItIs) {
+            try {
+                target = new URI(base.getScheme(), null, base.getHost(), base.getPort(), s.path(), null, null);
+            } catch (java.net.URISyntaxException e) {
+                throw new AngioException("endpoint path is not a valid URL path");
+            }
         }
         // the combined URI must still be the same loopback host
         LoopbackGuard.check(target.toString());
@@ -244,7 +248,7 @@ public final class LoadGenerator {
         }
         long elapsed;
         ExecutorService pool = Executors.newVirtualThreadPerTaskExecutor();
-        HttpClient client = HttpClient.newBuilder()
+        HttpClient client = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1)
                 .followRedirects(HttpClient.Redirect.NEVER)
                 .proxy(HttpClient.Builder.NO_PROXY)
                 .connectTimeout(Duration.ofSeconds(5))

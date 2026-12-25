@@ -104,6 +104,8 @@ class PlainSummaryTest {
         assertEquals("500 ms", PlainSummary.duration(Duration.ofMillis(500)));
         assertEquals("cart items", PlainSummary.noun("/cart-items"));
         assertEquals("people", PlainSummary.noun("/people/7"));
+        assertEquals("topic", PlainSummary.noun("/topic/7/hello-all"));
+        assertEquals("owners", PlainSummary.noun("/owners?lastName="));
         assertEquals("the endpoint", PlainSummary.noun("/{id}"));
     }
 }

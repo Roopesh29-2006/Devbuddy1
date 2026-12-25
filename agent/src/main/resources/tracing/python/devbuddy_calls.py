@@ -170,3 +170,57 @@ def noted(original):
         waited(0, getattr(self, "max_size", 0))
         return original(self, *args, **kwargs)
     return getconn
+
+
+class Sent:
+    """The answer on its way out: counts its pieces and the time the server needs to send them. Changes nothing in it."""
+
+    def __init__(self, body, begun, report):
+        self.body = body
+        self.pieces = iter(body)
+        self.begun = begun
+        self.report = report
+        self.count = self.size = self.sending = 0
+        self.left = None  # when the last piece was handed to the server
+
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        if self.left is not None:
+            self.sending += time.perf_counter_ns() - self.left
+            self.left = None
+        piece = next(self.pieces)
+        self.count += 1
+        self.size += len(piece)
+        self.left = time.perf_counter_ns()
+        return piece
+
+    def close(self):
+        now = time.perf_counter_ns()
+        if self.left is not None:
+            self.sending += now - self.left
+            self.left = None
+        try:
+            if hasattr(self.body, "close"):
+                self.body.close()
+        finally:
+            report, self.report = self.report, None
+            if report is not None and self.count:
+                report(self.count, self.size, self.sending, now - self.begun)
+
+
+def counted(call, traced):
+    """A WSGI app's __call__, with the answers of traced requests counted. {traced}: () -> a function that takes the
+    counts, or None; called with True before the request and with False after it, in the request's thread."""
+    @functools.wraps(call)
+    def answer(self, environ, start_response):
+        begun = time.perf_counter_ns()
+        traced(True)
+        body = call(self, environ, start_response)
+        report = traced(False)
+        files = environ.get("wsgi.file_wrapper") if isinstance(environ, dict) else None
+        if report is None or hasattr(body, "__len__") or isinstance(files, type) and isinstance(body, files):
+            return body  # one piece, or a file that the server sends in its own way
+        return Sent(body, begun, report)
+    return answer

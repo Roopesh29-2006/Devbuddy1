@@ -34,7 +34,34 @@ import java.util.function.UnaryOperator;
 public final class ConfigChat {
     private ConfigChat() {}
 
-    public record Expanded(String[] args, DevBuddyConfig config, Path cfgDir, Path appDir) {}
+    /** {@code startsJar}: the start command names the jar that start.build made in the app's folder. */
+    public record Expanded(String[] args, DevBuddyConfig config, Path cfgDir, Path appDir, boolean startsJar) {}
+
+    /** The language to trace: Java when the config starts the app's own jar and asks for tracing; else what the command says. */
+    public static String traced(Expanded x, List<String> words) {
+        if (x == null || !x.startsJar()) return com.proofix.agent.polyglot.Tracers.languageOf(words);
+        return x.config().start().tracing() ? com.proofix.agent.polyglot.Tracers.JAVA : null;
+    }
+
+    /**
+     * How a proof starts a copy of the code: built in the copy, then the copy's own jar. Without this, both copies would
+     * run the jar of the person's folder, and the fix would never run. Null when the start command fits every folder.
+     */
+    public static com.proofix.agent.app.AppController.CopyWords copyWords(Expanded x, AngioPaths paths) {
+        if (x == null || !x.startsJar()) return null;
+        DevBuddyConfig c = x.config();
+        return copy -> {
+            if (c.start().build() == null) throw new IOException("a copy of your code must be built before it starts; put your build command in start.build");
+            LocalApp.Built b = LocalApp.build(c, copy, paths.root().resolve("apps").resolve("build-" + hash(copy.toString()) + ".log"),
+                    AppEnv.forApp(System.getenv(), Map.of()), Duration.ofMinutes(15));
+            if (!b.ok()) throw new IOException(b.why() + " (its log is in DevBuddy's data folder)");
+            try {
+                return LocalApp.words(c, copy, LocalApp.flags(c, null, null, null));
+            } catch (CommandWords.CommandException e) {
+                throw new IOException(e.getMessage().replace("--app-start", "start.command"));
+            }
+        };
+    }
 
     /** The args with --config replaced by what it fills in; null when there is no --config. */
     public static Expanded expand(String[] args, Path cwd, AngioPaths paths, UnaryOperator<String> env, PrintStream out)
@@ -77,7 +104,15 @@ public final class ConfigChat {
             a.add("--target-p95-ms");
             a.add(Integer.toString(c.load().targetP95Ms()));
         }
+        boolean startsJar = false;
         if (c.target().mode() == DevBuddyConfig.Mode.LOCAL && !a.contains("--app-start")) {
+            startsJar = c.start().command() == null;
+            if (c.test() != null && c.test().command() != null && !c.test().command().isBlank() && !a.contains("--test-cmd")) {
+                a.add("--test-cmd");
+                a.add(c.test().command());
+                a.add("--test-timeout-s");
+                a.add(Integer.toString(c.test().timeoutSeconds()));
+            }
             if (c.start().build() != null) {
                 out.println("Building your app...");
                 LocalApp.Built b = LocalApp.build(c, appDir, paths.root().resolve("apps").resolve("build-" + hash(appDir.toString()) + ".log"),
@@ -102,7 +137,7 @@ public final class ConfigChat {
             a.add("--app-ready-timeout-s");
             a.add(Integer.toString(c.ready().timeoutSeconds()));
         }
-        return new Expanded(a.toArray(String[]::new), c, cfgDir, appDir);
+        return new Expanded(a.toArray(String[]::new), c, cfgDir, appDir, startsJar);
     }
 
     /** What run_rate_test needs, read fresh for each run (the login token, the pages from the code). */
@@ -110,7 +145,7 @@ public final class ConfigChat {
         DevBuddyConfig c = x.config();
         VerifiedTarget target = VerifiedTarget.loopback(c.target().baseUrl());
         RequestAuth auth = AuthSetup.from(c.auth(), env, secrets,
-                HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).proxy(HttpClient.Builder.NO_PROXY).build(), target);
+                HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).followRedirects(HttpClient.Redirect.NEVER).proxy(HttpClient.Builder.NO_PROXY).build(), target);
         List<com.proofix.runner.facts.model.Endpoint> endpoints = List.of();
         if (x.appDir() != null) {
             try {

@@ -232,7 +232,7 @@ public final class TestCommand {
             RequestAuth auth;
             try {
                 auth = AuthSetup.from(c.auth(), k -> env.app().environment().get().get(k), secrets,
-                        HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).proxy(HttpClient.Builder.NO_PROXY).build(), target);
+                        HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).followRedirects(HttpClient.Redirect.NEVER).proxy(HttpClient.Builder.NO_PROXY).build(), target);
             } catch (AngioException e) {
                 serr.println("test: " + e.getMessage());
                 return USAGE_ERROR;

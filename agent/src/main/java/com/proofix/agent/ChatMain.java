@@ -65,6 +65,11 @@ public final class ChatMain {
                               AngioPaths paths, Function<String, BaseLlm> model, RetryingLlm.Sleeper sleeper,
                               StepUpExecutor executor, Scheduler modelTimer, AppHost app, java.util.function.Consumer<String> toolFault,
                               java.nio.file.Path folder, java.util.function.Consumer<java.net.URI> browser) {
+        /** The same, with the person's app in {@code home}. */
+        Environment in(java.nio.file.Path home) {
+            return new Environment(env, in, out, err, clock, paths, model, sleeper, executor, modelTimer, app, toolFault, home, browser);
+        }
+
         /** The real browser opener. */
         public Environment(UnaryOperator<String> env, BufferedReader in, PrintStream out, PrintStream err, Clock clock,
                            AngioPaths paths, Function<String, BaseLlm> model, RetryingLlm.Sleeper sleeper,
@@ -135,21 +140,24 @@ public final class ChatMain {
         System.exit(run(args, environment));
     }
 
-    public static int run(String[] args, Environment e) {
+    public static int run(String[] args, Environment given) {
         ChatOptions options;
         com.proofix.agent.setup.ConfigChat.Expanded fromConfig;
         try {
-            fromConfig = com.proofix.agent.setup.ConfigChat.expand(args, e.folder() == null ? java.nio.file.Path.of("").toAbsolutePath()
-                    : e.folder(), e.paths(), e.env(), e.out());
+            fromConfig = com.proofix.agent.setup.ConfigChat.expand(args, given.folder() == null ? java.nio.file.Path.of("").toAbsolutePath()
+                    : given.folder(), given.paths(), given.env(), given.out());
             if (fromConfig != null) args = fromConfig.args();
-            options = ChatOptions.parse(args, e.env());
+            options = ChatOptions.parse(args, given.env());
         } catch (ChatOptions.UsageException x) {
-            e.err().println("chat: " + x.getMessage());
-            e.err().println(ChatOptions.USAGE);
+            given.err().println("chat: " + x.getMessage());
+            given.err().println(ChatOptions.USAGE);
             return USAGE_ERROR;
         }
+        java.nio.file.Path home = fromConfig == null ? null : fromConfig.appDir();
+        Environment e = home == null ? given : given.in(home); // the app's folder, wherever DevBuddy was started
+        com.proofix.agent.app.AppController.CopyWords copyWords = com.proofix.agent.setup.ConfigChat.copyWords(fromConfig, e.paths());
         if (options.mode() == ChatOptions.Mode.LIST) return list(e);
-        if (options.mode() == ChatOptions.Mode.PROVE) return prove(options, e); // no key, no model
+        if (options.mode() == ChatOptions.Mode.PROVE) return prove(options, e, home, copyWords, fromConfig); // no key, no model
         if (options.mode() == ChatOptions.Mode.UI) {
             return com.proofix.agent.ui.UiCommand.runStandalone(options.ui().port(), null, options.baseUrl(), false,
                     e.out(), e.err(), e.clock(), e.browser());
@@ -293,12 +301,12 @@ public final class ChatMain {
         Thread hook = null;
         if (appWords != null) {
             com.proofix.agent.ui.UiEvents toPage = events;
-            java.util.Map<String, String> appEnv = new com.proofix.agent.polyglot.Tracers(e.paths()).traced(appWords, e.app().environment().get(),
+            java.util.Map<String, String> appEnv = new com.proofix.agent.polyglot.Tracers(e.paths()).traced(com.proofix.agent.setup.ConfigChat.traced(fromConfig, appWords), appWords, e.app().environment().get(),
                     page == null ? new ConsoleApprover(e.in(), out) : page.approver(), line -> notice(chat, out, toPage, line));
             app = new AppController(new AppController.Config(appWords, options.baseUrl().replaceAll("/+$", "")
                     + options.app().readyPath(), options.app().readyLog(), Duration.ofSeconds(options.app().readyTimeoutS()),
                     e.paths().root().resolve("apps").resolve(chat.id() + "-app.log"), options.app().need2xx()), appEnv,
-                    e.app().launcher(), e.clock(), e.sleeper(), out);
+                    e.app().launcher(), e.clock(), e.sleeper(), out).from(home, copyWords);
             AppController owned = app;
             hook = new Thread(owned::shutdown, "devbuddy-stop-app");
             e.app().addHook().accept(hook); // Ctrl+C stops the app too
@@ -428,7 +436,8 @@ public final class ChatMain {
      * chat (so its runs belong to one) and printed as the code-written Proof section. DevBuddy starts only the
      * two copies; nothing is left running.
      */
-    static int prove(ChatOptions options, Environment e) {
+    static int prove(ChatOptions options, Environment e, java.nio.file.Path home, com.proofix.agent.app.AppController.CopyWords copyWords,
+                     com.proofix.agent.setup.ConfigChat.Expanded fromConfig) {
         PrintStream out = e.out();
         try {
             GraphQueries.pages(options.graph());
@@ -461,12 +470,12 @@ public final class ChatMain {
         if (options.targetP95Ms() != null) target.set(options.targetP95Ms(), Target.Source.OPTION);
         out.println("DevBuddy proof " + chat.id() + " (map " + options.graph().getFileName() + ", no AI model)");
         // --prove asks nothing, so it installs nothing: tracing only when the packages are already there
-        java.util.Map<String, String> appEnv = new com.proofix.agent.polyglot.Tracers(e.paths()).traced(appWords, e.app().environment().get(),
+        java.util.Map<String, String> appEnv = new com.proofix.agent.polyglot.Tracers(e.paths()).traced(com.proofix.agent.setup.ConfigChat.traced(fromConfig, appWords), appWords, e.app().environment().get(),
                 null, out::println);
         AppController app = new AppController(new AppController.Config(appWords, options.baseUrl().replaceAll("/+$", "")
                 + options.app().readyPath(), options.app().readyLog(), Duration.ofSeconds(options.app().readyTimeoutS()),
                 e.paths().root().resolve("apps").resolve(chat.id() + "-app.log"), options.app().need2xx()), appEnv,
-                e.app().launcher(), e.clock(), e.sleeper(), out);
+                e.app().launcher(), e.clock(), e.sleeper(), out).from(home, copyWords);
         Thread hook = new Thread(app::shutdown, "devbuddy-stop-app");
         e.app().addHook().accept(hook);
         Budget budget = new Budget(e.clock());

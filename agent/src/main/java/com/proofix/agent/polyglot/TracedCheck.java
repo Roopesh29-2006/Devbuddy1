@@ -1,5 +1,11 @@
 package com.proofix.agent.polyglot;
 
+import com.proofix.runner.angio.LoopbackGuard;
+import java.net.URI;
+import java.time.Duration;
+import java.net.http.HttpResponse;
+import java.net.http.HttpRequest;
+import java.net.http.HttpClient;
 import com.proofix.agent.findings.Finding;
 import com.proofix.agent.findings.Findings;
 import com.proofix.agent.setup.InitDetector;
@@ -39,6 +45,8 @@ public final class TracedCheck implements PolyglotRepoService.LevelRun {
     private final DyeAim.Aim aim;
     private final Path folder;
     private final Path checkBegins;
+    /** The app's database tool whose calls leave no trace ("Prisma"), or null. */
+    private final String unseen;
     private TraceFile.Measure trace;
     private long requests;
     private long traced;
@@ -51,12 +59,30 @@ public final class TracedCheck implements PolyglotRepoService.LevelRun {
     private final Map<Integer, CallSites> perLevel = new java.util.HashMap<>();
     private String why;
 
-    private TracedCheck(AngioPaths paths, Path graph, DyeAim.Aim aim, Path folder, Path checkBegins) {
+    private TracedCheck(AngioPaths paths, Path graph, DyeAim.Aim aim, Path folder, Path checkBegins, String unseen) {
         this.paths = paths;
         this.graph = graph;
         this.aim = aim;
         this.folder = folder;
         this.checkBegins = checkBegins;
+        this.unseen = unseen;
+    }
+
+    /** {@link #unseen} for an app in this language with these drivers ("pg, Prisma"). */
+    static String unseen(String language, String drivers) {
+        if (drivers == null) return null;
+        List<String> none = switch (language) {
+            case "javascript", "typescript" -> List.of("Prisma", "postgres", "better-sqlite3", "sqlite3");
+            case "python" -> List.of("mysqlclient");
+            default -> List.of();
+        };
+        List<String> used = List.of(drivers.split(",\\s*"));
+        return none.stream().filter(used::contains).findFirst().orElse(null);
+    }
+
+    /** The page made database calls DevBuddy can't see, as far as it knows: then "0 calls" would be wrong. */
+    private boolean blind() {
+        return unseen != null && traced > 0 && dbCalls == 0;
     }
 
     /** The app's code map with the pages it has now, in DevBuddy's own folder. */
@@ -67,11 +93,11 @@ public final class TracedCheck implements PolyglotRepoService.LevelRun {
         return out;
     }
 
-    static TracedCheck open(AngioPaths paths, Path graph, PolyglotEndpoint page, Path checkBegins) throws IOException, AngioException {
+    static TracedCheck open(AngioPaths paths, Path graph, PolyglotEndpoint page, Path checkBegins, String unseen) throws IOException, AngioException {
         try {
             DyeAim.Aim aim = DyeAim.aim(graph, page.method().toUpperCase(Locale.ROOT), page.path());
             Files.createDirectories(paths.stepups());
-            return new TracedCheck(paths, graph, aim, Measurement.newRunDir(paths.stepups(), System.currentTimeMillis()), checkBegins);
+            return new TracedCheck(paths, graph, aim, Measurement.newRunDir(paths.stepups(), System.currentTimeMillis()), checkBegins, unseen);
         } catch (DyeAim.AimException | GraphStore.GraphStoreException e) {
             throw new AngioException("the page is not on the code map");
         }
@@ -83,21 +109,73 @@ public final class TracedCheck implements PolyglotRepoService.LevelRun {
      * last, the one with the most fixed parts first. Null when there is none or more than one.
      */
     static PolyglotEndpoint page(List<PolyglotEndpoint> pages, String method, String address) {
+        List<PolyglotEndpoint> fit = fitting(pages, method, address);
+        return fit.size() == 1 ? fit.get(0) : null;
+    }
+
+    /** The pages an address may belong to; more than one when they differ only in the names of their variable parts. */
+    static List<PolyglotEndpoint> fitting(List<PolyglotEndpoint> pages, String method, String address) {
         Map<String, PolyglotEndpoint> fit = new java.util.LinkedHashMap<>();
         Map<String, PolyglotEndpoint> wide = new java.util.LinkedHashMap<>();
         for (PolyglotEndpoint p : pages) {
             if (!p.method().equalsIgnoreCase(method)) continue;
-            if (p.path().equals(address)) return p;
+            if (p.path().equals(address)) return List.of(p);
             if (p.path().contains("<path:")) {
                 if (fitsWide(p.path().split("/", -1), 0, parts(address), 0)) wide.putIfAbsent(p.path(), p);
             } else if (fits(p.path(), address)) {
                 fit.putIfAbsent(p.path(), p);
             }
         }
-        if (!fit.isEmpty()) return fit.size() == 1 ? fit.values().iterator().next() : null;
+        if (fit.isEmpty()) { // Express: "/topic/:id/:slug?" is also the page of "/topic/7"
+            for (PolyglotEndpoint p : pages) {
+                if (!p.method().equalsIgnoreCase(method)) continue;
+                for (String shorter = p.path(); OPTIONAL_END.matcher(shorter).find(); ) {
+                    shorter = OPTIONAL_END.matcher(shorter).replaceFirst("");
+                    if (fits(shorter.isEmpty() ? "/" : shorter, address)) fit.putIfAbsent(p.path(), p);
+                }
+            }
+        }
+        if (!fit.isEmpty()) return List.copyOf(fit.values());
         int most = wide.keySet().stream().mapToInt(TracedCheck::fixedParts).max().orElse(0);
-        List<PolyglotEndpoint> best = wide.values().stream().filter(p -> fixedParts(p.path()) == most).toList();
-        return best.size() == 1 ? best.get(0) : null;
+        return wide.values().stream().filter(p -> fixedParts(p.path()) == most).toList();
+    }
+
+    private static final Duration ONE_TRACE = Duration.ofSeconds(4);
+
+    /**
+     * Which of these pages answers {@code address}: one request, and the name the app's own trace gives it. Null when the
+     * trace doesn't say, or names more than one.
+     */
+    static PolyglotEndpoint answering(AngioPaths paths, List<PolyglotEndpoint> fit, String baseUrl, String address, Path checkBegins) {
+        try (HttpClient http = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1)
+                .followRedirects(HttpClient.Redirect.NEVER).proxy(HttpClient.Builder.NO_PROXY).build()) {
+            LoopbackGuard.check(baseUrl);
+            Path live = paths.liveTraces();
+            long from = Files.isRegularFile(live) ? Files.size(live) : 0;
+            Files.writeString(checkBegins, "which page\n");
+            Thread.sleep(150);
+            http.send(HttpRequest.newBuilder(URI.create(baseUrl.replaceAll("/+$", "") + address)).timeout(Duration.ofSeconds(10))
+                    .GET().build(), HttpResponse.BodyHandlers.discarding());
+            long until = System.nanoTime() + ONE_TRACE.toNanos();
+            while (System.nanoTime() < until) {
+                Thread.sleep(200);
+                if (!Files.isRegularFile(live) || Files.size(live) <= from) continue;
+                String added;
+                try (java.nio.channels.SeekableByteChannel c = Files.newByteChannel(live)) {
+                    java.nio.ByteBuffer b = java.nio.ByteBuffer.allocate((int) Math.min(8 * 1024 * 1024, c.size() - from));
+                    c.position(from);
+                    while (b.hasRemaining() && c.read(b) > 0) { }
+                    added = new String(b.array(), 0, b.position(), java.nio.charset.StandardCharsets.UTF_8);
+                }
+                List<PolyglotEndpoint> named = fit.stream().filter(p -> added.contains("\"http.route\",\"value\":{\"stringValue\":\"" + p.path() + "\"}")).toList();
+                if (!named.isEmpty()) return named.size() == 1 ? named.get(0) : null;
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } catch (IOException | AngioException | RuntimeException e) {
+            // then DevBuddy says that it can't tell
+        }
+        return null;
     }
 
     private static String[] parts(String address) {
@@ -112,6 +190,7 @@ public final class TracedCheck implements PolyglotRepoService.LevelRun {
         return part.startsWith(":") || part.contains("<") || part.contains("{");
     }
 
+    private static final Pattern OPTIONAL_END = Pattern.compile("/:\\w+\\?$");
     private static final Pattern VARIABLE = Pattern.compile("<(?:(\\w+)(?:\\([^)]*\\))?:)?[^<>]*>|\\{[^{}]*}");
 
     /** One part of an address: "7" fits {@code <int:id>} but not {@code <int:id>-<slug>}, which needs "7-name". */
@@ -194,7 +273,12 @@ public final class TracedCheck implements PolyglotRepoService.LevelRun {
 
     @Override
     public TraceFile.Measure trace() {
-        return trace;
+        return blind() ? null : trace;
+    }
+
+    @Override
+    public String notCounted() {
+        return blind() ? "DevBuddy can't see the calls " + unseen + " makes" : null;
     }
 
     /** What the traces of one level say; null when it left none. */
@@ -203,7 +287,7 @@ public final class TracedCheck implements PolyglotRepoService.LevelRun {
     }
 
     Double dbCalls() {
-        return traced == 0 ? null : dbCalls;
+        return traced == 0 || blind() ? null : dbCalls;
     }
 
     /** The findings of the last level that was traced (the most users). */
@@ -229,6 +313,12 @@ public final class TracedCheck implements PolyglotRepoService.LevelRun {
         }
         if (runId == null || why != null && findings.isEmpty()) return timingOnly(why);
         StringBuilder s = new StringBuilder("Inside the requests (").append(traced).append(" of ").append(requests).append(" traced): ");
+        if (blind()) {
+            s.append("this app talks to its database through ").append(unseen).append(", and DevBuddy can't see those calls yet. So it can't say how many "
+                    + "database calls the page makes, or whether they are the problem.");
+            for (Finding f : findings) s.append("\n- ").append(f.text());
+            return s.toString();
+        }
         s.append(dbCalls == 0 ? "no database calls." : "about " + Math.round(dbCalls) + " database call" + (Math.round(dbCalls) == 1 ? "" : "s") + " each.");
         if (dbCalls == 0) s.append(" The answer may come from a cache; or the page uses a database driver DevBuddy can't trace.");
         if (sites != null) {

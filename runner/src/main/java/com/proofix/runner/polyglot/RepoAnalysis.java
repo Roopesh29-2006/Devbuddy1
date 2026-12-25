@@ -81,6 +81,13 @@ public record RepoAnalysis(
                 hasJavaCodeMapSupport, warnings, appPath, database, testCommand, from);
     }
 
+    /** The same analysis with the start command as shown to the person (it may begin with settings, NAME=value). */
+    public RepoAnalysis withStart(String display) {
+        return new RepoAnalysis(repoName, repoPath, primaryLanguage, primaryFramework, runtime, defaultPort, suggestedBaseUrl,
+                healthPath, installCommand, startCommand, display, stacks, endpoints, totalFilesScanned,
+                hasJavaCodeMapSupport, warnings, appPath, database, testCommand, pagesFrom);
+    }
+
     /** "12 pages (from the running app)": one path is one page, however many methods it takes. */
     public String pagesText() {
         long n = endpoints.stream().map(PolyglotEndpoint::path).distinct().count();

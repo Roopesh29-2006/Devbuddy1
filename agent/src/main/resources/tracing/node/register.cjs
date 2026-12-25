@@ -6,6 +6,7 @@
 
 const fs = require("fs");
 const path = require("path");
+const calls = require("./devbuddy-calls.cjs");
 
 const env = process.env;
 const SERVICE = "angio-target"; // the name the Java agent uses
@@ -45,8 +46,15 @@ function convert(span) {
   }
   const system = a["db.system.name"] || a["db.system"];
   if (system) {
-    if (a["db.query.text"] || a["db.statement"]) out.push(attribute("db.system.name", system)); // text looked at, never written
-    else kind = 1; // opening a connection is not a database call
+    const text = a["db.query.text"] || a["db.statement"];
+    if (text) { // looked at, never written
+      out.push(attribute("db.system.name", system));
+      try {
+        out.push(attribute("devbuddy.query", calls.fingerprint(text)));
+      } catch (e) {
+        // the call still counts
+      }
+    } else kind = 1; // opening a connection is not a database call
   }
   const parent = (span.parentSpanContext && span.parentSpanContext.spanId) || span.parentSpanId || "";
   const c = span.spanContext();

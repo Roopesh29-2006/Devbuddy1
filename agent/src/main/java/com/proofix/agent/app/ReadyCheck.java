@@ -32,7 +32,7 @@ public final class ReadyCheck {
 
     /** One look: does the app answer HTTP at {@code url}? */
     public static boolean answers(String url) {
-        HttpClient c = HttpClient.newBuilder().connectTimeout(Thresholds.APP_PROBE_TIMEOUT)
+        HttpClient c = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).connectTimeout(Thresholds.APP_PROBE_TIMEOUT)
                 .followRedirects(HttpClient.Redirect.NEVER).build();
         try {
             c.send(HttpRequest.newBuilder(URI.create(url)).timeout(Thresholds.APP_PROBE_TIMEOUT).GET().build(),
@@ -48,7 +48,7 @@ public final class ReadyCheck {
 
     /** One look: does {@code url} answer 2xx (redirects are not followed, so a login redirect is not "up")? */
     public static boolean healthy(String url) {
-        HttpClient c = HttpClient.newBuilder().connectTimeout(Thresholds.APP_PROBE_TIMEOUT)
+        HttpClient c = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).connectTimeout(Thresholds.APP_PROBE_TIMEOUT)
                 .followRedirects(HttpClient.Redirect.NEVER).build();
         try {
             int s = c.send(HttpRequest.newBuilder(URI.create(url)).timeout(Thresholds.APP_PROBE_TIMEOUT).GET().build(),

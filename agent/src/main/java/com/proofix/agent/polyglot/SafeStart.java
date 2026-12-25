@@ -40,7 +40,6 @@ public final class SafeStart {
         return out;
     }
 
-    /** "flask run" or "python -m flask run". */
     /** A Flask command's {@code --app x} (Flask 2.2 and later) as {@code FLASK_APP=x}, which every version knows. */
     record FlaskApp(List<String> words, Map<String, String> env) {}
 
@@ -59,6 +58,39 @@ public final class SafeStart {
         return new FlaskApp(words, Map.of());
     }
 
+    /** The port a Django or Flask command listens on, or -1 when it doesn't say. */
+    static int port(List<String> words) {
+        int at = portAt(words);
+        if (at < 0) return -1;
+        java.util.regex.Matcher m = LAST_NUMBER.matcher(words.get(at));
+        return m.find() ? Integer.parseInt(m.group(1)) : -1;
+    }
+
+    static List<String> withPort(List<String> words, int port) {
+        int at = portAt(words);
+        if (at < 0) return words;
+        List<String> out = new ArrayList<>(words);
+        out.set(at, LAST_NUMBER.matcher(words.get(at)).replaceFirst(String.valueOf(port)));
+        return out;
+    }
+
+    private static final java.util.regex.Pattern LAST_NUMBER = java.util.regex.Pattern.compile("(\\d{1,5})$");
+
+    /** Where the port is: "127.0.0.1:8000" or "8000" after runserver, the word after --port or -p, or --port=5000. */
+    private static int portAt(List<String> words) {
+        int run = words.indexOf("runserver");
+        if (run >= 0) {
+            for (int i = run + 1; i < words.size(); i++) if (words.get(i).matches("(\\S+:)?\\d{1,5}")) return i;
+            return -1;
+        }
+        if (!isFlask(words)) return -1;
+        for (int i = 0; i < words.size(); i++) {
+            if (words.get(i).matches("--port=\\d{1,5}")) return i;
+            if ((words.get(i).equals("--port") || words.get(i).equals("-p")) && i + 1 < words.size() && words.get(i + 1).matches("\\d{1,5}")) return i + 1;
+        }
+        return -1;
+    }
+
     /** What the confirmed command starts; it says more than what the code looked like. */
     static String framework(List<String> words, String analysed) {
         if (words.isEmpty()) return analysed;
@@ -66,6 +98,7 @@ public final class SafeStart {
         return words.contains("runserver") && words.stream().anyMatch(w -> w.endsWith("manage.py")) ? "django" : analysed;
     }
 
+    /** "flask run" or "python -m flask run". */
     static boolean isFlask(List<String> words) {
         int m = words.indexOf("-m");
         return m > 0 && m + 1 < words.size() && words.get(m + 1).equals("flask") || !words.isEmpty() && program(words).equals("flask");

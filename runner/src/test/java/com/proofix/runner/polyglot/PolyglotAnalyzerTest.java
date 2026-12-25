@@ -178,4 +178,30 @@ class PolyglotAnalyzerTest {
         assertTrue(keys.contains("GET /api/v1/items"));
         assertTrue(keys.contains("POST /api/v1/items"));
     }
+
+    @Test
+    void prismasFileIsReadOnlyInsideTheApp(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) throws Exception {
+        java.nio.file.Path app = java.nio.file.Files.createDirectories(dir.resolve("app/src/prisma")).getParent().getParent();
+        java.nio.file.Files.writeString(app.resolve("src/prisma/schema.prisma"), "inside");
+        java.nio.file.Files.writeString(dir.resolve("other.prisma"), "outside");
+        org.junit.jupiter.api.Assertions.assertEquals("inside", PolyglotAnalyzer.prismaSchema(app, "{\"prisma\":{\"schema\":\"src/prisma/schema.prisma\"}}"));
+        org.junit.jupiter.api.Assertions.assertEquals("", PolyglotAnalyzer.prismaSchema(app, "{\"prisma\":{\"schema\":\"../other.prisma\"}}"));
+        org.junit.jupiter.api.Assertions.assertEquals("", PolyglotAnalyzer.prismaSchema(app, "not json"));
+    }
+
+    @Test
+    void aTemplateOfPackageJsonIsNotTheAppsFolder(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) throws Exception {
+        java.nio.file.Files.createDirectories(dir.resolve("install"));
+        java.nio.file.Files.createDirectories(dir.resolve("api"));
+        java.nio.file.Files.writeString(dir.resolve("package.json"), "{}");
+        java.nio.file.Files.writeString(dir.resolve("loader.js"), "");
+        java.nio.file.Files.writeString(dir.resolve("api/loader.js"), "");
+        for (String f : java.util.List.of("install", "api")) java.nio.file.Files.writeString(dir.resolve(f + "/package.json"), "{\"scripts\":{\"start\":\"node loader.js\"}}");
+        org.junit.jupiter.api.Assertions.assertEquals(".", PolyglotAnalyzer.nodeHome(dir, stack("install")).path());
+        org.junit.jupiter.api.Assertions.assertEquals("api", PolyglotAnalyzer.nodeHome(dir, stack("api")).path());
+    }
+
+    private static com.proofix.runner.detect.model.Stack stack(String path) {
+        return new com.proofix.runner.detect.model.Stack("node@" + path, "node", path, "backend", null, java.util.List.of(), null);
+    }
 }

@@ -1,5 +1,6 @@
 package com.proofix.agent.proof;
 
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
@@ -54,7 +55,10 @@ public final class AnswerCheck {
     /** How long a just started app gets to load its data, see {@link #settled}. */
     public static final Duration SETTLE = Duration.ofSeconds(30);
     static final Duration SETTLE_PAUSE = Duration.ofSeconds(1);
-    static final int MAX_BODY = 1024 * 1024;
+    /** What is read line by line or field by field; the rest of a larger answer is compared as a whole. */
+    static final int MAX_BODY = 8 * 1024 * 1024;
+    /** Without this, a CSV file that starts with {@code "id",} would count as the JSON text "id" and the rest would never be compared. */
+    private static final ObjectMapper WHOLE_JSON = new ObjectMapper().enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
     static final int MAX_FIELDS = 2000;
     static final int MAX_NAMES_SHOWN = 5;
     /** Last names never compared by value: they are expected to differ between runs. */
@@ -96,6 +100,11 @@ public final class AnswerCheck {
             TreeSet<String> vol = new TreeSet<>(volatileFields);
             vol.addAll(paths);
             return new Answers(statuses, fields, json, failed, kept, lengths, vol, clocks);
+        }
+
+        /** Nothing at all was in the answers' bodies. */
+        boolean empty() {
+            return fields.isEmpty() && values.isEmpty() && lengths.isEmpty() && volatileFields.isEmpty();
         }
 
         /** False when only the status and field names could be compared: every value differed between two answers of the same code. */
@@ -197,12 +206,11 @@ public final class AnswerCheck {
     }
 
     public static Answers check(String baseUrl, String method, String path, byte[] body, Set<String> ignored) {
-        HttpClient http = HttpClient.newBuilder().connectTimeout(TIMEOUT).followRedirects(HttpClient.Redirect.NEVER).build();
+        HttpClient http = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).connectTimeout(TIMEOUT).followRedirects(HttpClient.Redirect.NEVER).build();
         TreeSet<String> statuses = new TreeSet<>();
         TreeSet<String> fields = new TreeSet<>();
         boolean json = true;
         int failed = 0;
-        ObjectMapper om = new ObjectMapper();
         List<Shape> shapes = new ArrayList<>();
         for (int i = 0; i < TIMES; i++) {
             HttpRequest.Builder b = HttpRequest.newBuilder(URI.create(baseUrl.replaceAll("/+$", "") + path)).timeout(TIMEOUT);
@@ -215,17 +223,21 @@ public final class AnswerCheck {
                 HttpResponse<InputStream> r = http.send(b.build(), HttpResponse.BodyHandlers.ofInputStream());
                 statuses.add((r.statusCode() / 100) + "xx");
                 byte[] bytes;
+                String rest;
                 try (InputStream in = r.body()) {
                     bytes = in.readNBytes(MAX_BODY);
+                    rest = restOf(in);
                 }
                 if (bytes.length == 0) continue;
-                try {
-                    JsonNode tree = om.readTree(bytes);
+                JsonNode tree = rest == null ? json(bytes) : null;
+                if (tree != null) {
                     names(tree, "", fields);
                     shapes.add(shape(tree));
-                } catch (IOException notJson) {
+                } else {
                     json = false;
-                    shapes.add(textShape(bytes));
+                    Shape text = textShape(bytes);
+                    if (rest != null) text.leaves().put("the rest of a large answer", List.of(rest));
+                    shapes.add(text);
                 }
             } catch (IOException e) {
                 failed++;
@@ -238,6 +250,28 @@ public final class AnswerCheck {
             }
         }
         return summarize(statuses, fields, json, failed, shapes, ignored);
+    }
+
+    /** The answer as JSON when all of it is one JSON value, else null. */
+    static JsonNode json(byte[] bytes) {
+        try {
+            return WHOLE_JSON.readTree(bytes);
+        } catch (IOException notJson) {
+            return null;
+        }
+    }
+
+    /** A hash of what is left to read; null when nothing is. */
+    static String restOf(InputStream in) throws IOException {
+        try {
+            MessageDigest d = MessageDigest.getInstance("SHA-256");
+            byte[] buffer = new byte[64 * 1024];
+            boolean any = false;
+            for (int n; (n = in.read(buffer)) > 0; any = true) d.update(buffer, 0, n);
+            return any ? HexFormat.of().formatHex(d.digest()) : null;
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     /** The values and array lengths of one answer, per path, as hashes in document order. */
@@ -269,6 +303,8 @@ public final class AnswerCheck {
     }
 
     static final int MAX_LINES = 20_000;
+    private static final String TEXT_LINE = "text line ";
+    private static final String TEXT_LINES = "text lines";
 
     /** A tag or a script setting that holds a security token. Such a token is new for every visit and says nothing about the page. */
     private static final String TOKEN_NAME = "(?:csrfmiddlewaretoken|csrf[_-]?token|x-csrf-?token|_csrf(?:_token)?|authenticity_token|_token|__RequestVerificationToken)";
@@ -298,14 +334,14 @@ public final class AnswerCheck {
         Map<String, String> clocks = new TreeMap<>();
         for (int i = 0; i < Math.min(lines.length, MAX_LINES); i++) {
             String line = lines[i].strip();
-            leaves.put("text line " + (i + 1), List.of(sha(line)));
+            leaves.put(TEXT_LINE + (i + 1), List.of(sha(line)));
             String timeless = CLOCK.matcher(line).replaceAll("(time)");
-            if (!timeless.equals(line)) clocks.put("text line " + (i + 1), sha(timeless));
+            if (!timeless.equals(line)) clocks.put(TEXT_LINE + (i + 1), sha(timeless));
         }
         if (lines.length > MAX_LINES) {
             leaves.put("text after line " + MAX_LINES, List.of(sha(String.join("\n", java.util.Arrays.asList(lines).subList(MAX_LINES, lines.length)))));
         }
-        return new Shape(leaves, Map.of("text lines", List.of(lines.length)), clocks);
+        return new Shape(leaves, Map.of(TEXT_LINES, List.of(lines.length)), clocks);
     }
 
     static Shape shape(JsonNode tree) {
@@ -437,10 +473,20 @@ public final class AnswerCheck {
             String p = e.getKey();
             if (after.volatileFields().contains(p)) continue;
             Fingerprint a = after.values().get(p);
-            if (a == null || a.ordered().equals(e.getValue().ordered())) continue;
+            if (a == null) { // gone: a change, unless the missing field or row that held it is reported already
+                if (!goneIsReported(p, missing, rows)) vals.add(p + " (gone)");
+                continue;
+            }
+            if (a.ordered().equals(e.getValue().ordered())) continue;
             if (a.sorted().equals(e.getValue().sorted())) order.add(p);
             else if (!rowsExplain(p, rows)) vals.add(p);
         }
+
+        for (String p : before.lengths().keySet()) {
+            if (!after.lengths().containsKey(p) && !after.volatileFields().contains(p + " (length)") && !p.equals(TEXT_LINES)
+                    && !goneIsReported(p, missing, rows)) vals.add(p + " (no list any more)");
+        }
+        if (before.empty() && !after.empty()) vals.add("the answer was empty before");
 
         if (statusSame && missing.isEmpty() && added.isEmpty() && rows.isEmpty() && order.isEmpty() && vals.isEmpty()) {
             boolean valuesChecked = !before.values().isEmpty() || !before.lengths().isEmpty();
@@ -454,6 +500,11 @@ public final class AnswerCheck {
         if (!order.isEmpty()) parts.add("order changed: " + shown(order));
         if (!vals.isEmpty()) parts.add("values changed: " + shown(vals));
         return new Diff(false, "changed: " + String.join("; ", parts), missing, added, rows, order, vals);
+    }
+
+    private static boolean goneIsReported(String path, List<String> missing, List<String> rows) {
+        if (path.startsWith(TEXT_LINE)) return rows.stream().anyMatch(r -> r.startsWith(TEXT_LINES + " "));
+        return missing.stream().anyMatch(m -> path.equals(m) || path.startsWith(m + ".") || path.startsWith(m + "[]")) || rowsExplain(path, rows);
     }
 
     /** A value list under an array whose length changed is already reported as a row count change. */

@@ -1,7 +1,10 @@
 package com.proofix.agent.polyglot;
 
 import com.proofix.agent.app.AppEnv;
+import com.proofix.agent.app.TracingAgent;
 import com.proofix.agent.approval.Approver;
+import com.proofix.runner.angio.AgentConfig;
+import com.proofix.runner.angio.AngioException;
 import com.proofix.runner.angio.AngioPaths;
 import com.proofix.runner.angio.LiveSettings;
 
@@ -30,7 +33,7 @@ import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
 /**
- * [SEC] Tracing for Python and Node apps, switched on only through the environment of one start: the person's
+ * [SEC] Tracing for Python, Node and Java apps, switched on only through the environment of one start: the person's
  * project, packages and virtualenv are never changed. The OpenTelemetry packages are pinned by version and
  * checksum in this build and go, after the person's yes, into DevBuddy's own folder
  * ({@code tracers/<language>/<version>}). The app then appends its traces to the file the Java agent writes.
@@ -40,6 +43,9 @@ public final class Tracers {
 
     public static final String PYTHON = "python";
     public static final String NODE = "node";
+    public static final String JAVA = "java";
+    /** Java's agent has no "first 20 requests of a check", so it traces more of them: a slow page answers few in a check. */
+    static final double JAVA_SAMPLE = 0.2;
 
     private static final Duration ASK_VERSION = Duration.ofSeconds(20);
     private static final Duration INSTALL = Duration.ofMinutes(5);
@@ -122,6 +128,7 @@ public final class Tracers {
         try {
             Map<String, String> env = AppEnv.forApp(inherited, Map.of());
             Files.createDirectories(home());
+            if (language.equals(JAVA)) return java(env);
             return language.equals(PYTHON) ? python(python(words, fallbackPython), env, approver, say) : node(words, env, approver, say);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
@@ -136,7 +143,11 @@ public final class Tracers {
      * {@code inherited} itself. Without tracing {@code say} hears why.
      */
     public Map<String, String> traced(List<String> words, Map<String, String> inherited, Approver approver, Consumer<String> say) {
-        String language = languageOf(words);
+        return traced(languageOf(words), words, inherited, approver, say);
+    }
+
+    /** The same for a start whose language is known; {@code language} null: {@code inherited} itself. */
+    public Map<String, String> traced(String language, List<String> words, Map<String, String> inherited, Approver approver, Consumer<String> say) {
         if (language == null) return inherited;
         Setup s = prepare(language, words, "python", inherited, approver, say);
         if (!s.on()) {
@@ -146,6 +157,32 @@ public final class Tracers {
         Map<String, String> out = new LinkedHashMap<>(inherited);
         out.putAll(s.env());
         return out;
+    }
+
+    /**
+     * The verified OpenTelemetry agent that comes with DevBuddy, through {@code JAVA_TOOL_OPTIONS}: a wrapper (mvnw, gradlew)
+     * hands it on to the app. Its settings write traces to DevBuddy's local file only.
+     */
+    private Setup java(Map<String, String> env) throws IOException {
+        String own = env.get("JAVA_TOOL_OPTIONS");
+        if (own != null && own.contains("-javaagent")) return Setup.off("the app already gets a Java agent through JAVA_TOOL_OPTIONS, and DevBuddy leaves that alone");
+        Path agent = TracingAgent.find(paths);
+        if (agent == null) return Setup.off("DevBuddy's tracing file for Java is missing or failed its check (tools\\angio\\fetch-agent.ps1 gets it)");
+        Files.createDirectories(paths.live());
+        Path settings = Files.createDirectories(home().resolve(JAVA)).resolve("otel.yaml");
+        try {
+            Files.writeString(settings, AgentConfig.rateYaml(paths.liveTraces(), JAVA_SAMPLE));
+        } catch (AngioException e) {
+            return Setup.off(e.getMessage());
+        }
+        Map<String, String> out = new LinkedHashMap<>();
+        out.put("JAVA_TOOL_OPTIONS", (own == null || own.isBlank() ? "" : own + " ") + quoted("-javaagent:" + agent.toAbsolutePath())
+                + " " + quoted("-Dotel.config.file=" + settings.toAbsolutePath()));
+        return new Setup(out, null, null);
+    }
+
+    private static String quoted(String word) {
+        return word.contains(" ") ? "\"" + word + "\"" : word;
     }
 
     private Setup python(List<String> python, Map<String, String> env, Approver approver, Consumer<String> say)
@@ -162,9 +199,13 @@ public final class Tracers {
         String why = install(at, new Approver.InstallProposal("Python " + name, packages.size(), packages, "pypi.org", "8 MB", at.toString()),
                 approver, say, staging -> {
                     Files.writeString(staging.resolve("requirements.txt"), pins);
-                    return commands.run(with(python, "-I", "-m", "pip", "--isolated", "--disable-pip-version-check", "install", "--quiet",
-                            "--no-deps", "--require-hashes", "--only-binary=:all:", "--index-url", "https://pypi.org/simple",
-                            "--target", staging.resolve("lib").toString(), "-r", "requirements.txt"), staging, env, INSTALL);
+                    Out out = commands.run(pip(python, staging), staging, env, INSTALL);
+                    if (!out.text().contains(NO_PIP)) return out;
+                    // uv makes environments without pip; the Python they were made from is the same version and usually has it
+                    Out base = commands.run(with(python, "-I", "-c", "import sys; print(getattr(sys, '_base_executable', None) or '')"), staging, env, ASK_VERSION);
+                    String made = base.text().strip();
+                    if (base.exit() != 0 || made.isEmpty() || made.contains("\n") || !Path.of(made).isAbsolute()) return out;
+                    return commands.run(pip(List.of(made), staging), staging, env, INSTALL);
                 });
         if (why != null) return Setup.off(why);
         Path boot = at.resolve("boot");
@@ -203,6 +244,7 @@ public final class Tracers {
                             "--registry", "https://registry.npmjs.org/"), staging, env, INSTALL);
                 });
         if (why != null) return Setup.off(why);
+        put("/tracing/node/devbuddy-calls.cjs", at.resolve("devbuddy-calls.cjs"));
         put("/tracing/node/register.cjs", at.resolve("register.cjs"));
         Map<String, String> out = common();
         out.put("DEVBUDDY_TRACE_PAGES", out.get("DEVBUDDY_TRACE_STATUS").replaceFirst("txt$", "json"));
@@ -210,6 +252,14 @@ public final class Tracers {
         out.put("NODE_OPTIONS", (own == null || own.isBlank() ? "" : own + " ")
                 + "--require \"" + at.resolve("register.cjs").toString().replace('\\', '/') + "\"");
         return new Setup(out, Path.of(out.get("DEVBUDDY_TRACE_STATUS")), null);
+    }
+
+    private static final String NO_PIP = "No module named pip";
+
+    private static List<String> pip(List<String> python, Path staging) {
+        return with(python, "-I", "-m", "pip", "--isolated", "--disable-pip-version-check", "install", "--quiet",
+                "--no-deps", "--require-hashes", "--only-binary=:all:", "--index-url", "https://pypi.org/simple",
+                "--target", staging.resolve("lib").toString(), "-r", "requirements.txt");
     }
 
     private Map<String, String> common() throws IOException {
@@ -263,7 +313,7 @@ public final class Tracers {
     }
 
     static String reason(String output) {
-        if (output.contains("No module named pip")) return ": the app's Python has no pip";
+        if (output.contains(NO_PIP)) return ": the app's Python has no pip";
         if (output.contains("DO NOT MATCH THE HASHES") || output.contains("EINTEGRITY")) {
             return ": a download did not match its checksum, so nothing was kept";
         }
@@ -289,6 +339,7 @@ public final class Tracers {
     /** Null when the started app is traced, else the plain reason. */
     public static String notTraced(Setup setup) {
         if (!setup.on()) return setup.why();
+        if (setup.status() == null) return null; // Java: a check without traces says so
         List<String> said = said(setup);
         if (said.contains("own")) return "the app already traces itself with OpenTelemetry, and DevBuddy leaves that alone";
         if (!said.contains("ready")) {

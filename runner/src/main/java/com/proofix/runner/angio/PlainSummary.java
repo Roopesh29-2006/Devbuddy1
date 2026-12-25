@@ -86,10 +86,11 @@ public final class PlainSummary {
 
     /** The last literal path segment as a word ("/api/reports" -> "reports"), else "the endpoint". */
     public static String noun(String path) {
-        String[] parts = path.split("/");
+        String[] parts = path.replaceAll("[?#].*", "").split("/");
         for (int i = parts.length - 1; i >= 0; i--) {
             String p = parts[i];
             if (p.isEmpty() || p.startsWith("{") || p.matches("\\d+")) continue; // "/people/7" is about people
+            if (i > 0 && p.contains("-") && parts[i - 1].matches("\\d+")) continue; // "/topic/7/hello-all" is about a topic
             String word = p.replaceAll("[^A-Za-z0-9 ]", " ").trim().replaceAll(" +", " ");
             if (!word.isEmpty() && word.length() <= 40) return word.toLowerCase(Locale.ROOT);
         }

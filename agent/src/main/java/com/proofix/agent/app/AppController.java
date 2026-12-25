@@ -64,6 +64,8 @@ public final class AppController {
     private final Object lock = new Object();
     private AppProcess app;
     private boolean stopped;
+    private volatile Path home;
+    private volatile CopyWords copyWords;
     /** Set while an experiment runs: "database connection pool size = 50", for the Ctrl+C line. */
     private volatile String experiment;
     /** Set while a proof runs a copy: "branch fix/x", for the Ctrl+C line. */
@@ -77,6 +79,18 @@ public final class AppController {
         this.clock = clock;
         this.sleeper = sleeper;
         this.out = out;
+    }
+
+    /** The start command for a copy of the code: a command that names a built jar must run the copy's own jar. */
+    public interface CopyWords {
+        List<String> in(Path copy) throws IOException;
+    }
+
+    /** {@code home}: the app's folder when DevBuddy runs elsewhere; {@code copyWords}: null when the command fits every folder. */
+    public AppController from(Path home, CopyWords copyWords) {
+        this.home = home;
+        this.copyWords = copyWords;
+        return this;
     }
 
     public Path log() {
@@ -95,6 +109,15 @@ public final class AppController {
     public Started start(Start s) {
         Instant t0 = clock.instant();
         AppProcess started;
+        Path dir = s.dir() == null ? home : s.dir();
+        List<String> command = config.words();
+        if (s.dir() != null && copyWords != null) { // outside the lock: a build takes a while
+            try {
+                command = copyWords.in(s.dir());
+            } catch (IOException e) {
+                return new Started(false, e.getMessage(), Duration.between(t0, clock.instant()));
+            }
+        }
         long from; // the log holds every start of the chat: only what this start writes can make it ready
         synchronized (lock) {
             if (stopped) return new Started(false, "the chat is ending", Duration.ZERO);
@@ -102,14 +125,14 @@ public final class AppController {
             app = null;
             List<String> words;
             try {
-                words = CommandWords.fill(CommandWords.leaveOut(config.words(), s.leaveOut()), s.placeholders());
-                if (s.dir() != null) words = CommandWords.resolveIn(words, s.dir());
+                words = CommandWords.fill(CommandWords.leaveOut(command, s.leaveOut()), s.placeholders());
+                if (dir != null) words = CommandWords.resolveIn(words, dir);
             } catch (CommandWords.CommandException e) {
                 return new Started(false, e.getMessage(), Duration.ZERO);
             }
             from = ReadyCheck.size(config.log());
             try {
-                app = launcher.start(words, AppEnv.forApp(inheritedEnv, s.env()), config.log(), s.dir());
+                app = launcher.start(words, AppEnv.forApp(inheritedEnv, s.env()), config.log(), dir);
             } catch (IOException | RuntimeException e) {
                 return new Started(false, "the --app-start command could not be run (" + e.getClass().getSimpleName() + ")",
                         Duration.between(t0, clock.instant()));
