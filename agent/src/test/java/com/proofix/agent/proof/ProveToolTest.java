@@ -162,7 +162,7 @@ class ProveToolTest {
         assertEquals("Proof (DevBuddy) - branch fix/faster: PROVEN", r.get("summary"));
         assertEquals(List.of("Slowest 5% at 100 users: 957 -> 212 ms (-78%), within your 500 ms target.",
                 "Your tests: 3 passed before, 3 passed after.", "POST /checkout answers: same status, fields and values",
-                "Runs: before 20261126-201501-abcdef-users-100, after 20261126-201502-abcdef-users-100"), r.get("lines"));
+                "Database calls per request: 53 -> 53.", "Runs: before 20261126-201501-abcdef-users-100, after 20261126-201502-abcdef-users-100"), r.get("lines"));
         assertEquals(1, asked.size());
         assertTrue(asked.get(0).startsWith("Prove branch fix/faster against your current code (" + head.substring(0, 7) + ")? "
                 + "1 file changed (+2 -1). DevBuddy will: run your tests on both,"), asked.get(0));

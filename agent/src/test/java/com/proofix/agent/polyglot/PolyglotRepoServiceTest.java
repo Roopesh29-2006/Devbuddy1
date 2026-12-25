@@ -99,7 +99,27 @@ class PolyglotRepoServiceTest {
     }
 
     @Test
+    void startsAProgramOfTheAppsOwnFolder(@TempDir Path tempDir) throws Exception {
+        boolean windows = System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT).startsWith("windows");
+        Path repo = Files.createDirectories(tempDir.resolve("repo"));
+        Path script = repo.resolve(windows ? "wrapper.bat" : "wrapper");
+        Files.writeString(script, windows ? "@exit /b 7\r\n" : "#!/bin/sh\nexit 7\n");
+        script.toFile().setExecutable(true);
+        int port;
+        try (java.net.ServerSocket free = new java.net.ServerSocket(0, 1, java.net.InetAddress.getLoopbackAddress())) {
+            port = free.getLocalPort();
+        }
+        PolyglotRepoService service = new PolyglotRepoService(tempDir.resolve("ws"));
+        PolyglotRepoService.RunningApp app = service.startApp(PolyglotRepoService.StartAppRequest.custom(repo, script.getFileName().toString(),
+                "http://127.0.0.1:" + port, "/"), null);
+        assertTrue(app.message().contains("exited with code 7"), app.message());
+    }
+
+    @Test
     void sanitizesPathParamsAndDefaultsWriteBody(@TempDir Path tempDir) throws Exception {
+        assertEquals("/topic/1", PolyglotRepoService.sanitizePathParams("/topic/:topic_id/:slug?"));
+        assertEquals("/", PolyglotRepoService.sanitizePathParams("/:lang?"));
+        assertEquals("/nodeinfo/2.0", PolyglotRepoService.sanitizePathParams("/nodeinfo/2.0(.json)?"));
         assertEquals("/api/admin/plans/1", PolyglotRepoService.sanitizePathParams("/api/admin/plans/{plan_id}"));
         assertEquals("/users/1/posts/1", PolyglotRepoService.sanitizePathParams("/users/:id/posts/{post_id}"));
         assertEquals("/records/1", PolyglotRepoService.sanitizePathParams("/records/<int:record_id>"));

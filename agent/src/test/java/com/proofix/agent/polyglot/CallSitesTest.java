@@ -130,6 +130,32 @@ class CallSitesTest {
         assertEquals(" Waiting for a database connection: about 2 ms per request.", read().waitText());
     }
 
+    /** The Node side, asked directly: the same rules as Python's for what counts as the same query. */
+    @Test
+    void theNodeSideKnowsTheSameQuery() throws Exception {
+        try {
+            assumeTrue(new ProcessBuilder("node", "--version").start().waitFor() == 0, "needs Node");
+        } catch (java.io.IOException e) {
+            assumeTrue(false, "needs Node");
+        }
+        try (InputStream in = CallSites.class.getResourceAsStream("/tracing/node/devbuddy-calls.cjs")) {
+            Files.copy(in, dir.resolve("devbuddy-calls.cjs"));
+        }
+        Files.writeString(dir.resolve("main.cjs"), """
+                const assert = require("assert");
+                const f = require("./devbuddy-calls.cjs").fingerprint;
+                assert.equal(f("SELECT a FROM t WHERE id = 5"), f("SELECT a  FROM t WHERE id = 6"));
+                assert.equal(f("SELECT a FROM t WHERE n = 'it''s -- x'"), f("SELECT a FROM t WHERE n = 'b'"));
+                assert.equal(f("SELECT a FROM t WHERE id IN ($1, $2)"), f("SELECT a FROM t WHERE id IN ($1, $2, $3)"));
+                assert.notEqual(f("SELECT a FROM t1"), f("SELECT a FROM t2"));
+                assert.notEqual(f("SELECT a FROM t WHERE id = $1"), f("SELECT b FROM t WHERE id = $1"));
+                assert.ok(!f("canary").includes("canary") && f("canary").length === 16);
+                """);
+        Process p = new ProcessBuilder("node", "main.cjs").directory(dir.toFile()).redirectErrorStream(true).start();
+        String said = new String(p.getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+        assertEquals(0, p.waitFor(), said);
+    }
+
     /** The Python side, asked directly: what counts as the same query, which code is the app's own, and nothing of the SQL is kept. */
     @Test
     void thePythonSideFindsTheAppsOwnLine() throws Exception {

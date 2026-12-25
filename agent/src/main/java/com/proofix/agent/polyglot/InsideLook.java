@@ -53,16 +53,24 @@ public final class InsideLook {
 
     /** How the next check sends its load. */
     public synchronized PolyglotRepoService.LevelRun open(String method, String path) {
+        return open(method, path, null);
+    }
+
+    /** {@code baseUrl}: where the app runs, to ask it which of several pages an address belongs to; null: don't ask. */
+    public synchronized PolyglotRepoService.LevelRun open(String method, String path, String baseUrl) {
         check = null;
         why = off;
         if (off == null) {
-            PolyglotEndpoint page = TracedCheck.page(analysis.endpoints(), method, path);
+            List<PolyglotEndpoint> fit = TracedCheck.fitting(analysis.endpoints(), method, path);
+            PolyglotEndpoint page = fit.size() == 1 ? fit.get(0) : fit.isEmpty() || baseUrl == null || checkBegins == null || !method.equals("GET") ? null
+                    : TracedCheck.answering(paths, fit, baseUrl, path, checkBegins);
             if (page == null || page.path().contains(" ")) {
                 why = "this address doesn't match exactly one page of the page list";
             } else {
                 try {
                     if (map == null) map = TracedCheck.map(paths, analysis);
-                    check = TracedCheck.open(paths, map, page, checkBegins);
+                    check = TracedCheck.open(paths, map, page, checkBegins,
+                            TracedCheck.unseen(analysis.primaryLanguage(), analysis.database().driver()));
                 } catch (IOException | AngioException | RuntimeException e) {
                     why = "the app's code map couldn't be made";
                 }

@@ -67,7 +67,7 @@ public final class LoginGate {
 
     /** One GET to a page on this machine: does it ask for a login? False when it does not answer. */
     public static boolean asksForLogin(String baseUrl, String path) {
-        try (HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3))
+        try (HttpClient client = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).connectTimeout(Duration.ofSeconds(3))
                 .followRedirects(HttpClient.Redirect.NEVER).proxy(HttpClient.Builder.NO_PROXY).build()) {
             String url = baseUrl.replaceAll("/+$", "") + PolyglotRepoService.sanitizePathParams(path);
             LoopbackGuard.check(url);

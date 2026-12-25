@@ -46,6 +46,8 @@ public final class PolyglotRepoService implements AutoCloseable {
     /** Large apps need 30 to 60 seconds with tracing on; one that crashes is reported at once, whatever this says. */
     static final int DEFAULT_READY_TIMEOUT_S = 180;
     private static final Duration STILL_STARTING_EVERY = Duration.ofSeconds(30);
+    /** An app may open a second port first; it gets this long to answer at the address it was asked for. */
+    private static final Duration OTHER_PORT_AFTER = Duration.ofSeconds(8);
 
     public record RepoHandle(
             String id,
@@ -209,6 +211,11 @@ public final class PolyglotRepoService implements AutoCloseable {
         default TraceFile.Measure trace() {
             return null;
         }
+
+        /** Why the database calls of traced requests couldn't be counted, or null. */
+        default String notCounted() {
+            return null;
+        }
     }
 
     private final Path workspaceRoot;
@@ -304,10 +311,10 @@ public final class PolyglotRepoService implements AutoCloseable {
                 Files.createDirectories(logsDir);
                 logFile = logsDir.resolve("app-" + id + ".log");
 
-                ProcessBuilder pb = new ProcessBuilder(request.startCommand());
-                if (request.repoPath() != null && Files.isDirectory(request.repoPath())) {
-                    pb.directory(request.repoPath().toFile());
-                }
+                boolean inFolder = request.repoPath() != null && Files.isDirectory(request.repoPath());
+                ProcessBuilder pb = new ProcessBuilder(inFolder ? CommandWords.resolveIn(request.startCommand(), request.repoPath())
+                        : request.startCommand());
+                if (inFolder) pb.directory(request.repoPath().toFile());
                 Map<String, String> env = AppEnv.forApp(System.getenv(), request.env());
                 pb.environment().clear();
                 pb.environment().putAll(env);
@@ -321,7 +328,12 @@ public final class PolyglotRepoService implements AutoCloseable {
         }
 
         // Stream output to log file and optional live listener
-        Thread logs = Thread.ofVirtual().name("polyglot-app-log-" + id).start(() -> streamProcessLogs(proc, logFile, logListener));
+        java.util.concurrent.atomic.AtomicInteger saidPort = new java.util.concurrent.atomic.AtomicInteger(-1);
+        Thread logs = Thread.ofVirtual().name("polyglot-app-log-" + id).start(() -> streamProcessLogs(proc, logFile, line -> {
+            if (saidPort.get() < 0) saidPort.set(StartFailure.saysPort(line));
+            if (logListener != null) logListener.accept(line);
+        }));
+        long otherPortSince = 0;
 
         String readyUrl = baseUrl + healthPath;
         long deadline = System.nanoTime() + Duration.ofSeconds(request.readyTimeoutSeconds()).toNanos();
@@ -346,6 +358,16 @@ public final class PolyglotRepoService implements AutoCloseable {
                     currentApp = ok;
                 }
                 return ok;
+            }
+            int said = saidPort.get();
+            if (said > 0 && said != URI.create(baseUrl).getPort()) {
+                String there = "http://127.0.0.1:" + said;
+                if (otherPortSince == 0) otherPortSince = System.nanoTime();
+                else if (System.nanoTime() - otherPortSince > OTHER_PORT_AFTER.toNanos() && ReadyCheck.answers(there + "/")) {
+                    stopApp();
+                    return new RunningApp(id, baseUrl, healthPath, true, -1, null, cmdDisplay, false, "The app started, but at " + there + ", not at "
+                            + baseUrl + ". Change the address to " + there + " and start it again.", elapsedMs(t0));
+                }
             }
             try {
                 Thread.sleep(300);
@@ -462,7 +484,7 @@ public final class PolyglotRepoService implements AutoCloseable {
         }
 
         long t0 = System.nanoTime();
-        try (HttpClient client = HttpClient.newBuilder()
+        try (HttpClient client = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1)
                 .connectTimeout(HEALTH_TIMEOUT)
                 .followRedirects(HttpClient.Redirect.NEVER)
                 .proxy(HttpClient.Builder.NO_PROXY)
@@ -572,6 +594,7 @@ public final class PolyglotRepoService implements AutoCloseable {
         StepUp.BreakingPoint bp = StepUp.breakingPoint(rawLevels);
         StepUp.EarlyStop es = StepUp.earlyStop(rawLevels, request.levels());
         String summaryText = StepUp.text(effectivePath, perLevel, rawLevels, bp, es);
+        if (levelRun.notCounted() != null) summaryText = summaryText.replace("(no traces were recorded)", "(" + levelRun.notCounted() + ")");
 
         long totalReqs = summaries.stream().mapToLong(LevelSummary::requests).sum();
         long totalErrs = summaries.stream().mapToLong(LevelSummary::errors).sum();
@@ -630,7 +653,7 @@ public final class PolyglotRepoService implements AutoCloseable {
             while ((line = reader.readLine()) != null) {
                 writer.write(line);
                 writer.newLine();
-                writer.flush();
+                if (!reader.ready()) writer.flush(); // not after every line: an app that prints a lot would wait for the disk
                 if (listener != null) {
                     try {
                         listener.accept(line);
@@ -655,12 +678,15 @@ public final class PolyglotRepoService implements AutoCloseable {
 
     /**
      * Replaces templated REST path parameters such as {@code {plan_id}}, {@code :id}, or {@code <int:id>}
-     * with {@code 1} so discovered routes can be probed directly.
+     * with {@code 1} so discovered routes can be probed directly. Express's optional parts ({@code /:slug?},
+     * {@code (.json)?}) are left out: a "?" would begin the query.
      */
     public static String sanitizePathParams(String rawPath) {
         if (rawPath == null || rawPath.isBlank()) return "/";
         String p = rawPath.trim();
         if (!p.startsWith("/")) p = "/" + p;
+        p = p.replaceAll("/:[A-Za-z0-9_]+(?:\\*?\\?)(?=($|/))", "").replaceAll("\\([^()/]*\\)\\?", "");
+        if (p.isEmpty()) return "/";
         p = p.replaceAll("\\{[^/]+\\}", "1");
         p = p.replaceAll("<[^/]+>", "1");
         p = p.replaceAll("/:[A-Za-z0-9_]+(?=($|/))", "/1");

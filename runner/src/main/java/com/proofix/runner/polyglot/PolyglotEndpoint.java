@@ -32,9 +32,9 @@ public record PolyglotEndpoint(
         handler = handler == null ? "" : handler;
     }
 
-    /** In Django and Flask "/a/" and "/a" are different pages: asking for the wrong one is answered with a redirect. */
+    /** In Django, Flask and Gin "/a/" and "/a" are different pages: asking for the wrong one is answered with a redirect. */
     private static boolean keepsTrailingSlash(String framework) {
-        return framework != null && (framework.contains("django") || framework.contains("flask"));
+        return framework != null && (framework.contains("django") || framework.contains("flask") || framework.equals("gin"));
     }
 
     private static String withLeadingSlash(String raw) {

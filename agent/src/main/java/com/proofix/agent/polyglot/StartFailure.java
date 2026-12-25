@@ -8,7 +8,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Why a Python, Node or Go app did not start, in plain words, from what it printed. Only known messages are
+ * Why a Python, Node, Go or Java app did not start, in plain words, from what it printed. Only known messages are
  * named; anything else is "not recognised", never a guess. DevBuddy changes no settings.
  */
 public final class StartFailure {
@@ -19,7 +19,12 @@ public final class StartFailure {
 
     private static final Pattern PY_MODULE = Pattern.compile("No module named '?([\\w.]+)");
     private static final Pattern NODE_MODULE = Pattern.compile("Cannot find (?:module|package) '([^'./][^']*)'");
+    private static final Pattern NODE_FILE = Pattern.compile("Cannot find module '(?:[A-Za-z]:[\\\\/]|/)(?:[^']*[\\\\/])?([^'\\\\/]+)'");
     private static final Pattern GO_MODULE = Pattern.compile("no required module provides package ([\\w./-]+)|missing go\\.sum entry");
+    private static final Pattern C_32_BIT = Pattern.compile("64-bit mode not compiled in");
+    private static final Pattern NO_C = Pattern.compile("(?i)C compiler \"[^\"]*\" not found|exec: \"gcc\": executable file not found|requires cgo to work");
+    private static final Pattern OLD_BUILD_TOOL = Pattern.compile("Unsupported class file major version (\\d{2,3})");
+    private static final Pattern OLD_JAVA = Pattern.compile("(?:release version|invalid (?:source|target) release:?) (\\d+)|compiled by a more recent version of the Java Runtime");
     private static final Pattern DB_DRIVER = Pattern.compile("Error loading (\\w+)[\\w ]* module");
     private static final Pattern PORT = Pattern.compile("(?i)address already in use|EADDRINUSE|only one usage of each socket address|port is already in use|port \\d+ is in use");
     private static final Pattern MIGRATIONS = Pattern.compile("(?i)unapplied migration|no such table|relation \"[^\"]+\" does not exist|UndefinedTable");
@@ -39,6 +44,18 @@ public final class StartFailure {
     /** Python on Windows reads text files as the system's own character set unless told otherwise. */
     static boolean notUtf8(String line) {
         return line.contains("UnicodeDecodeError: 'charmap' codec can't decode");
+    }
+
+    private static final Pattern LISTENS = Pattern.compile("(?i)(?:listening|running|ready|started|serving|server|available|local:).{0,60}?(?:\\b(?:localhost|127\\.0\\.0\\.1|0\\.0\\.0\\.0)|\\[::1?]|\\bport)[: ]+(\\d{2,5})\\b");
+    private static final Pattern OTHER_PORT = Pattern.compile("(?i)debug|wss?://|database|postgres|mysql|mongo|redis|metrics|live ?reload");
+    private static final Pattern COLOURS = Pattern.compile("\\x1B\\[[0-9;]*m");
+
+    /** The port an app says it listens on ("Server listening on http://localhost:4000"), or -1. */
+    static int saysPort(String line) {
+        if (OTHER_PORT.matcher(line).find()) return -1;
+        Matcher m = LISTENS.matcher(COLOURS.matcher(line).replaceAll(""));
+        int port = m.find() ? Integer.parseInt(m.group(1)) : -1;
+        return port > 0 && port <= 65_535 ? port : -1;
     }
 
     /** The app's settings are the likely reason, not its code or packages. */
@@ -68,9 +85,25 @@ public final class StartFailure {
             return "Missing package: Python can't find \"" + m.group(1) + "\". Install the app's packages, or start it with "
                     + "the Python of its own virtual environment.";
         }
+        m = NODE_FILE.matcher(l);
+        if (m.find()) return "Node can't find the file " + m.group(1) + ". Check the start command and the folder it runs in; some projects make this file with a setup or build step.";
         m = NODE_MODULE.matcher(l);
         if (m.find()) return "Missing package: Node can't find \"" + m.group(1) + "\". Run npm install in the app's folder.";
         if (GO_MODULE.matcher(l).find()) return "Missing package: Go can't find a module the app needs. Run go mod download in the app's folder.";
+        if (C_32_BIT.matcher(l).find()) {
+            return "This app needs a C compiler for 64-bit programs, and the gcc on this computer makes only 32-bit ones. Install a 64-bit gcc "
+                    + "and put its folder first on the PATH.";
+        }
+        if (NO_C.matcher(l).find()) return "This app needs a C compiler (gcc), and none was found. Install one and put its folder on the PATH.";
+        m = OLD_BUILD_TOOL.matcher(l);
+        if (m.find()) {
+            return "This project's build tool is too old for Java " + (Integer.parseInt(m.group(1)) - 44) + ". Start it with the older Java that the project "
+                    + "asks for (set JAVA_HOME before you start DevBuddy), or update the build tool.";
+        }
+        m = OLD_JAVA.matcher(l);
+        if (m.find()) {
+            return "This project needs a newer Java" + (m.group(1) == null ? "" : " (version " + m.group(1) + ")") + ". Install it and set JAVA_HOME before you start DevBuddy.";
+        }
         m = DB_DRIVER.matcher(l);
         if (m.find()) return "Missing package: the database driver " + m.group(1) + " isn't installed for this Python.";
         if (PORT.matcher(l).find()) return "Another program already uses this port. Stop it, or choose another port.";

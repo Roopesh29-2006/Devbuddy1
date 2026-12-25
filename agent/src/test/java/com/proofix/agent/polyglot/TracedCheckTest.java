@@ -127,6 +127,15 @@ class TracedCheckTest {
     }
 
     @Test
+    void callsThatLeaveNoTraceAreNeverCalledZero() throws Exception {
+        String text = check("mysql", 0, Map.of("requirements.txt", "flask\nmysqlclient\n")).text();
+        assertTrue(text.contains("through mysqlclient, and DevBuddy can't see those calls yet") && !text.contains("no database calls"), text);
+        org.junit.jupiter.api.Assertions.assertEquals("Prisma", TracedCheck.unseen("typescript", "pg, Prisma"));
+        org.junit.jupiter.api.Assertions.assertNull(TracedCheck.unseen("python", "sqlite3"));
+        org.junit.jupiter.api.Assertions.assertNull(TracedCheck.unseen("javascript", "pg"));
+    }
+
+    @Test
     void fewCallsGiveNoCause() throws Exception {
         InsideLook.Seen seen = check(2);
         assertEquals(List.of(), seen.findings());
@@ -186,5 +195,37 @@ class TracedCheckTest {
         assertEquals(docs, TracedCheck.page(pages, "GET", "/docs/a/b.pdf"), "the more exact one");
         assertEquals(one, TracedCheck.page(pages, "GET", "/docs/7"));
         assertNull(TracedCheck.page(List.of(docs), "GET", "/other/a"));
+    }
+
+    /** "/topic/:tid/:slug?" and "/topic/:topic_id/:slug?" look the same from outside; only the app knows which one answers. */
+    @Test
+    void theAppsTraceSaysWhichOfTwoPagesAnswers(@TempDir Path ws) throws Exception {
+        AngioPaths where = new AngioPaths(ws.resolve("data"));
+        Path live = where.liveTraces();
+        Files.createDirectories(live.getParent());
+        java.util.concurrent.atomic.AtomicReference<String> names = new java.util.concurrent.atomic.AtomicReference<>("/topic/:topic_id/:slug?");
+        com.sun.net.httpserver.HttpServer app = com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1", 0), 4);
+        app.createContext("/", x -> {
+            StringBuilder line = new StringBuilder();
+            for (String n : names.get().split(" ")) line.append("{\"key\":\"http.route\",\"value\":{\"stringValue\":\"").append(n).append("\"}}");
+            Files.writeString(live, line + "\n", java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.APPEND);
+            x.sendResponseHeaders(200, -1);
+            x.close();
+        });
+        app.start();
+        try {
+            String base = "http://127.0.0.1:" + app.getAddress().getPort();
+            List<PolyglotEndpoint> fit = List.of(route("/topic/:tid/:slug?"), route("/topic/:topic_id/:slug?"));
+            assertEquals(2, TracedCheck.fitting(fit, "GET", "/topic/2").size());
+            assertEquals("/topic/:topic_id/:slug?", TracedCheck.answering(where, fit, base, "/topic/2", ws.resolve("begins")).path());
+            names.set("/topic/:tid/:slug? /topic/:topic_id/:slug?");
+            org.junit.jupiter.api.Assertions.assertNull(TracedCheck.answering(where, fit, base, "/topic/2", ws.resolve("begins")), "two names: no guess");
+        } finally {
+            app.stop(0);
+        }
+    }
+
+    private static PolyglotEndpoint route(String path) {
+        return new PolyglotEndpoint("GET", path, "", 0, "express", "");
     }
 }

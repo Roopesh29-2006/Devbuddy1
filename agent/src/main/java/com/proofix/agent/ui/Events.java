@@ -14,6 +14,8 @@ public final class Events implements UiEvents {
 
     /** At most this many events are kept; a chat never comes near it. */
     static final int MAX_EVENTS = 50_000;
+    /** Status lines stop here, so that they never take the place of a result. */
+    static final int MAX_STATUS_LINES = MAX_EVENTS / 2;
 
     private final List<Map<String, Object>> log = new ArrayList<>();
     private boolean ended;
@@ -26,7 +28,7 @@ public final class Events implements UiEvents {
 
     @Override
     public synchronized void emit(String type, Map<String, Object> fields) {
-        if (ended || log.size() >= MAX_EVENTS) return;
+        if (ended || log.size() >= ("repo_progress".equals(type) ? MAX_STATUS_LINES : MAX_EVENTS)) return;
         Map<String, Object> e = new LinkedHashMap<>();
         e.put("seq", (long) log.size() + 1);
         e.put("type", type);

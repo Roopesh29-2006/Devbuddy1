@@ -29,7 +29,7 @@ import java.util.regex.Pattern;
 
 /**
  * Real addresses for pages that need a name or a number ({@code /<event>/schedule}): the links the app's own pages
- * show. Opens reading pages only (GET), on this computer only, follows no redirects, and never opens a page whose
+ * show, and the names in its JSON lists ({@code /articles} for {@code /articles/:slug}). Opens reading pages only (GET), on this computer only, follows no redirects, and never opens a page whose
  * name says it does something ({@link #ACTS}), because a careless app may do it on GET.
  */
 public final class RealAddresses {
@@ -51,7 +51,7 @@ public final class RealAddresses {
 
     private static final Pattern LINK = Pattern.compile("(?i)\\bhref\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)'|([^\\s\"'>]+))|<loc>\\s*([^<\\s]+)\\s*</loc>");
     private static final Pattern VARIABLE = Pattern.compile("<[^<>/]*>|\\{[^{}/]*}|(?<=/):\\w+");
-    private static final Pattern WHOLE = Pattern.compile("<(?:[^<>:]*:)?(\\w+)>|\\{(\\w+)}|:(\\w+)");
+    private static final Pattern WHOLE = Pattern.compile("<(?:[^<>:]*:)?(\\w+)>|\\{(\\w+)}|:(\\w+)\\??");
     /** Names that mean something else on every page; any other name ("event") is the same thing everywhere. */
     private static final Set<String> GENERIC = Set.of("id", "pk", "slug", "name", "code", "key", "token", "path", "page", "uuid", "uid", "number",
             "type", "format", "year", "month", "day", "num", "index", "hash", "title", "version", "lang", "language", "value");
@@ -130,7 +130,7 @@ public final class RealAddresses {
             for (PolyglotEndpoint p : pages) if (!needsOne(p.path()) && !acts(p.path()) && seen.add(p.path())) next.add(p.path());
             if (seen.add("/")) next.addFirst("/");
             long until = System.nanoTime() + MOST_TIME.toNanos();
-            try (HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).followRedirects(HttpClient.Redirect.NEVER)
+            try (HttpClient http = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).connectTimeout(Duration.ofSeconds(3)).followRedirects(HttpClient.Redirect.NEVER)
                     .proxy(HttpClient.Builder.NO_PROXY).build()) {
                 Set<String> guessed = new HashSet<>();
                 for (int n = 0; n < MOST_PAGES && System.nanoTime() < until; n++) {
@@ -179,7 +179,9 @@ public final class RealAddresses {
             String text = new String(body, StandardCharsets.UTF_8);
             if (type.toLowerCase(Locale.ROOT).contains("json")) {
                 try {
-                    strings(address, JSON.readTree(text), 0);
+                    JsonNode json = JSON.readTree(text);
+                    strings(address, json, 0);
+                    values(address.replaceAll("/+$", ""), json, 0);
                 } catch (IOException e) {
                     // not JSON after all
                 }
@@ -199,6 +201,42 @@ public final class RealAddresses {
                 return;
             }
             for (JsonNode x : n) strings(from, x, depth + 1);
+        }
+
+        /** The fields of a JSON answer that are named like a page's variable part: "slug" in "/articles" for "/articles/:slug". */
+        private void values(String list, JsonNode n, int depth) {
+            if (n == null || depth > 20) return;
+            if (n.isObject()) {
+                for (PolyglotEndpoint p : pages) {
+                    if (!needsOne(p.path())) continue;
+                    String[] parts = p.path().split("/", -1);
+                    for (int i = 1; i < parts.length; i++) {
+                        String variable = variable(parts[i]);
+                        if (variable == null) continue;
+                        if (name(parts[i]) != null) {
+                            String v = value(n.get(variable));
+                            if (v != null) names.putIfAbsent(variable, v);
+                        }
+                        if (!String.join("/", java.util.Arrays.copyOf(parts, i)).equals(list)) continue;
+                        String v = value(n.get(variable));
+                        if (v == null && variable.toLowerCase(Locale.ROOT).endsWith("id")) v = value(n.get("id"));
+                        if (v == null) continue;
+                        begins.putIfAbsent(String.join("/", java.util.Arrays.copyOf(parts, i + 1)), list + "/" + v);
+                        if (i == parts.length - 1) link(list, base + list + "/" + v);
+                    }
+                }
+            }
+            for (JsonNode x : n) values(list, x, depth + 1);
+        }
+
+        private static String value(JsonNode n) {
+            if (n == null || !n.isTextual() && !n.isIntegralNumber()) return null;
+            return n.asText().matches("[A-Za-z0-9][A-Za-z0-9._~-]{0,99}") && !acts(n.asText()) ? n.asText() : null;
+        }
+
+        private static String variable(String part) {
+            Matcher m = WHOLE.matcher(part);
+            return !m.matches() ? null : m.group(1) != null ? m.group(1) : m.group(2) != null ? m.group(2) : m.group(3);
         }
 
         /** Remembers a link to a page that still needs an address, to be opened later. */
@@ -238,10 +276,8 @@ public final class RealAddresses {
 
         /** The name of a part that is one variable, when it means the same everywhere; else null. */
         private static String name(String part) {
-            Matcher m = WHOLE.matcher(part);
-            if (!m.matches()) return null;
-            String n = m.group(1) != null ? m.group(1) : m.group(2) != null ? m.group(2) : m.group(3);
-            return n.length() < 3 || GENERIC.contains(n.toLowerCase(Locale.ROOT)) ? null : n;
+            String n = variable(part);
+            return n == null || n.length() < 3 || GENERIC.contains(n.toLowerCase(Locale.ROOT)) ? null : n;
         }
 
         /** The address that worked, else the one its beginning and its variables' names give, else null. */
@@ -262,6 +298,7 @@ public final class RealAddresses {
                 // a beginning belongs to its own first parts: "/democon/talk/A1" says nothing about another event's talks
                 if (begin != null && begin.startsWith(real + "/")) real = begin;
                 else if (value != null) real += "/" + value;
+                else if (p[i].startsWith(":") && p[i].endsWith("?")) continue; // an optional part
                 else return null;
             }
             return real;

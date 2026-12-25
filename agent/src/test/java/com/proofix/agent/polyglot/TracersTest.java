@@ -62,6 +62,21 @@ class TracersTest {
     }
 
     @Test
+    void javaIsTracedOnlyWithTheVerifiedAgent() throws Exception {
+        Tracers.Setup none = tracers().prepare(Tracers.JAVA, List.of("mvnw.cmd", "spring-boot:run"), "", Map.of(), says(true), s -> { });
+        assertFalse(none.on());
+        assertTrue(none.why().contains("missing or failed its check") && Tracers.notTraced(none).equals(none.why()));
+        Path jar = new AngioPaths(dir).agentJar();
+        Files.createDirectories(jar.getParent());
+        Files.writeString(jar, "not the agent");
+        assertFalse(tracers().prepare(Tracers.JAVA, List.of("mvnw.cmd"), "", Map.of(), says(true), s -> { }).on(), "a swapped file never runs in the app");
+        assertTrue(tracers().prepare(Tracers.JAVA, List.of("mvnw.cmd"), "", Map.of("JAVA_TOOL_OPTIONS", "-javaagent:mine.jar"), says(true), s -> { })
+                .why().contains("leaves that alone"));
+        assertEquals(List.of(), ran, "nothing was run or installed");
+        assertEquals(List.of(), asked);
+    }
+
+    @Test
     void pythonPackagesAreInstalledOnceAfterAYes() throws Exception {
         Tracers.Setup s = python(says(true));
         assertTrue(s.on(), s.why());

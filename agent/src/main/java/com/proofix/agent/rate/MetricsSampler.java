@@ -46,7 +46,7 @@ public final class MetricsSampler implements RateStepUp.Listener {
         this.base = actuatorBase;
         this.auth = auth;
         this.every = every;
-        this.client = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).proxy(HttpClient.Builder.NO_PROXY)
+        this.client = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).followRedirects(HttpClient.Redirect.NEVER).proxy(HttpClient.Builder.NO_PROXY)
                 .connectTimeout(Duration.ofSeconds(2)).build();
     }
 

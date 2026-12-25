@@ -17,7 +17,6 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNull;
 
 /** A login redirect is never load-tested or timed as if it were the page; Java repos keep their old rules. */
 class LoginPagesTest {
@@ -97,13 +96,14 @@ class LoginPagesTest {
     }
 
     @Test
-    void aJavaRepoIsUnchanged() throws Exception {
+    void aJavaRepoGetsTheSameRules() throws Exception {
         Files.writeString(dir.resolve("pom.xml"), "<project><artifactId>spring-boot-starter-web</artifactId></project>");
         Path c = Files.createDirectories(dir.resolve("src/main/java/x")).resolve("A.java");
         Files.writeString(c, "package x;\npublic class A {\n@GetMapping(\"/a\")\npublic String a() { return \"\"; }\n}\n");
         Map<String, Object> done = run("sweep_done", wb -> wb.startCheckAll(new ObjectMapper().valueToTree(body()), null));
-        assertNull(done.get("loginNote"));
-        assertEquals(0, done.get("authRequired"));
+        assertEquals(LoginGate.MOST, done.get("loginNote"));
+        assertEquals(1, done.get("authRequired"));
+        assertEquals(1, redirects.get(), "one look, no load");
     }
 
     @Test

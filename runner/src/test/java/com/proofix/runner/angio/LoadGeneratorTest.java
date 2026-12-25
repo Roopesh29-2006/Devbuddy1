@@ -178,4 +178,14 @@ class LoadGeneratorTest {
                 Duration.ofSeconds(1), null)));
         assertEquals(0, hits.get());
     }
+
+    /** An address is sent as it was given: a "?" begins the query, and "%20" isn't encoded a second time. */
+    @Test
+    void anAddressIsSentAsItIs() throws Exception {
+        String[][] cases = {{"/owners?lastName=&page=2", "/owners?lastName=&page=2"}, {"/tags/a%20b", "/tags/a%20b"}, {"/a b/{id}", "/a%20b/%7Bid%7D"}};
+        for (String[] c : cases) {
+            java.net.URI u = LoadGenerator.validate(new LoadGenerator.Spec("http://127.0.0.1:81", "GET", c[0], null, 1, java.time.Duration.ofSeconds(1), java.time.Duration.ZERO));
+            org.junit.jupiter.api.Assertions.assertEquals("http://127.0.0.1:81" + c[1], u.toString());
+        }
+    }
 }

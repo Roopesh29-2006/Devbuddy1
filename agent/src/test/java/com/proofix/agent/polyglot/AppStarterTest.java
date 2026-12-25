@@ -40,6 +40,18 @@ class AppStarterTest {
         assertEquals("0", SafeStart.env("flask").get("FLASK_DEBUG"));
     }
 
+    @Test
+    void ginsOwnPageListHasTheWholeAddresses() {
+        List<PolyglotEndpoint> code = List.of(new PolyglotEndpoint("GET", "/:slug", "articles/routers.go", 34, "gin", "ArticleRetrieve"),
+                new PolyglotEndpoint("GET", "/", "a.go", 1, "gin", "List"), new PolyglotEndpoint("GET", "/", "b.go", 2, "gin", "List"));
+        java.util.Map<String, String> told = new java.util.LinkedHashMap<>();
+        told.put("GET /api/articles/:slug", "example.com/x/articles.ArticleRetrieve");
+        told.put("GET /api/tags", "example.com/x/articles.List");
+        told.put("GET /api/tags/", "example.com/x/articles.List");
+        assertEquals(List.of(new PolyglotEndpoint("GET", "/api/articles/:slug", "articles/routers.go", 34, "gin", "ArticleRetrieve"),
+                new PolyglotEndpoint("GET", "/api/tags", "", 0, "gin", "List")), AppStarter.ginPages(told, code));
+    }
+
     // --- why it did not start ---
 
     private static String cause(String... lines) {
@@ -57,6 +69,17 @@ class AppStarterTest {
         assertTrue(cause("psycopg2.OperationalError: FATAL:  password authentication failed for user \"u\"").startsWith("The database refused the login"));
         assertTrue(cause("sqlalchemy.exc.OperationalError: (sqlite3.OperationalError) no such table: people").startsWith("Migrations not run"));
         assertTrue(cause("psycopg.errors.UndefinedTable: relation \"people\" does not exist").startsWith("Migrations not run"));
+        assertTrue(cause("Error: Cannot find module 'C:\\\\apps\\\\shop\\\\install\\\\loader.js'").startsWith("Node can't find the file loader.js"));
+        assertTrue(cause("Error: Cannot find module '/srv/shop/dist/main.js'").startsWith("Node can't find the file main.js"));
+        assertEquals(4567, StartFailure.saysPort("info: now listening on: \u001b[33m0.0.0.0:4567\u001b[39m"));
+        assertEquals(4000, StartFailure.saysPort("Server running at http://localhost:4000/"));
+        assertEquals(3000, StartFailure.saysPort("server up on port 3000"));
+        assertEquals(-1, StartFailure.saysPort("Debugger listening on ws://127.0.0.1:9229/abc"));
+        assertEquals(-1, StartFailure.saysPort("connected to database at 127.0.0.1:5432"));
+        assertTrue(cause("# runtime/cgo", "cc1.exe: sorry, unimplemented: 64-bit mode not compiled in").contains("64-bit gcc"));
+        assertTrue(cause("cgo: C compiler \"gcc\" not found: exec: \"gcc\": executable file not found in %PATH%").contains("none was found"));
+        assertTrue(cause("General error during conversion: Unsupported class file major version 65").contains("too old for Java 21"));
+        assertTrue(cause("[ERROR] Fatal error compiling: error: release version 25 not supported").contains("version 25"));
         assertTrue(cause("Address already in use").contains("port"));
         assertNull(cause("something nobody has seen before"), "an unknown message is never guessed");
         assertNull(cause("KeyError: 'name'"), "a KeyError that has nothing to do with the environment is not a setting");
@@ -182,6 +205,24 @@ class AppStarterTest {
             // no Python here
         }
         assumeTrue(there, "Flask is not installed");
+    }
+
+    @Test
+    void aCommandThatEndsAtOnceIsExplainedAndRunOnlyOnce() throws Exception {
+        boolean windows = java.io.File.separatorChar == '\\';
+        Path app = Files.createDirectories(dir.resolve("quick"));
+        Files.writeString(app.resolve("go.mod"), "module quick\n");
+        Path script = Files.writeString(app.resolve(windows ? "run.cmd" : "run"), windows ? "@echo started>>runs.txt\r\n@exit /b 0\r\n" : "#!/bin/sh\necho started >> runs.txt\n");
+        script.toFile().setExecutable(true);
+        int port;
+        try (ServerSocket s = new ServerSocket(0)) {
+            port = s.getLocalPort();
+        }
+        try (PolyglotRepoService svc = new PolyglotRepoService(dir.resolve("devbuddy"))) {
+            AppStarter.Started s = AppStarter.start(svc, PolyglotAnalyzer.analyze(app), "./run", "http://127.0.0.1:" + port, "/", false, l -> { });
+            assertTrue(s.failure().startsWith(AppStarter.ENDED_AT_ONCE), s.failure());
+        }
+        assertEquals(1, Files.readAllLines(app.resolve("runs.txt")).size());
     }
 
     private AppStarter.Started start(String code, boolean countRows) throws Exception {

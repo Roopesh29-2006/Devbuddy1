@@ -10,6 +10,7 @@ import java.util.Map;
 import java.util.TreeSet;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** The proof's verdict, one test per result, computed in code. */
@@ -172,5 +173,21 @@ class ProofVerdictTest {
         ProofVerdict.Result r = decide(run("b", 957), run("a", 212), tests(FOUR), tests(after), SAME);
         assertEquals(ProofVerdict.Kind.BROKE_SOMETHING, r.kind());
         assertTrue(r.lines().get(1).startsWith("Slowest 5% at 10 users: 957 -> 212 ms"), r.lines().toString());
+    }
+
+    @Test
+    void theDatabaseCallsAreShownOnlyWhenBothWereCounted() {
+        Map<String, Object> was = level(25, 134, 0, "b-users-025");
+        Map<String, Object> now = level(25, 119, 0, "a-users-025");
+        assertFalse(callLine(was, now).contains("Database calls"));
+        was.put("dbCallsPerRequest", 13.0);
+        assertFalse(callLine(was, now).contains("Database calls"));
+        now.put("dbCallsPerRequest", 4.0);
+        assertTrue(callLine(was, now).contains("Database calls per request: 13 -> 4."));
+    }
+
+    private static String callLine(Map<String, Object> was, Map<String, Object> now) {
+        return String.join("\n", ProofVerdict.decide(new ProofVerdict.Input("branch fix/x", "GET /owners", 1000, List.of(was), List.of(now),
+                null, null, java.time.Duration.ZERO, null, null)).lines());
     }
 }

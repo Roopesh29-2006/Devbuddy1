@@ -90,6 +90,38 @@ class RealAddressesTest {
     }
 
     @Test
+    void listsOfAJsonAppGiveNamesToo() throws Exception {
+        site.put("/api/articles", "{\"articles\":[{\"slug\":\"delete\",\"id\":1},{\"slug\":\"../admin\"},{\"slug\":\"first-post\",\"author\":{\"username\":\"ann\"}}]}");
+        site.put("/api/articles/first-post", "{\"id\":1}");
+        site.put("/api/articles/first-post/comments", "[]");
+        site.put("/api/people/ann", "{}");
+        site.put("/api/orders", "[{\"id\":7}]");
+        site.put("/api/orders/7", "{}");
+        RealAddresses r = RealAddresses.find(base, pages("/api/articles", "/api/articles/:slug", "/api/articles/:slug/comments", "/api/people/:username",
+                "/api/orders", "/api/orders/{orderId}", "/api/tags/:slug", "DELETE /api/orders/{orderId}"));
+        assertEquals("/api/articles/first-post", r.of("/api/articles/:slug"));
+        assertEquals("/api/articles/first-post/comments", r.of("/api/articles/:slug/comments"));
+        assertEquals("/api/people/ann", r.of("/api/people/:username"));
+        assertEquals("/api/orders/7", r.of("/api/orders/{orderId}"));
+        assertNull(r.of("/api/tags/:slug"), "an article's name is not a tag's");
+        assertTrue(opened.stream().allMatch(o -> o.startsWith("GET ") && !o.contains("delete") && !o.contains("admin")), opened.toString());
+    }
+
+    @Test
+    void optionalPartsMayBeMissing() throws Exception {
+        site.put("/", "<a href='/topic/7'>t</a>");
+        site.put("/topic/7", "ok");
+        List<PolyglotEndpoint> all = pages("/", "/topic/:id/:slug?", "/topic/:id/posts/:post", "/tags/:tag?");
+        RealAddresses r = RealAddresses.find(base, all);
+        assertEquals("/topic/7", r.of("/topic/:id/:slug?"));
+        assertEquals("/tags", r.of("/tags/:tag?"));
+        assertNull(r.of("/topic/:id/posts/:post"));
+        assertEquals("/topic/:id/:slug?", TracedCheck.page(all, "GET", "/topic/7").path());
+        assertEquals("/topic/:id/:slug?", TracedCheck.page(all, "GET", "/topic/7/hello").path());
+        assertNull(TracedCheck.page(all, "GET", "/topic"));
+    }
+
+    @Test
     void aBrokenLinkIsNotTheLastWordAndJsonHasLinksToo() throws Exception {
         site.put("/", "<a href='/p/1'>gone</a><a href='/p/2'>here</a><a href='mailto:a@example.com'>m</a><a href='javascript:x()'>j</a><a href='http://['>bad</a>");
         site.put("/p/2", "ok");

@@ -270,6 +270,7 @@ public final class StepUpTool extends AgentTool {
             if (l.load().errors() > 0) m.put("errorsByClass", errorClasses(l.load().errorsByKind()));
             m.put("errorShare", Math.round(l.errorShare() * 10_000) / 10_000.0);
             m.put("rateLimited", l.load().rateLimited());
+            if (l.trace() != null && l.trace().tracedRequests() > 0) m.put("dbCallsPerRequest", Math.round(l.trace().dbCallsAvg() * 10) / 10.0);
             m.put("runId", r.runIds().get(i));
             if (r.runIds().get(i) == null) m.put("notOnTheMap", r.notMapped().get(i));
             levels.add(m);

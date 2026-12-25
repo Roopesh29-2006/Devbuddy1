@@ -63,6 +63,35 @@ class ConfigChatTest {
         assertTrue(e.getMessage().contains("devbuddy test"), e.getMessage());
     }
 
+    /** Both copies of a proof once ran the jar of the person's folder, so the fix itself never ran. */
+    @Test
+    void aCopyRunsItsOwnBuiltJar() throws Exception {
+        Files.createDirectories(dir.resolve("app/target"));
+        Files.writeString(dir.resolve("app/target/shop-1.0.jar"), "old");
+        String both = "target: {mode: local, appDir: app, port: 8085}\nready: {healthUrl: /health, timeoutSeconds: 90}\ntest: {command: 'run my tests', timeoutSeconds: 77}\n";
+        Files.writeString(dir.resolve("devbuddy.yml"), both + "start: {jar: 'target/*.jar', build: 'java -version', jfr: false}\n");
+        Files.writeString(dir.resolve("nobuild.yml"), both + "start: {jar: 'target/*.jar', jfr: false}\n");
+        Files.writeString(dir.resolve("command.yml"), both + "start: {command: 'run {jvmFlags}', jfr: false}\n");
+        AngioPaths paths = new AngioPaths(dir.resolve("data"));
+        Path copy = Files.createDirectories(dir.resolve("copy/target")).getParent();
+        ConfigChat.Expanded x = expand("devbuddy.yml", paths);
+        List<String> a = List.of(x.args());
+        assertEquals("run my tests", a.get(a.indexOf("--test-cmd") + 1));
+        assertEquals("77", a.get(a.indexOf("--test-timeout-s") + 1));
+        assertThrows(java.io.IOException.class, () -> ConfigChat.copyWords(x, paths).in(copy), "never the old jar");
+        Files.writeString(copy.resolve("target/shop-1.1.jar"), "new");
+        assertTrue(ConfigChat.copyWords(x, paths).in(copy).contains(copy.resolve("target/shop-1.1.jar").toAbsolutePath().toString()));
+        assertEquals("java", ConfigChat.traced(x, List.of("java.exe", "-jar", "a.jar")), "tracing: true is the default");
+        org.junit.jupiter.api.Assertions.assertNull(ConfigChat.traced(null, List.of("java.exe")));
+        ConfigChat.Expanded none = expand("nobuild.yml", paths);
+        assertTrue(assertThrows(java.io.IOException.class, () -> ConfigChat.copyWords(none, paths).in(copy)).getMessage().contains("start.build"));
+        org.junit.jupiter.api.Assertions.assertNull(ConfigChat.copyWords(expand("command.yml", paths), paths));
+    }
+
+    private ConfigChat.Expanded expand(String file, AngioPaths paths) throws Exception {
+        return ConfigChat.expand(new String[]{"chat", "--config", file, "--graph", "g.rl"}, dir, paths, k -> null, new PrintStream(new ByteArrayOutputStream()));
+    }
+
     @Test
     @SuppressWarnings("unchecked")
     void theModelRunsTheRateTestAfterTheYes() throws Exception {

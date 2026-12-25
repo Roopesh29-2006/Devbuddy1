@@ -206,7 +206,7 @@ public final class AnswerCheck {
     }
 
     public static Answers check(String baseUrl, String method, String path, byte[] body, Set<String> ignored) {
-        HttpClient http = HttpClient.newBuilder().connectTimeout(TIMEOUT).followRedirects(HttpClient.Redirect.NEVER).build();
+        HttpClient http = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).connectTimeout(TIMEOUT).followRedirects(HttpClient.Redirect.NEVER).build();
         TreeSet<String> statuses = new TreeSet<>();
         TreeSet<String> fields = new TreeSet<>();
         boolean json = true;

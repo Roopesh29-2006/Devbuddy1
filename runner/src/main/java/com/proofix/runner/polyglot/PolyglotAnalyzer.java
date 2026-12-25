@@ -113,7 +113,30 @@ public final class PolyglotAnalyzer {
         );
     }
 
-    private static PolyglotStack enrichStack(Path repoRoot, Stack s, List<ScannedFile> files, List<PolyglotEndpoint> endpoints) {
+    private static final Pattern NODE_START = Pattern.compile("^node\\s+(?:\\./)?([\\w./-]+\\.[cm]?js)\\b");
+
+    /**
+     * Some projects keep a template of their package.json in a folder ("install/") and a setup step puts the real one, which
+     * Git ignores, beside the code. The start script's file then exists only in the folder above: that is the app's folder.
+     */
+    static Stack nodeHome(Path repoRoot, Stack s) {
+        if (!"node".equals(s.kind()) || ".".equals(s.path())) return s;
+        try {
+            Path here = repoRoot.resolve(s.path());
+            JsonNode root = JSON.readTree(readTextSafe(here.resolve("package.json")));
+            Matcher m = NODE_START.matcher(root == null ? "" : root.path("scripts").path("start").asText("").strip());
+            if (!m.find() || m.group(1).contains("..") || Files.isRegularFile(here.resolve(m.group(1)))) return s;
+            Path above = here.getParent();
+            if (above == null || !above.startsWith(repoRoot) || !Files.isRegularFile(above.resolve("package.json")) || !Files.isRegularFile(above.resolve(m.group(1)))) return s;
+            String path = above.equals(repoRoot) ? "." : repoRoot.relativize(above).toString().replace('\\', '/');
+            return new Stack(Stack.id(s.kind(), path), s.kind(), path, s.role(), s.parent(), s.members(), s.evidence());
+        } catch (IOException e) {
+            return s;
+        }
+    }
+
+    private static PolyglotStack enrichStack(Path repoRoot, Stack found, List<ScannedFile> files, List<PolyglotEndpoint> endpoints) {
+        Stack s = nodeHome(repoRoot, found);
         Path stackDir = ".".equals(s.path()) ? repoRoot : repoRoot.resolve(s.path());
         List<String> evidence = new ArrayList<>();
         if (s.evidence() != null && s.evidence().confirmReason() != null) {
@@ -321,7 +344,7 @@ public final class PolyglotAnalyzer {
         List<String> installCmd = List.of(npm, "install");
         String healthPath = pickHealthPath("/", endpoints);
         return new PolyglotStack(language, framework, "Node.js", s.path(), s.role(), port, healthPath,
-                installCmd, startCmd, startDisplay, evidence, DatabaseUse.node(pkgText, prismaSchema(stackDir)), testCmd);
+                installCmd, startCmd, startDisplay, evidence, DatabaseUse.node(pkgText, prismaSchema(stackDir, pkgText)), testCmd);
     }
 
     private static PolyglotStack analyzeGo(Path stackDir, Stack s, List<ScannedFile> files, List<PolyglotEndpoint> endpoints, List<String> evidence) {
@@ -580,7 +603,19 @@ public final class PolyglotAnalyzer {
                 : display(List.of(pyBin, "-m", "pytest"));
     }
 
-    private static String prismaSchema(Path stackDir) {
+    /** Prisma's file: the one package.json names (only inside the app's folder), else the usual places. */
+    static String prismaSchema(Path stackDir, String packageJson) {
+        try {
+            JsonNode root = JSON.readTree(packageJson);
+            String named = root == null ? "" : root.path("prisma").path("schema").asText("");
+            if (!named.isBlank()) {
+                Path top = stackDir.toRealPath();
+                Path at = top.resolve(named).normalize();
+                if (at.toString().endsWith(".prisma") && at.startsWith(top) && Files.isRegularFile(at) && at.toRealPath().startsWith(top)) return readTextSafe(at);
+            }
+        } catch (IOException | java.nio.file.InvalidPathException e) {
+            // the usual places
+        }
         String text = readTextSafe(stackDir.resolve("prisma/schema.prisma"));
         return text.isEmpty() ? readTextSafe(stackDir.resolve("schema.prisma")) : text;
     }

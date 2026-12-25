@@ -7,7 +7,9 @@ import com.proofix.agent.polyglot.GitCloneService;
 import com.proofix.agent.polyglot.InsideLook;
 import com.proofix.agent.polyglot.LoginGate;
 import com.proofix.agent.polyglot.PolyglotRepoService;
+import com.proofix.agent.polyglot.Moved;
 import com.proofix.agent.polyglot.RealAddresses;
+import com.proofix.agent.polyglot.WaitingLine;
 import com.proofix.agent.polyglot.PoolSetting;
 import com.proofix.agent.polyglot.PoolTest;
 import com.proofix.agent.polyglot.RepoProof;
@@ -129,7 +131,6 @@ public final class UiWorkbench implements AutoCloseable {
         emitProgress("Analyzing stack, runtime, and endpoints in " + handle.name() + "...");
         RepoAnalysis analysis = repoService.analyzeRepo(handle.localPath());
         currentAnalysis = analysis;
-        startFailed = false;
         inside = null;
         confirmedTestCommand = "";
         lastProofEvent = null;
@@ -151,10 +152,11 @@ public final class UiWorkbench implements AutoCloseable {
         return res;
     }
 
-    /** Java repos keep their own flow; the start, page-list and login rules below are for every other language. */
-    /** The last start or attach in this repo didn't work: whatever answers at its address isn't the app. */
-    private volatile boolean startFailed;
+    private boolean opened() {
+        return currentAnalysis != null;
+    }
 
+    /** "Test a fix" of an opened repo; Java apps are proved in the chat. */
     private boolean notJava() {
         RepoAnalysis a = currentAnalysis;
         return a != null && !"java".equals(a.primaryLanguage());
@@ -168,8 +170,8 @@ public final class UiWorkbench implements AutoCloseable {
                                              String testCommand, boolean countRows) {
         if (proving) return Map.of("ok", false, "why", PROVING);
         RepoAnalysis before = currentAnalysis;
-        if (attachOnly || !notJava()) {
-            inside = attachOnly && notJava() ? InsideLook.off("DevBuddy didn't start this app, so it can't look inside its requests") : null;
+        if (attachOnly || !opened()) {
+            inside = attachOnly && opened() ? InsideLook.off("DevBuddy didn't start this app, so it can't look inside its requests") : null;
             return startOrAttach(attachOnly, command, baseUrl, healthPath);
         }
         if (!starting.compareAndSet(false, true)) {
@@ -189,7 +191,7 @@ public final class UiWorkbench implements AutoCloseable {
         AppStarter.Started s = AppStarter.start(repoService, before, command,
                 baseUrl == null || baseUrl.isBlank() ? before.suggestedBaseUrl() : baseUrl.strip(),
                 healthPath == null || healthPath.isBlank() ? before.healthPath() : healthPath.strip(),
-                countRows, line -> emitProgress("app: " + line), approver);
+                countRows, appLines(), approver);
         currentAnalysis = s.analysis();
         inside = s.failure() != null ? null : s.notTraced() != null ? InsideLook.off(s.notTraced())
                 : InsideLook.on(repoService.paths(), s.analysis(), s.checkBegins());
@@ -350,9 +352,8 @@ public final class UiWorkbench implements AutoCloseable {
             } else {
                 throw new IllegalArgumentException("Clone/scan a repo or enter a start command first.");
             }
-            app = repoService.startApp(req, line -> emitProgress("app: " + line));
+            app = repoService.startApp(req, appLines());
         }
-        startFailed = !app.ready();
         if (events != null) {
             events.emit("repo_app", Map.of("app", app));
             events.emit("notice", Map.of("text", app.message()));
@@ -467,7 +468,7 @@ public final class UiWorkbench implements AutoCloseable {
      * person's may answer at the same address. Null when it may be tested.
      */
     private String notConnected(JsonNode body) {
-        if (currentAnalysis == null || !notJava() && !startFailed) return null;
+        if (!opened()) return null;
         String url = address(body);
         PolyglotRepoService.RunningApp app = repoService.activeApp().orElse(null);
         if (app == null) {
@@ -579,10 +580,10 @@ public final class UiWorkbench implements AutoCloseable {
                                   List<Integer> levels, WritePages writePages, boolean fromChat) {
         telemetry.resetLoadTest("ALL (" + endpoints.size() + " endpoints)");
         List<Map<String, Object>> rows = new ArrayList<>();
-        boolean loginRules = notJava();
+        boolean loginRules = opened();
         try {
             Power.Source before = Power.now();
-            HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3))
+            HttpClient client = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).connectTimeout(Duration.ofSeconds(3))
                     .followRedirects(HttpClient.Redirect.NEVER).proxy(HttpClient.Builder.NO_PROXY).build();
             int total = endpoints.size();
             RealAddresses real = loginRules ? realAddresses(baseUrl, endpoints) : RealAddresses.NONE;
@@ -798,7 +799,7 @@ public final class UiWorkbench implements AutoCloseable {
             RealAddresses real = RealAddresses.find(baseUrl, endpoints);
             if (real.needed() > 0 && events != null) {
                 events.emit("notice", Map.of("text", "Found real addresses for " + real.found() + " of " + real.needed()
-                        + " pages that need a name or a number, from the links on your app's pages."));
+                        + " pages that need a name or a number, from your app's own pages."));
             }
             return real;
         } catch (AngioException | RuntimeException e) {
@@ -1087,11 +1088,19 @@ public final class UiWorkbench implements AutoCloseable {
         events.emit("flow", flow);
     }
 
-    private void runCheckAsync(PolyglotRepoService.QuickCheckRequest req, String pageLabel, int targetMs, boolean fromChat) {
-        if (notJava() && "GET".equals(req.method()) && LoginGate.asksForLogin(req.baseUrl(), req.path())) {
+    private void runCheckAsync(PolyglotRepoService.QuickCheckRequest asked, String pageLabel, int targetMs, boolean fromChat) {
+        boolean reading = opened() && "GET".equals(asked.method());
+        String not = reading && LoginGate.asksForLogin(asked.baseUrl(), asked.path()) ? LoginGate.ONE : null;
+        Moved.To to = reading && not == null ? Moved.follow(asked.baseUrl(), asked.path()) : new Moved.To(null, not);
+        PolyglotRepoService.QuickCheckRequest req = to.path() == null ? asked
+                : new PolyglotRepoService.QuickCheckRequest(asked.baseUrl(), asked.method(), to.path(), asked.body(), asked.levels(), asked.secondsPerLevel());
+        if (to.path() != null && events != null) {
+            events.emit("notice", Map.of("text", pageLabel + " sends visitors to " + to.path() + ", so DevBuddy tests that address."));
+        }
+        if (to.why() != null) {
             if (events != null) {
-                events.emit("quick_check_done", Map.of("page", pageLabel, "error", LoginGate.ONE));
-                events.emit(fromChat ? "agent" : "notice", Map.of("text", pageLabel + ": " + LoginGate.ONE + " No load was sent."));
+                events.emit("quick_check_done", Map.of("page", pageLabel, "error", to.why()));
+                events.emit(fromChat ? "agent" : "notice", Map.of("text", pageLabel + ": " + to.why() + " No load was sent."));
                 if (fromChat) events.emit("busy", Map.of("busy", false, "text", ""));
             }
             checkRunning.set(false);
@@ -1106,8 +1115,8 @@ public final class UiWorkbench implements AutoCloseable {
             events.emit("progress", Map.of("tag", "stepup", "state", "warmup", "page", pageLabel, "users", req.levels().get(0)));
         }
         try {
-            InsideLook look = notJava() ? inside : null;
-            PolyglotRepoService.LevelRun levelRun = look == null ? new LoadGenerator()::run : look.open(req.method(), req.path());
+            InsideLook look = opened() ? inside : null;
+            PolyglotRepoService.LevelRun levelRun = look == null ? new LoadGenerator()::run : look.open(req.method(), req.path(), req.baseUrl());
             Power.Source before = Power.now();
             PolyglotRepoService.QuickCheckResult measured = repoService.runQuickCheck(req, prog -> {
                 double errPct = prog.requests() > 0 ? (prog.errors() * 100.0) / prog.requests() : 0.0;
@@ -1132,7 +1141,8 @@ public final class UiWorkbench implements AutoCloseable {
             }, levelRun);
             String power = measured.levels().isEmpty() ? null : Power.note(before, Power.now());
             InsideLook.Seen seen = look == null || measured.levels().isEmpty() ? InsideLook.NOTHING : look.seen();
-            PolyglotRepoService.QuickCheckResult result = measured.labelled(targetMs, seen.problem());
+            PolyglotRepoService.QuickCheckResult result = WaitingLine.judge(measured, targetMs, look != null && look.dbCalls() != null, seen.problem())
+                    .labelled(targetMs, seen.problem());
 
             latestCheck = result;
             cardFromProof = false;
@@ -1279,6 +1289,24 @@ public final class UiWorkbench implements AutoCloseable {
 
     public List<Map<String, Object>> knobsCatalog() {
         return ExperimentKnobs.catalogJson();
+    }
+
+    /** At most this many lines of one start are shown at once; then one per second. The app's log file has them all. */
+    static final int APP_LINES = 300;
+
+    /** Shows what a started app prints. An app that prints several lines per request must not flood the page. */
+    java.util.function.Consumer<String> appLines() {
+        int[] shown = {0};
+        long[] last = {0};
+        return line -> {
+            synchronized (shown) {
+                long now = System.nanoTime();
+                if (shown[0] >= APP_LINES && now - last[0] < 1_000_000_000L) return;
+                shown[0]++;
+                last[0] = now;
+            }
+            emitProgress("app: " + line);
+        };
     }
 
     private void emitProgress(String msg) {
