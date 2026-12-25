@@ -51,8 +51,8 @@ class StepUpTest {
 
     @Test
     void exactlyTwiceIsNotABreakingPoint() {
-        assertNull(StepUp.breakingPoint(List.of(ok(10, 60, 80), ok(25, 90, 160))));
-        assertEquals(25, StepUp.breakingPoint(List.of(ok(10, 60, 80), ok(25, 90, 161))).users());
+        assertNull(StepUp.breakingPoint(List.of(ok(10, 80, 100), ok(25, 90, 200))));
+        assertEquals(25, StepUp.breakingPoint(List.of(ok(10, 80, 100), ok(25, 90, 201))).users());
     }
 
     @Test
@@ -69,7 +69,7 @@ class StepUpTest {
     void aFastPageStillBreaksOnErrorsOrWhenItKeepsGettingSlower() {
         assertEquals("errors reached 5% of requests", StepUp.breakingPoint(
                 List.of(ok(10, 10, 16), level(25, 1000, 50, 20, 38, false, 20, 53))).reason());
-        List<StepUp.Level> ls = List.of(ok(10, 10, 16), ok(25, 20, 38), ok(50, 50, 90));
+        List<StepUp.Level> ls = List.of(ok(10, 10, 16), ok(25, 20, 38), ok(50, 50, 130));
         assertEquals(50, StepUp.breakingPoint(ls).users());
         assertNull(StepUp.gotSlower(ls), "the breaking point says it already");
     }

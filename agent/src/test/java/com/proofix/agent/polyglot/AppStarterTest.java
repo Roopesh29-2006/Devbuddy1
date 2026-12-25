@@ -114,6 +114,14 @@ class AppStarterTest {
 
     @Test
     void theAppIsTakenFromTheConfirmedCommand() {
+        SafeStart.FlaskApp named = SafeStart.flaskApp(List.of("python", "-m", "flask", "--app", "shop:web", "run", "--port", "4000"));
+        assertEquals(List.of("python", "-m", "flask", "run", "--port", "4000"), named.words(), "Flask before 2.2 has no --app");
+        assertEquals(java.util.Map.of("FLASK_APP", "shop:web"), named.env());
+        assertEquals(java.util.Map.of("FLASK_APP", "shop"), SafeStart.flaskApp(List.of("flask", "--app=shop", "run")).env());
+        assertEquals(java.util.Map.of(), SafeStart.flaskApp(List.of("python", "srv.py", "--app", "x", "run")).env(), "not Flask's own command");
+        assertEquals("flask", SafeStart.framework(List.of("python", "-m", "flask", "run"), "django"), "the command says more than the code");
+        assertEquals("django", SafeStart.framework(List.of("python", "manage.py", "runserver"), "flask"));
+        assertEquals("flask", SafeStart.framework(List.of("python", "manage.py", "serve"), "flask"));
         assertEquals("web:site", PageLister.flaskTarget(List.of("python", "-m", "flask", "--app", "web:site", "run")));
         assertEquals("web", PageLister.flaskTarget(List.of("flask", "--app=web", "run")));
         assertEquals("srv.py", PageLister.flaskTarget(List.of("python", "srv.py")));

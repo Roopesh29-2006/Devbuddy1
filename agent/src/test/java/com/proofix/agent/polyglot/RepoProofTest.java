@@ -204,6 +204,24 @@ class RepoProofTest {
         assertEquals(ProofVerdict.Kind.BROKE_SOMETHING, RepoProof.careful(verdict(ProofVerdict.Kind.BROKE_SOMETHING), List.of(9.0), List.of(1.0), false).kind());
     }
 
+    /** Found on CTFd: a fix with 4 calls instead of 53 took 106 ms, then 357 ms while the laptop was busy. */
+    @Test
+    void doubtfulRunsAreMeasuredAgain() {
+        assertTrue(RepoProof.doubt(List.of(230.0, 229.0), List.of(106.0, 357.0)));
+        assertTrue(RepoProof.doubt(List.of(456.0, 1143.0), List.of(376.0, 439.0)), "the old code disagrees with itself");
+        assertFalse(RepoProof.doubt(List.of(230.0, 229.0), List.of(106.0, 110.0)), "clearly faster");
+        assertFalse(RepoProof.doubt(List.of(367.0, 390.0), List.of(357.0, 386.0)), "clearly no change");
+        assertTrue(RepoProof.doubt(List.of(400.0, 412.0), List.of(980.0, 1000.0)), "a comment-only change, called WORSE: its runs follow each other");
+        assertEquals(ProofVerdict.Kind.NO_REAL_CHANGE, RepoProof.careful(verdict(ProofVerdict.Kind.WORSE), List.of(400.0, 412.0), List.of(980.0, 405.0), true).kind(), "after the third run");
+    }
+
+    @Test
+    void longListsOfLengthsAreShort() {
+        AnswerCheck.Answers many = new AnswerCheck.Answers(new java.util.TreeSet<>(List.of("200")), new java.util.TreeSet<>(), true, 0, java.util.Map.of(), java.util.Map.of("data[].fields", java.util.Collections.nCopies(50, 0).toString()), new java.util.TreeSet<>());
+        AnswerCheck.Answers few = new AnswerCheck.Answers(new java.util.TreeSet<>(List.of("200")), new java.util.TreeSet<>(), true, 0, java.util.Map.of(), java.util.Map.of("data[].fields", java.util.Collections.nCopies(10, 0).toString()), new java.util.TreeSet<>());
+        assertEquals("changed: row count changed: data[].fields [50 times 0] -> [10 times 0]", AnswerCheck.compare(many, few).line());
+    }
+
     private static ProofVerdict.Result verdict(ProofVerdict.Kind k) {
         return new ProofVerdict.Result(k, 10, 400.0, 100.0, null, null, List.of(), "Proof - branch x: " + k.label, List.of("a", "b"));
     }

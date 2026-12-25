@@ -111,7 +111,7 @@ public final class StepUp {
             }
             List<String> why = new ArrayList<>();
             long p95 = l.load().latency().p95Nanos();
-            if (i > base && Slowdown.breaks(baseP95, p95)) {
+            if (i > base && Slowdown.breaks(baseP95, p95, Slowdown.USERS_MIN_RISE_MS)) {
                 why.add("slowest 5% went from " + PlainSummary.time(baseP95) + " to " + PlainSummary.time(p95));
             }
             if (l.errorShare() >= ERROR_SHARE) {
@@ -135,7 +135,7 @@ public final class StepUp {
             long p95 = l.load().latency().p95Nanos();
             if (base < 0) {
                 base = p95;
-            } else if (Slowdown.onlySlower(base, p95) && (worst == null || p95 > worst.load().latency().p95Nanos())) {
+            } else if (Slowdown.onlySlower(base, p95, Slowdown.USERS_MIN_RISE_MS) && (worst == null || p95 > worst.load().latency().p95Nanos())) {
                 worst = l;
             }
         }

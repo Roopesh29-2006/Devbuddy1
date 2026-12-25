@@ -73,7 +73,7 @@ public final class RepoProof {
                     .append("compare the answers of ").append(String.join(", ", addresses)).append(", and run the same load test (")
                     .append(String.join(", ", levels.stream().map(String::valueOf).toList()))
                     .append(levels.equals(List.of(1)) ? " user, " : " users, ").append(seconds)
-                    .append(" s each) twice on each copy: about ").append(Approver.roughly(estimate)).append(" plus tests and app starts.");
+                    .append(" s each) twice on each copy: about ").append(Approver.roughly(estimate)).append(" plus tests and app starts, and half as long again when the first runs leave a doubt.");
             if (!files.isEmpty()) {
                 s.append(" These local files are not in git, so DevBuddy copies them into the two copies and deletes those copies afterwards: ")
                         .append(String.join(", ", files)).append('.');
@@ -270,11 +270,14 @@ public final class RepoProof {
         String afterProblem = null;
         boolean broke = false;
         List<Set<String>> clocks = addresses.stream().map(a -> Set.<String>of()).toList(); // lines that show the time now
-        for (boolean fix : new boolean[] {false, true, true, false}) {
+        List<Boolean> order = new ArrayList<>(List.of(false, true, true, false));
+        for (int i = 0; i < order.size(); i++) {
+            boolean fix = order.get(i);
             if (fix && broke) continue; // its answers are wrong already: no more load
             String name = fix ? what : "your current code";
             Path copy = fix ? copies.after() : copies.before();
-            say.accept("Proof: starting " + name + " (run " + ((fix ? after : before).size() + 1) + " of 2)...");
+            int run = (fix ? after : before).size() + 1;
+            say.accept("Proof: starting " + name + " (run " + run + (run > 2 ? ", extra" : " of 2") + ")...");
             RepoAnalysis there = in(app, copy, appDir, start);
             AppStarter.Started s = AppStarter.start(service, there, line(there.startCommand()), q.baseUrl(), q.healthPath(), false, x -> { }, approver,
                     linked.roots().isEmpty() ? Map.of() : Map.of("PYTHONPATH", linked.first(copy)));
@@ -303,6 +306,10 @@ public final class RepoProof {
             }
             if (fix && !same) broke = true;
             if (fix || !broke) (fix ? after : before).add(side);
+            if (i == 3 && !broke && doubtful(before, after)) {
+                say.accept("Proof: the times leave a doubt (another program may have slowed some runs), so DevBuddy measures each version once more.");
+                order.addAll(List.of(true, false));
+            }
         }
 
         if (!after.isEmpty() && before.stream().anyMatch(Side::traced) != after.stream().allMatch(Side::traced)) {
@@ -313,18 +320,25 @@ public final class RepoProof {
             answers = answersDiff(addresses, without(before.get(0).answers(), clocks), a.answers());
             if (!answers.same()) break;
         }
-        List<Map<String, Object>> bl = levels(before);
-        List<Map<String, Object>> al = levels(after);
+        List<Side> usedBefore = withoutSlowest(before);
+        List<Side> usedAfter = withoutSlowest(after);
+        List<Map<String, Object>> bl = levels(usedBefore);
+        List<Map<String, Object>> al = levels(usedAfter);
         ProofVerdict.Result v = ProofVerdict.decide(new ProofVerdict.Input(what, q.method() + " " + addresses.get(0), q.targetP95Ms(), bl, al, tb, ta,
                 TEST_LIMIT, answers, afterProblem));
         boolean compared = !after.isEmpty() && before.get(0).answers().stream().allMatch(AnswerCheck.Answers::comparable);
-        if (v.users() != null) v = careful(v, p95s(before, v.users()), p95s(after, v.users()), compared);
+        if (v.users() != null) v = careful(v, p95s(usedBefore, v.users()), p95s(usedAfter, v.users()), compared);
 
         out.putAll(v.toJson());
         List<String> lines = new ArrayList<>();
         for (String l : v.lines()) {
             if (l.startsWith("Runs: before none, after none")) continue;
             lines.add(l.equals("Tests not run: no --test-cmd") ? "Tests not run: there is no test command." : l);
+        }
+        if (v.users() != null && before.size() > 2 && after.size() > 2) {
+            lines.add("Measured 3 times each, because the first two runs left a doubt: before " + ms(p95s(before, v.users())) + "; after "
+                    + ms(p95s(after, v.users())) + "." + (usedBefore.size() < before.size() || usedAfter.size() < after.size()
+                    ? " The slowest run of a version without errors is left out." : ""));
         }
         int times = clocks.stream().mapToInt(Set::size).sum();
         if (times > 0) lines.add("Not compared: " + times + (times == 1 ? " line that shows" : " lines that show") + " the current time (it changed for your current code too).");
@@ -347,6 +361,42 @@ public final class RepoProof {
         if (answers != null) out.put("answersDiff", answers.toJson());
         out.put("baselineHash", before.get(0).answers().get(0).baselineHash());
         evidence(out, q, id);
+    }
+
+    private static boolean doubtful(List<Side> before, List<Side> after) {
+        int users = before.get(0).levels().stream().mapToInt(PolyglotRepoService.LevelSummary::users).max().orElse(0);
+        List<Double> b = p95s(before, users);
+        List<Double> a = p95s(after, users);
+        return b.size() == 2 && a.size() == 2 && doubt(b, a);
+    }
+
+    /**
+     * One pair of runs says the fix is faster, and another pair says it isn't; or a run says it is slower. The fix's two
+     * runs follow each other, so one busy minute can slow both: "slower" is never believed the first time.
+     */
+    static boolean doubt(List<Double> before, List<Double> after) {
+        double bLow = java.util.Collections.min(before);
+        double bHigh = java.util.Collections.max(before);
+        double aLow = java.util.Collections.min(after);
+        double aHigh = java.util.Collections.max(after);
+        double less = 1 - Thresholds.FIX_MIN_IMPROVEMENT;
+        double more = 1 + Thresholds.FIX_MIN_IMPROVEMENT;
+        return aLow <= bHigh * less && aHigh > bLow * less || aHigh >= bLow * more;
+    }
+
+    /**
+     * Of three runs, the two fastest: other programs can only make a run slower, and both versions are treated alike.
+     * A run with errors is never left out.
+     */
+    private static List<Side> withoutSlowest(List<Side> sides) {
+        if (sides.size() < 3) return sides;
+        Side slowest = sides.stream().max(java.util.Comparator.comparingDouble(RepoProof::slowestP95)).orElseThrow();
+        if (slowest.levels().stream().anyMatch(l -> l.errors() > 0)) return sides;
+        return sides.stream().filter(s -> s != slowest).toList();
+    }
+
+    private static double slowestP95(Side s) {
+        return s.levels().isEmpty() ? Double.MAX_VALUE : s.levels().get(s.levels().size() - 1).p95Ms();
     }
 
     /** {@code load} false: the answers only. Answers first, then a short warm-up that isn't counted, then the load. */
@@ -407,7 +457,8 @@ public final class RepoProof {
     }
 
     private static String ms(List<Double> runs) {
-        return String.join(" and ", runs.stream().map(r -> Math.round(r) + " ms").toList());
+        List<String> all = runs.stream().map(r -> Math.round(r) + " ms").toList();
+        return all.size() < 3 ? String.join(" and ", all) : String.join(", ", all.subList(0, all.size() - 1)) + " and " + all.get(all.size() - 1);
     }
 
     private static List<Double> p95s(List<Side> sides, int users) {

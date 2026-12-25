@@ -429,7 +429,7 @@ public final class AnswerCheck {
         List<String> rows = new ArrayList<>();
         for (Map.Entry<String, String> e : before.lengths().entrySet()) {
             String a = after.lengths().get(e.getKey());
-            if (a != null && !a.equals(e.getValue())) rows.add(e.getKey() + " " + e.getValue() + " -> " + a);
+            if (a != null && !a.equals(e.getValue())) rows.add(e.getKey() + " " + brief(e.getValue()) + " -> " + brief(a));
         }
         List<String> order = new ArrayList<>();
         List<String> vals = new ArrayList<>();
@@ -463,6 +463,14 @@ public final class AnswerCheck {
             if (path.startsWith(arr + "[]")) return true;
         }
         return false;
+    }
+
+    /** "[0, 0, 0, ...]" of a long list as "[50 times 0]" or its first lengths. */
+    static String brief(String lengths) {
+        String[] n = lengths.replaceAll("[\\[\\]]", "").split(", ");
+        if (n.length <= MAX_NAMES_SHOWN) return lengths;
+        if (Set.of(n[0]).containsAll(List.of(n))) return "[" + n.length + " times " + n[0] + "]";
+        return "[" + String.join(", ", List.of(n).subList(0, MAX_NAMES_SHOWN)) + " and " + (n.length - MAX_NAMES_SHOWN) + " more]";
     }
 
     private static String shown(List<String> names) {
