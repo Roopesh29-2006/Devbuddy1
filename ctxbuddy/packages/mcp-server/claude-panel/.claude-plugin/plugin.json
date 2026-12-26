@@ -1,0 +1,6 @@
+{
+  "name": "ctx-panel",
+  "version": "0.2.0",
+  "description": "A card above the message box: tokens used, saved by CTXbuddy and left, your limits, and which code Claude got and why",
+  "types": "./types/index.d.ts"
+}

@@ -2,7 +2,7 @@
 
 **AST-Driven Context Compiler & Confidence-Gated Adaptive LLM Router for AI Coding Agents**
 
-AI coding agents burn most of their token budget reading entire files and sending trivial edits to expensive frontier models. **CTX//COMPILE** replaces naive whole-file reads with a real-time **Tree-sitter AST + Git Co-Change + Personalized PageRank** context compiler, pairs it with a **Complexity-Aware Adaptive Router**, and verifies fast-model code output with a **Tree-sitter Syntax Gate** that automatically escalates to a frontier model if any AST syntax error is detected.
+AI coding agents burn most of their token budget reading entire files and sending trivial edits to expensive frontier models. **CTX//COMPILE** replaces naive whole-file reads with a real-time context compiler that [picks functions](#how-the-code-is-chosen) by the words of the request, the call graph and the git history, pairs it with a **Complexity-Aware Adaptive Router**, and verifies fast-model code output with a **Tree-sitter Syntax Gate** that automatically escalates to a frontier model if any AST syntax error is detected.
 
 ---
 
@@ -14,7 +14,7 @@ flowchart LR
     Repo --> Git["Git Co-Change Miner"]
     AST --> Graph["Symbol Dependency Graph (calls, imports, types, co-change)"]
     Git --> Graph
-    Task["Coding Task + Token Budget"] --> PPR["Personalized PageRank"]
+    Task["Coding Task + Token Budget"] --> PPR["Ranking: words, file, call links, git history"]
     Graph --> PPR
     PPR --> Packer["3-Tier Context Packer (T1 Full Body -> T2 Signature -> T3 Type Stub)"]
     Packer --> Router["Complexity Pre-Router (< 0.55 Fast | >= 0.55 Frontier)"]
@@ -31,19 +31,21 @@ flowchart LR
 
 ## Verified Benchmark Results
 
-Reproducible via `npm run benchmark` (`node benchmarks/run.mjs`) across **10 realistic coding tasks** spanning both a 12-file polyglot TypeScript/Python microservice fixture (`benchmarks/fixtures`, 10,046 tokens) and the live `COMPILER_FOR_AI` monorepo (`packages/`, 49,966 tokens). Full breakdown in [benchmarks/REPORT.md](benchmarks/REPORT.md).
+Reproducible via `npm run benchmark` (`node benchmarks/run.mjs`) across **10 realistic coding tasks** spanning both a 12-file polyglot TypeScript/Python microservice fixture (`benchmarks/fixtures`, 10,046 tokens) and the live `COMPILER_FOR_AI` monorepo (`packages/`, 247,741 tokens). Full breakdown in [benchmarks/REPORT.md](benchmarks/REPORT.md).
 
-Measured next to rtk and ccusage, including where they do better: [benchmarks/COMPARISON.md](benchmarks/COMPARISON.md).
+Measured next to rtk, ccusage and the same agent without CTXbuddy, including where they do better: [benchmarks/COMPARISON.md](benchmarks/COMPARISON.md). In three real tasks the agent solved the same with 8% fewer tokens, so do not expect the savings of the table below for a whole chat.
 
 Pricing model: Frontier = **$2.50 / 1M input tokens** (Baselines A & B, and compiled tasks with `complexity >= 0.55`); Fast = **$0.15 / 1M input tokens** (compiled tasks with `complexity < 0.55`).
 
 | Strategy / Budget | Avg Tokens | Token Red. vs Naive (A) | Token Red. vs Full (B) | Core Symbol Recall | Avg Latency | Fast / Frontier | $/1K Turns (+ Router) | Cost Red. vs A | Cost Red. vs B |
 | --- | ---: | ---: | ---: | ---: | ---: | :---: | ---: | ---: | ---: |
-| Baseline B — Full Repo Dump | 18,030 | — | 0.0% | 100.0% | — | 0 / 10 | $45.07 | — | 0.0% |
-| Baseline A — Naive Full-File Agent | 9,125 | 0.0% | 49.4% | 100.0% | — | 0 / 10 | $22.81 | 0.0% | 49.4% |
-| **Compiler @ 1,500 tok + Router** | **1,402** | **84.6%** | **92.2%** | **88.6%** (31/35) | 21.29 ms | 7 / 3 | **$1.20** | **94.7%** | **97.3%** |
-| **Compiler @ 2,500 tok + Router** | **1,851** | **79.7%** | **89.7%** | **97.1%** (34/35) | 18.57 ms | 5 / 5 | **$2.89** | **87.3%** | **93.6%** |
-| **Compiler @ 4,000 tok + Router** | **2,258** | **75.3%** | **87.5%** | **100.0%** (35/35) | 16.75 ms | 5 / 5 | **$3.90** | **82.9%** | **91.3%** |
+| Baseline B — Full Repo Dump | 57,585 | — | 0.0% | 100.0% | — | 0 / 10 | $143.96 | — | 0.0% |
+| Baseline A — Naive Full-File Agent | 11,171 | 0.0% | 80.6% | 100.0% | — | 0 / 10 | $27.93 | 0.0% | 80.6% |
+| **Compiler @ 1,500 tok + Router** | **1,179** | **89.4%** | **98.0%** | **100.0%** (35/35) | 17.52 ms | 7 / 3 | **$1.18** | **95.8%** | **99.2%** |
+| **Compiler @ 2,500 tok + Router** | **1,614** | **85.6%** | **97.2%** | **100.0%** (35/35) | 14.10 ms | 5 / 5 | **$2.97** | **89.4%** | **97.9%** |
+| **Compiler @ 4,000 tok + Router** | **2,081** | **81.4%** | **96.4%** | **100.0%** (35/35) | 13.52 ms | 5 / 5 | **$4.14** | **85.2%** | **97.1%** |
+
+This table is from before the [current way of choosing code](#how-the-code-is-chosen). Run again on 2026-12-24 with it, the ten tasks got 35 of 35 needed symbols at every budget; one task was changed, because it named a function that no longer exists.
 
 ---
 
@@ -102,7 +104,7 @@ node packages/mcp-server/dist/cli.js doctor <project folder>     # checks everyt
 node packages/mcp-server/dist/cli.js dashboard <project folder>  # tokens, cost and performance of that project
 ```
 
-`setup` writes only inside that project: `.mcp.json`, a rule block in `CLAUDE.md`, four subagents in `.claude/agents/`, hooks and a [status line](#status-line) in `.claude/settings.local.json` (leave them out with `--no-hooks` and `--no-statusline`), and `devbuddy.yml` for the performance tools if there is none.
+`setup` writes only inside that project: `.mcp.json`, a rule block in `CLAUDE.md`, four subagents in `.claude/agents/`, a [panel](#panel-inside-claude) in `.claude/skills/ctx-panel/`, hooks and a [status line](#status-line) in `.claude/settings.local.json` (leave them out with `--no-panel`, `--no-hooks` and `--no-statusline`), and `devbuddy.yml` for the performance tools if there is none.
 
 | When | What happens |
 |---|---|
@@ -120,15 +122,44 @@ Model and effort per step (`packages/compiler/src/stepRouter.ts`):
 | Rung | Subagent | Model | Effort | Starts here |
 |---|---|---|---|---|
 | 1 | `ctx-scout` | haiku | low | reading, searching |
-| 2 | `ctx-builder` | sonnet | medium | ordinary edits |
-| 3 | `ctx-builder-high` | sonnet | high | finding causes, wide edits |
+| 2 | `ctx-builder` | the chat's own | the chat's own | ordinary edits |
+| 3 | `ctx-builder-high` | the chat's own | high | finding causes, wide edits |
 | 4 | `ctx-expert` | opus | high | plans |
 
-An MCP server or hook cannot change the model of the chat you are in; the switch happens when Claude gives a step to one of these subagents. The proxy below switches the model itself, and sends `reasoning_effort` to Gemini 2.5 and later.
+An MCP server or hook cannot change the model of the chat you are in; the switch happens when Claude gives a step to one of these subagents. Only searching goes to a smaller model; code is written by the model you chose for the chat. The proxy below switches the model itself, and sends `reasoning_effort` to Gemini 2.5 and later.
 
 The test hook changes `npm test` into `ctx-compile run -- npm test`, so Claude Code may ask for permission once more. `run` accepts only plain test, build, lint and type-check commands, `gh pr checks`, and the commands of your own filters that have `wrap`. Allowing `ctx-compile run` in Claude Code's permissions allows all of these.
 
 `node packages/mcp-server/dist/cli.js report --repo <project folder>` shows tokens saved on command output, outputs that could have been shortened but were not, and tokens and cost per day, model and chat, with helper agents apart, from Claude Code's own logs. `--by week`, `--by month` and `--by window` (the 5-hour windows of Claude plans, all projects) group it differently, and `--json` prints the data. Costs use API list prices; put your own in `~/.ctx-compile/prices.json`. What your own filters would have removed counts as well. The dashboard shows the same, and also today, the last hour and the current 5-hour window for all projects.
+
+#### How the code is chosen
+Every function, method, class and page gets four scores from 0 to 1 (`packages/compiler/src/rank.ts`):
+
+| Score | Weight | What it looks at |
+|---|---|---|
+| Words | 1 | The words of the request in the function: whole words (`orders` also finds `order`), rare words count much more, a word that the request repeats counts a little more, the parts of one name (`DevBuddy`) count as one word, a word in the function's name counts three times, long functions get no advantage. |
+| File | 1 | The same for the whole file. |
+| Links | 0.5 | What the matching functions call, and what calls them (PageRank over the call graph). |
+| History | 0.5 | Files that earlier commits with a similar message changed. |
+
+Test files count for a third unless the request is about a failing test. Code in `src/main` is never a test, whatever its name. The packet is then filled in this order until the token budget is used:
+
+1. The function or page that the request names, or else the best match.
+2. Everything else the request names.
+3. What the first one calls.
+4. The best of the rest. No piece takes more than a quarter of the budget, and a large class comes as an outline: its fields, and the first line of each method with its line numbers.
+5. A short list of other likely places, with file, name and line, for Claude to read itself.
+
+Each piece says why it is there (`named in the request`, `called by findOrders`, `matches order, total`). A packet is a start and not a limit: the rules that `setup` writes tell Claude to read any file it leaves out, and to read a function in full before changing it.
+
+#### Panel inside Claude
+`setup` adds one slim line above Claude Code's message box (terminal, desktop app and VS Code). It loads once you have trusted the folder.
+
+- **Tokens of this chat:** used, saved by CTX, and left until the chat's window is full.
+- **Claude's limits:** how much of your plan's 5-hour and weekly limit is used, as in Claude's own usage box. In a terminal or VS Code these are the numbers from the chat's last answer.
+- **Details:** in the desktop app, point at a number. The *Details* button or `/ctx` unfolds the line: reset times and whether the limits last at this pace, the cost of the chat (an estimate at API prices), each piece of the last packet with the reason for it, and the files Claude opened afterwards and whether CTX had sent them.
+
+It updates after every answer, every minute, and during long answers. The limits need a Claude subscription. "Saved" compares with sending the same files whole and the command output in full. The panel only reads; it changes nothing that Claude sees.
 
 #### Your own output filters
 For commands of your own, such as a deploy script, write rules in one of two files:
@@ -202,7 +233,7 @@ Costs from Claude Code's logs use API list prices, like `report`; a `+` means th
 |---|---|
 | `sustain` | "Can this page handle 10,000 users?" Builds and starts the app, warms it up, sends that traffic twice and answers CAN, CANNOT or NOT KNOWN, with the likely cause. GET pages only. |
 | `diagnose` | Loads the pages in `devbuddy.yml` and reports p95 per level. On Node, and on Python 3.12+ with Flask, Starlette or FastAPI, it then repeats a few requests with timing on and names the slow function and line. For other stacks it reads the code and says the cause was not measured. |
-| `prove_fix` | Needs only the project, the endpoint and the branch with the fix, all committed. It starts both versions in separate copies, compares load results, answers and tests, and code gives the verdict: `PROVEN`, `IMPROVED`, `NO REAL CHANGE`, `WORSE` or `BROKE SOMETHING`. |
+| `prove_fix` | Needs only the project, the endpoint and the branch with the fix, all committed. "Before" is the open commit; when the fix branch itself is open, it is the commit where that branch left `main`. It starts both versions in separate copies, compares load results, answers and tests, and code gives the verdict: `PROVEN`, `IMPROVED`, `NO REAL CHANGE`, `WORSE` or `BROKE SOMETHING`. |
 | `job_status` | Waits for a run and returns the result. |
 
 You can also compile context directly from the CLI:
@@ -262,7 +293,7 @@ Or enable automated Pull Request comments via [.github/workflows/ctx-pr-bot.yml]
 ├── .github/workflows/
 │   └── ctx-pr-bot.yml # Automated GitHub Action posting AST blast-radius PR comments
 ├── packages/
-│   ├── compiler/      # @ctx-compile/compiler — Tree-sitter AST parser, .ctxignore, incremental cache, RepoWatcher, PageRank, 3-tier packer
+│   ├── compiler/      # @ctx-compile/compiler — Tree-sitter AST parser, .ctxignore, incremental cache, RepoWatcher, ranking, packer
 │   ├── mcp-server/    # @ctx-compile/mcp-server — MCP stdio server, CLI compiler, and `ctx-compile init` auto-installer
 │   ├── router/        # @ctx-compile/router — SQLite SaaS store, scoped API keys, complexity router, Tree-sitter syntax gate, GitHub loader, OpenAI proxy
 │   └── pr-bot/        # @ctx-compile/pr-bot — PR diff blast-radius analyzer and idempotent GitHub comment poster
@@ -293,7 +324,7 @@ Or enable automated Pull Request comments via [.github/workflows/ctx-pr-bot.yml]
 | `POST` | `/api/config` | Update runtime provider (`gemini`, `openai`, `groq`, `ollama`, `custom`), models, or in-memory API key |
 | `POST` | `/api/config/test` | Verify live connectivity and latency to the configured AI provider |
 | `POST` | `/api/github/load` | Safely shallow-clone (`--depth 1`) and AST-index a public `https://github.com/<owner>/<repo>` URL |
-| `POST` | `/api/compile` | Compile a 3-tier AST + PageRank context packet + graph snapshot for a task and token budget |
+| `POST` | `/api/compile` | Compile a context packet + graph snapshot for a task and token budget |
 | `POST` | `/api/expand` | Expand any Tier-2 Signature or Tier-3 Type Stub symbol to full Tier-1 source code |
 | `POST` | `/api/simulate-route` | Run the full 4-stage adaptive routing + Tree-sitter syntax gate pipeline (supports `forceSyntaxFailure: true`) |
 | `POST` | `/api/compare` | Run side-by-side Baseline (raw files -> Frontier) vs. Compiled + Adaptive Router comparison |

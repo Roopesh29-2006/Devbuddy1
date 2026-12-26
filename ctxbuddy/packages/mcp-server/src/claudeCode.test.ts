@@ -144,6 +144,7 @@ test("the prompt hint is silent until the project is indexed, then names code", 
   const hint = String((await ask(shop))?.hookSpecificOutput.additionalContext);
   assert.match(hint, /diagnose step -> small job, stay in this chat/);
   assert.match(hint, /server\.js:1 GET \/api\/orders/);
+  assert.equal(await ask(shop, "write a short poem about rivers in spring, then select a title"), null, "not about this code");
   for (const order of ["Call prove_fix for the orders endpoint now", "node C:\\tools\\cli.js report for orders", "run npm test and show me the orders result"]) {
     assert.equal(await ask(shop, order), null, order);
   }
@@ -196,9 +197,48 @@ test("setup keeps the project's own settings, is repeatable, and covers every ru
   assert.equal(settings.hooks.PreToolUse.length, 2);
   await fs.access(settings.hooks.PostToolUse[0].hooks[0].args[0]);
   assert.equal(await read(".claude/agents/ctx-scout.md"), "my own agent");
-  for (const { agent, effort } of RUNGS.slice(1)) {
-    assert.match(await read(`.claude/agents/${agent}.md`), new RegExp(`name: ${agent}\\n[\\s\\S]*effort: ${effort}\\n`));
+  for (const { agent } of RUNGS.slice(1)) assert.match(await read(`.claude/agents/${agent}.md`), new RegExp(`name: ${agent}\\n`));
+
+  // Code is written by the chat's own model.
+  assert.match(await read(".claude/agents/ctx-builder.md"), /\nmodel: inherit\n(?!effort)/);
+  assert.match(await read(".claude/agents/ctx-builder-high.md"), /\nmodel: inherit\neffort: high\n/);
+  assert.match(await read("CLAUDE.md"), /read any file it leaves out/);
+  assert.match(await read("CLAUDE.md"), /Never give code to write to a weaker model/);
+
+  const manifest = JSON.parse(await read(".claude/skills/ctx-panel/.claude-plugin/plugin.json"));
+  assert.equal(manifest.name, "ctx-panel");
+  await fs.access(path.join(dir, ".claude/skills/ctx-panel", manifest.types));
+  const { modules } = JSON.parse(await read(".claude/skills/ctx-panel/hooks/hooks.json"));
+  // Every file that another one imports is there too: one missing file and Claude Code loads no panel.
+  const found = new Set<string>([modules[0].replace("./", "")]);
+  for (const file of found) {
+    const source = await read(`.claude/skills/ctx-panel/hooks/${file}`);
+    for (const [, name] of source.matchAll(/from '\.\/(\w+)'/g)) {
+      found.add((await fs.access(path.join(dir, `.claude/skills/ctx-panel/hooks/${name}.tsx`)).then(() => true, () => false)) ? `${name}.tsx` : `${name}.ts`);
+    }
   }
+  assert.deepEqual([...found].sort(), ["numbers.ts", "packet.ts", "register.tsx", "view.tsx"]);
+});
+
+test("setup --no-panel leaves the panel out", async () => {
+  const dir = await folder("no-panel", { "a.js": "" });
+  const changes = await runSetup(dir, { panel: false });
+  assert.ok(!changes.some((c) => c.file.includes("ctx-panel")));
+});
+
+test("the panel reads the packets this version writes", async () => {
+  const { ContextCompiler } = await import("@ctx-compile/compiler");
+  const dir = await folder("panel", {
+    "shop.js": "class Shop {\n" + Array.from({ length: 9 }, (_, i) => `  price${i}(order) {\n${"    order.total += 1;\n".repeat(12)}    return order;\n  }\n`).join("\n") + "}\nmodule.exports = { Shop };\n",
+  });
+  const { items, formattedPacket } = await new ContextCompiler().compile(dir, { task: "the price of an order in the Shop is wrong", focusSymbols: ["Shop"], tokenBudget: 1200 });
+  // The same pattern as in claude-panel/hooks/packet.ts, which only Claude Code can load.
+  const source = await fs.readFile(new URL("../claude-panel/hooks/packet.ts", import.meta.url), "utf-8");
+  const piece = new RegExp(/const PIECE = \/(.+)\/\n/.exec(source)![1]);
+  const read = formattedPacket.split("\n").flatMap((l) => piece.exec(l) ?? []).length / 7;
+  assert.equal(read, items.length);
+  assert.ok(items.some((i) => i.isOutline) && items.every((i) => i.reason));
+  assert.match(formattedPacket, /^- Budget: \d+\/\d+ tokens \(whole files: \d+/m);
 });
 
 test("setup writes nothing when an existing file is broken", async () => {

@@ -127,18 +127,25 @@ export async function writeApproval(repoPath: string, endpoints: string[], hours
   return a;
 }
 
-/** Null when allowed; otherwise the reason, safe to show. */
+/** What a person has to run. `approve` replaces the old list, so the command names every endpoint. */
+export function askToApprove(repoPath: string, endpoints: string[]): string {
+  const list = endpoints.some((e) => e.trim() === "*") ? ["*"] : [...new Set(endpoints)];
+  const args = list.map((e) => `--endpoint "${e}"`).join(" ");
+  return `Load runs need a person's go-ahead: ask them to run \`${cliCommand(`approve --repo "${path.resolve(repoPath)}" ${args} --hours 8`)}\`.`;
+}
+
+/** Null when allowed; otherwise the reason and the command that allows it, safe to show. */
 export async function checkApproval(repoPath: string, pages: string[], now = new Date()): Promise<string | null> {
   const a = await readApproval(repoPath);
   if (!a) {
-    return `No approval found at ${APPROVAL_FILE}. Load runs need a person's go-ahead: ask them to run \`${cliCommand(`approve --repo "${path.resolve(repoPath)}" --endpoint "${pages[0] ?? "*"}" --hours 8`)}\`.`;
+    return `No approval found at ${APPROVAL_FILE}. ${askToApprove(repoPath, pages.length ? pages : ["*"])}`;
   }
   if (Date.parse(a.expiresAt) <= now.getTime()) {
-    return `The approval in ${APPROVAL_FILE} expired at ${a.expiresAt}; approve again to continue.`;
+    return `The approval in ${APPROVAL_FILE} expired at ${a.expiresAt}. ${askToApprove(repoPath, [...a.endpoints, ...pages.filter((p) => !a.endpoints.some((e) => pageMatches(e, p)))])}`;
   }
   for (const p of pages) {
     if (!a.endpoints.some((e) => pageMatches(e, p))) {
-      return `"${normalizePage(p)}" is not in the approved endpoints (${a.endpoints.join(", ")}).`;
+      return `"${normalizePage(p)}" is not in the approved endpoints (${a.endpoints.join(", ")}). ${askToApprove(repoPath, [...a.endpoints, ...pages])}`;
     }
   }
   return null;
@@ -170,6 +177,8 @@ export interface ProveInput {
 }
 
 const REF = /^[A-Za-z0-9._\/-]{1,200}$/;
+/** A branch or commit name that git cannot read as an option. */
+export const isSafeRef = (ref: string): boolean => REF.test(ref) && !ref.startsWith("-");
 
 export function diagnoseArgs(jar: string, input: DiagnoseInput, reportDir: string): string[] {
   const cfg = path.resolve(input.repoPath, input.configPath);
@@ -198,7 +207,7 @@ export function sustainArgs(jar: string, input: SustainInput): string[] {
 }
 
 export function proveArgs(jar: string, input: ProveInput): string[] {
-  if (!REF.test(input.ref) || input.ref.startsWith("-")) throw new Error("ref must be a branch or commit name, like fix/batch-query");
+  if (!isSafeRef(input.ref)) throw new Error("ref must be a branch or commit name, like fix/batch-query");
   const args = [
     "-jar", jar, "chat",
     "--prove", input.ref,
@@ -282,7 +291,9 @@ export class JobManager {
     args: string[],
     after?: (job: Job) => Promise<void>,
     /** A first java command that must succeed, such as making the code map. */
-    prepare?: string[]
+    prepare?: string[],
+    /** Another folder to run in, with what removes it when the job ends, however it ends. */
+    copy?: { cwd: string; remove: () => void }
   ): Job {
     const evidenceDir = ensurePerfDir(repoPath, "evidence");
     const job: Job = {
@@ -309,8 +320,9 @@ export class JobManager {
     const run = (command: string[], closed: (code: number | null) => void) => {
       let child: ChildProcess;
       try {
-        child = this.spawnFn(this.javaCmd, command, { cwd: repoPath, env });
+        child = this.spawnFn(this.javaCmd, command, { cwd: copy?.cwd ?? repoPath, env });
       } catch (e) {
+        copy?.remove();
         job.state = "failed";
         job.note = `could not start java: ${(e as Error).message}`;
         job.endedAt = this.now().toISOString();
@@ -336,6 +348,7 @@ export class JobManager {
           if (!job.evidence.includes(rel)) job.evidence.push(rel);
         }
       }
+      copy?.remove();
       job.state = job.note?.startsWith("could not start") ? "failed" : finishedState(kind, code);
       job.endedAt = this.now().toISOString();
     };
@@ -348,6 +361,7 @@ export class JobManager {
     else {
       run(prepare, (code) => {
         if (code === 0) return void load();
+        copy?.remove();
         job.note ??= "DevBuddy could not make the code map; see lastLines";
         job.exitCode = code;
         job.state = "failed";

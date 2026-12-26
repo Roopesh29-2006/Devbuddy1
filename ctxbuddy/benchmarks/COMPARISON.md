@@ -56,6 +56,22 @@ node benchmarks/compare-tools.mjs --rtk <path to rtk> --out result.json
 - ccusage reads the logs of many other coding agents. CTXbuddy reads Claude Code only.
 - CTXbuddy also shows what was saved, what could have been saved, and chats and helper agents separately.
 
+## The same agent with and without CTXbuddy
+
+Measured on 2026-12-24. Three real past fixes from DevBuddy (Java, 299 to 608 files) were each given to two agents of the same model (Claude Opus 5.6): one worked as usual, one had CTXbuddy's rules, prompt hint and tools. Task text and starting code were the same, the later history was removed, and tests that the agents never saw decided. These tests fail without the fix and pass with the original one.
+
+| Task | Hidden tests: usual / CTXbuddy | Tokens: usual | Tokens: CTXbuddy | Tool calls | Minutes |
+|---|---:|---:|---:|---:|---:|
+| Add a feature across several files | 10/10, 10/10 | 202,229 | **187,149** (7% less) | 19, **14** | 4.4, **4.1** |
+| Find a bug from a user's description | 9/9, 9/9 | 154,235 | **136,507** (11% less) | 11, **10** | 5.5, **3.6** |
+| Fix a bug across two modules | 13/13, 13/13 | 209,431 | **196,289** (6% less) | 20, **14** | **6.8**, 10.6 |
+
+- **Same correctness.** All six results also pass the module's whole test suite. Two timing tests failed in both or one of the third task's results while the laptop was asleep, and passed when run again.
+- **8% fewer tokens in total**, far less than the token counts of a code packet against whole files suggest. About 75,000 tokens per agent are its fixed start-up text, and with CTXbuddy the agent still read most of the files it changed in full.
+- **The usual agent was slightly more thorough twice.** In the second task it also tested the proof step. In the third it also stopped a report from showing a good prediction next to a measured "No"; the other agent only mentioned that.
+- In the second task the packet did not contain the file with the bug, and the agent found it by searching. In the third it began with test files, because the request said "load test". Both causes were fixed afterwards, and these numbers are from before that.
+- Three tasks are few: a difference of this size can be chance. The tools were called through a script, not through a connected MCP server.
+
 ## Not compared
 
 serena was not run, so nothing here is measured against it. From its documentation: it uses language servers, which know the types and cover over 40 languages. CTXbuddy matches names and imports without installing anything, in 13 languages, and can be wrong where two things share a name.

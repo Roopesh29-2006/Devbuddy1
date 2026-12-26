@@ -9,6 +9,7 @@ import { z } from "zod";
 import { appCommand, configForRun, readAppConfig, type AppConfig } from "./appConfig.js";
 import {
   addNote,
+  askToApprove,
   checkApproval,
   CLI_PATH,
   diagnoseArgs,
@@ -25,6 +26,7 @@ import {
   writeDiagnosisPackets,
   type Job,
 } from "./devbuddy.js";
+import { copyAt, proofBase } from "./proofBase.js";
 import { waitForQuiet } from "./quiet.js";
 import { storeDir } from "./store.js";
 import { explainPackets } from "./traceRun.js";
@@ -77,8 +79,8 @@ export function uncommitted(repoPath: string): string | null {
   if (files.length === 0) return null;
   const more = files.length > 5 ? ` and ${files.length - 5} more` : "";
   return (
-    `The folder has uncommitted changes (${files.slice(0, 5).join(", ")}${more}). prove_fix compares the current commit ("before") ` +
-    "with the fix branch, so commit or stash them first."
+    `The folder has uncommitted changes (${files.slice(0, 5).join(", ")}${more}). prove_fix compares two commits, ` +
+    "so these changes would not be tested: commit or stash them first."
   );
 }
 
@@ -163,11 +165,12 @@ export function registerPerfTools(
 
   server.tool(
     "prove_fix",
-    "Prove a fix with DevBuddy (steps through 10, 25, 50 and 100 users; DevBuddy's --prove has no option to change that yet): builds the before and after (git ref) in separate worktrees, runs the tests and the same step-up load on both, compares responses (values, row counts, order) and returns a code-computed verdict: PROVEN, IMPROVED, NO REAL CHANGE, WORSE or BROKE SOMETHING. The rest is read from devbuddy.yml, so repoPath, endpoint and ref are enough; the code map and the packages of each copy are made automatically. Background job; poll job_status. Needs an approval covering the endpoint and a folder without uncommitted changes.",
+    "Prove a fix with DevBuddy (steps through 10, 25, 50 and 100 users; DevBuddy's --prove has no option to change that yet): builds the before and after (git ref) in separate worktrees, runs the tests and the same step-up load on both, compares responses (values, row counts, order) and returns a code-computed verdict: PROVEN, IMPROVED, NO REAL CHANGE, WORSE or BROKE SOMETHING. The rest is read from devbuddy.yml, so repoPath, endpoint and ref are enough. It compares with the open commit or, when the fix itself is open, the commit where it left the main branch, so there is no need to switch branches. The code map and the packages of each copy are made automatically. Background job; poll job_status. Needs an approval covering the endpoint and a folder without uncommitted changes.",
     {
       repoPath: z.string().describe("Absolute path to the app's repository"),
       endpoint: z.string().describe('The page to prove, like "POST /checkout"'),
       ref: z.string().describe("Branch or commit with the fix, like fix/batch-query"),
+      base: z.string().optional().describe("Branch or commit to compare with; only needed when the default is not the version you want"),
       configPath: z.string().default("devbuddy.yml").describe("DevBuddy config, relative to repoPath"),
       graph: z.string().optional().describe("DevBuddy code graph (.rl); default: made for this run"),
       baseUrl: z.string().optional().describe("Where the app answers; default: localhost and the config's port"),
@@ -211,6 +214,8 @@ export function registerPerfTools(
       }
       let args: string[];
       let prepare: string[] | undefined;
+      let before: ReturnType<typeof proofBase>;
+      let copy: ReturnType<typeof copyAt> | undefined;
       try {
         const dirty = input.graph ? null : uncommitted(input.repoPath);
         if (dirty) return text(dirty, true);
@@ -233,11 +238,13 @@ export function registerPerfTools(
           targetP95Ms: input.targetP95Ms ?? cfg?.targetP95Ms,
           bodyFile,
         });
+        before = proofBase(input.repoPath, input.ref, input.base);
+        if (before) copy = copyAt(input.repoPath, before.commit);
       } catch (e) {
         return text((e as Error).message, true);
       }
-      const job = jobs.start("prove_fix", input.repoPath, `prove ${page} @ ${input.ref}`, args, undefined, prepare);
-      return text(JSON.stringify({ jobId: job.id, state: job.state, poll: "job_status" }));
+      const job = jobs.start("prove_fix", input.repoPath, `prove ${page} @ ${input.ref}`, args, undefined, prepare, copy);
+      return text(JSON.stringify({ jobId: job.id, state: job.state, before: before?.label ?? "the open commit", poll: "job_status" }));
     }
   );
 
@@ -295,7 +302,7 @@ export function registerPerfTools(
 async function diagnoseApproval(repoPath: string): Promise<string | null> {
   const r = await checkApproval(repoPath, ["*"]);
   if (r && r.includes("is not in the approved endpoints")) {
-    return 'diagnose load-tests every page in the config, so the approval must include "*".';
+    return `diagnose load-tests every page in the config, so the approval must include "*". ${askToApprove(repoPath, ["*"])}`;
   }
   return r;
 }

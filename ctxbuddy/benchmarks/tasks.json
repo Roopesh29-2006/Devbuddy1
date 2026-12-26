@@ -156,13 +156,13 @@
     "difficulty": "high",
     "expectedTier": "frontier",
     "title": "Tune PageRank damping and 3-tier context packing across compiler pipeline",
-    "task": "Refactor CodeGraph.personalizedPageRank, packContext, chooseDesiredTier, and ContextCompiler.compile to preserve 1-hop type definitions while optimizing cross-file complexity scoring.",
+    "task": "Refactor CodeGraph.personalizedPageRank, packContext, fitPiece, and ContextCompiler.compile to preserve 1-hop type definitions while optimizing cross-file complexity scoring.",
     "focusFiles": ["compiler/src/graph.ts", "compiler/src/packer.ts", "compiler/src/compiler.ts"],
-    "focusSymbols": ["personalizedPageRank", "packContext", "chooseDesiredTier", "compile"],
+    "focusSymbols": ["personalizedPageRank", "packContext", "fitPiece", "compile"],
     "expectedSymbols": [
       "CodeGraph.personalizedPageRank",
       "packContext",
-      "chooseDesiredTier",
+      "fitPiece",
       "ContextCompiler.compile"
     ]
   }

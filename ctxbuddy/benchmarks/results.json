@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-15T03:05:08.278Z",
+  "generatedAt": "2026-12-25T05:17:32.043Z",
   "nodeVersion": "v22.16.0",
   "pricing": {
     "frontierPer1M": 2.5,
@@ -18,119 +18,119 @@
       "relRepoPath": "benchmarks/fixtures",
       "fileCount": 12,
       "symbolCount": 99,
-      "edgeCount": 160,
+      "edgeCount": 166,
       "fullRepoTokens": 10046,
-      "coldIndexMs": 1966.72
+      "coldIndexMs": 1855.57
     },
     {
       "suite": "real-compiler-repo",
       "relRepoPath": "packages",
-      "fileCount": 33,
-      "symbolCount": 292,
-      "edgeCount": 727,
-      "fullRepoTokens": 83263,
-      "coldIndexMs": 1137.66
+      "fileCount": 102,
+      "symbolCount": 872,
+      "edgeCount": 2605,
+      "fullRepoTokens": 247741,
+      "coldIndexMs": 3250.51
     }
   ],
   "summaryByBudget": {
     "1500": {
       "budget": 1500,
       "taskCount": 10,
-      "avgBaselineATokens": 8809,
-      "avgBaselineBTokens": 24689,
-      "avgCompiledTokens": 1267,
-      "totalBaselineATokens": 88091,
-      "totalBaselineBTokens": 246894,
-      "totalCompiledTokens": 12666,
-      "avgTokenReductionVsAPct": 62.1,
-      "avgTokenReductionVsBPct": 90,
-      "weightedTokenReductionVsAPct": 85.6,
-      "weightedTokenReductionVsBPct": 94.9,
-      "avgSymbolRecallPct": 91,
-      "microSymbolRecallPct": 88.6,
-      "tier1RecallPct": 71.4,
-      "recalledSymbols": 31,
+      "avgBaselineATokens": 11171,
+      "avgBaselineBTokens": 57585,
+      "avgCompiledTokens": 1179,
+      "totalBaselineATokens": 111709,
+      "totalBaselineBTokens": 575850,
+      "totalCompiledTokens": 11786,
+      "avgTokenReductionVsAPct": 62.2,
+      "avgTokenReductionVsBPct": 90.1,
+      "weightedTokenReductionVsAPct": 89.4,
+      "weightedTokenReductionVsBPct": 98,
+      "avgSymbolRecallPct": 100,
+      "microSymbolRecallPct": 100,
+      "tier1RecallPct": 100,
+      "recalledSymbols": 35,
       "totalExpectedSymbols": 35,
-      "avgLatencyMs": 15.74,
+      "avgLatencyMs": 17.52,
       "fastRoutedCount": 7,
       "frontierRoutedCount": 3,
       "fastRoutedPct": 70,
       "routingAccuracyPct": 80,
-      "avgCostReductionVsAPct": 92.1,
-      "avgCostReductionVsBPct": 96.5,
-      "weightedCostReductionVsAPct": 94.4,
-      "weightedCostReductionVsBPct": 98,
-      "compilerOnlyCostReductionVsAPct": 85.6,
-      "baselineACostPer1kTurns": 22.02,
-      "baselineBCostPer1kTurns": 61.72,
-      "compilerFrontierCostPer1kTurns": 3.17,
-      "compilerAdaptiveCostPer1kTurns": 1.24
+      "avgCostReductionVsAPct": 87.5,
+      "avgCostReductionVsBPct": 95.4,
+      "weightedCostReductionVsAPct": 95.8,
+      "weightedCostReductionVsBPct": 99.2,
+      "compilerOnlyCostReductionVsAPct": 89.4,
+      "baselineACostPer1kTurns": 27.93,
+      "baselineBCostPer1kTurns": 143.96,
+      "compilerFrontierCostPer1kTurns": 2.95,
+      "compilerAdaptiveCostPer1kTurns": 1.18
     },
     "2500": {
       "budget": 2500,
       "taskCount": 10,
-      "avgBaselineATokens": 8809,
-      "avgBaselineBTokens": 24689,
-      "avgCompiledTokens": 1748,
-      "totalBaselineATokens": 88091,
-      "totalBaselineBTokens": 246894,
-      "totalCompiledTokens": 17482,
-      "avgTokenReductionVsAPct": 55.4,
-      "avgTokenReductionVsBPct": 86.8,
-      "weightedTokenReductionVsAPct": 80.2,
-      "weightedTokenReductionVsBPct": 92.9,
-      "avgSymbolRecallPct": 95.5,
-      "microSymbolRecallPct": 94.3,
-      "tier1RecallPct": 77.1,
-      "recalledSymbols": 33,
+      "avgBaselineATokens": 11171,
+      "avgBaselineBTokens": 57585,
+      "avgCompiledTokens": 1614,
+      "totalBaselineATokens": 111709,
+      "totalBaselineBTokens": 575850,
+      "totalCompiledTokens": 16140,
+      "avgTokenReductionVsAPct": 54.1,
+      "avgTokenReductionVsBPct": 86.7,
+      "weightedTokenReductionVsAPct": 85.6,
+      "weightedTokenReductionVsBPct": 97.2,
+      "avgSymbolRecallPct": 100,
+      "microSymbolRecallPct": 100,
+      "tier1RecallPct": 100,
+      "recalledSymbols": 35,
       "totalExpectedSymbols": 35,
-      "avgLatencyMs": 12.93,
+      "avgLatencyMs": 14.1,
       "fastRoutedCount": 5,
       "frontierRoutedCount": 5,
       "fastRoutedPct": 50,
-      "routingAccuracyPct": 80,
-      "avgCostReductionVsAPct": 81.5,
-      "avgCostReductionVsBPct": 91.7,
-      "weightedCostReductionVsAPct": 85.8,
-      "weightedCostReductionVsBPct": 94.9,
-      "compilerOnlyCostReductionVsAPct": 80.2,
-      "baselineACostPer1kTurns": 22.02,
-      "baselineBCostPer1kTurns": 61.72,
-      "compilerFrontierCostPer1kTurns": 4.37,
-      "compilerAdaptiveCostPer1kTurns": 3.14
+      "routingAccuracyPct": 100,
+      "avgCostReductionVsAPct": 76.7,
+      "avgCostReductionVsBPct": 90.5,
+      "weightedCostReductionVsAPct": 89.4,
+      "weightedCostReductionVsBPct": 97.9,
+      "compilerOnlyCostReductionVsAPct": 85.6,
+      "baselineACostPer1kTurns": 27.93,
+      "baselineBCostPer1kTurns": 143.96,
+      "compilerFrontierCostPer1kTurns": 4.04,
+      "compilerAdaptiveCostPer1kTurns": 2.97
     },
     "4000": {
       "budget": 4000,
       "taskCount": 10,
-      "avgBaselineATokens": 8809,
-      "avgBaselineBTokens": 24689,
-      "avgCompiledTokens": 2356,
-      "totalBaselineATokens": 88091,
-      "totalBaselineBTokens": 246894,
-      "totalCompiledTokens": 23555,
-      "avgTokenReductionVsAPct": 48.4,
+      "avgBaselineATokens": 11171,
+      "avgBaselineBTokens": 57585,
+      "avgCompiledTokens": 2081,
+      "totalBaselineATokens": 111709,
+      "totalBaselineBTokens": 575850,
+      "totalCompiledTokens": 20814,
+      "avgTokenReductionVsAPct": 47.1,
       "avgTokenReductionVsBPct": 83.5,
-      "weightedTokenReductionVsAPct": 73.3,
-      "weightedTokenReductionVsBPct": 90.5,
-      "avgSymbolRecallPct": 97.5,
-      "microSymbolRecallPct": 97.1,
-      "tier1RecallPct": 85.7,
-      "recalledSymbols": 34,
+      "weightedTokenReductionVsAPct": 81.4,
+      "weightedTokenReductionVsBPct": 96.4,
+      "avgSymbolRecallPct": 100,
+      "microSymbolRecallPct": 100,
+      "tier1RecallPct": 100,
+      "recalledSymbols": 35,
       "totalExpectedSymbols": 35,
-      "avgLatencyMs": 12.89,
+      "avgLatencyMs": 13.52,
       "fastRoutedCount": 5,
       "frontierRoutedCount": 5,
       "fastRoutedPct": 50,
-      "routingAccuracyPct": 80,
-      "avgCostReductionVsAPct": 74.6,
-      "avgCostReductionVsBPct": 88.4,
-      "weightedCostReductionVsAPct": 78.9,
-      "weightedCostReductionVsBPct": 92.5,
-      "compilerOnlyCostReductionVsAPct": 73.3,
-      "baselineACostPer1kTurns": 22.02,
-      "baselineBCostPer1kTurns": 61.72,
-      "compilerFrontierCostPer1kTurns": 5.89,
-      "compilerAdaptiveCostPer1kTurns": 4.65
+      "routingAccuracyPct": 100,
+      "avgCostReductionVsAPct": 69.7,
+      "avgCostReductionVsBPct": 87.3,
+      "weightedCostReductionVsAPct": 85.2,
+      "weightedCostReductionVsBPct": 97.1,
+      "compilerOnlyCostReductionVsAPct": 81.4,
+      "baselineACostPer1kTurns": 27.93,
+      "baselineBCostPer1kTurns": 143.96,
+      "compilerFrontierCostPer1kTurns": 5.2,
+      "compilerAdaptiveCostPer1kTurns": 4.14
     }
   },
   "suites": {
@@ -140,200 +140,200 @@
         "taskCount": 8,
         "avgBaselineATokens": 3211,
         "avgBaselineBTokens": 10046,
-        "avgCompiledTokens": 1213,
+        "avgCompiledTokens": 1235,
         "totalBaselineATokens": 25685,
         "totalBaselineBTokens": 80368,
-        "totalCompiledTokens": 9707,
-        "avgTokenReductionVsAPct": 53.8,
-        "avgTokenReductionVsBPct": 87.9,
-        "weightedTokenReductionVsAPct": 62.2,
-        "weightedTokenReductionVsBPct": 87.9,
-        "avgSymbolRecallPct": 91.9,
-        "microSymbolRecallPct": 89.7,
-        "tier1RecallPct": 69,
-        "recalledSymbols": 26,
+        "totalCompiledTokens": 9880,
+        "avgTokenReductionVsAPct": 53.2,
+        "avgTokenReductionVsBPct": 87.7,
+        "weightedTokenReductionVsAPct": 61.5,
+        "weightedTokenReductionVsBPct": 87.7,
+        "avgSymbolRecallPct": 100,
+        "microSymbolRecallPct": 100,
+        "tier1RecallPct": 100,
+        "recalledSymbols": 29,
         "totalExpectedSymbols": 29,
-        "avgLatencyMs": 14.34,
-        "fastRoutedCount": 6,
-        "frontierRoutedCount": 2,
-        "fastRoutedPct": 75,
-        "routingAccuracyPct": 75,
-        "avgCostReductionVsAPct": 90.9,
-        "avgCostReductionVsBPct": 95.8,
-        "weightedCostReductionVsAPct": 86.8,
-        "weightedCostReductionVsBPct": 95.8,
-        "compilerOnlyCostReductionVsAPct": 62.2,
+        "avgLatencyMs": 8.76,
+        "fastRoutedCount": 5,
+        "frontierRoutedCount": 3,
+        "fastRoutedPct": 62.5,
+        "routingAccuracyPct": 87.5,
+        "avgCostReductionVsAPct": 84.4,
+        "avgCostReductionVsBPct": 94.2,
+        "weightedCostReductionVsAPct": 82,
+        "weightedCostReductionVsBPct": 94.2,
+        "compilerOnlyCostReductionVsAPct": 61.5,
         "baselineACostPer1kTurns": 8.03,
         "baselineBCostPer1kTurns": 25.11,
-        "compilerFrontierCostPer1kTurns": 3.03,
-        "compilerAdaptiveCostPer1kTurns": 1.06
+        "compilerFrontierCostPer1kTurns": 3.09,
+        "compilerAdaptiveCostPer1kTurns": 1.45
       },
       "2500": {
         "budget": 2500,
         "taskCount": 8,
         "avgBaselineATokens": 3211,
         "avgBaselineBTokens": 10046,
-        "avgCompiledTokens": 1585,
+        "avgCompiledTokens": 1655,
         "totalBaselineATokens": 25685,
         "totalBaselineBTokens": 80368,
-        "totalCompiledTokens": 12676,
-        "avgTokenReductionVsAPct": 46.2,
-        "avgTokenReductionVsBPct": 84.2,
-        "weightedTokenReductionVsAPct": 50.6,
-        "weightedTokenReductionVsBPct": 84.2,
-        "avgSymbolRecallPct": 94.4,
-        "microSymbolRecallPct": 93.1,
-        "tier1RecallPct": 79.3,
-        "recalledSymbols": 27,
+        "totalCompiledTokens": 13240,
+        "avgTokenReductionVsAPct": 43.5,
+        "avgTokenReductionVsBPct": 83.5,
+        "weightedTokenReductionVsAPct": 48.5,
+        "weightedTokenReductionVsBPct": 83.5,
+        "avgSymbolRecallPct": 100,
+        "microSymbolRecallPct": 100,
+        "tier1RecallPct": 100,
+        "recalledSymbols": 29,
         "totalExpectedSymbols": 29,
-        "avgLatencyMs": 9.96,
-        "fastRoutedCount": 5,
-        "frontierRoutedCount": 3,
-        "fastRoutedPct": 62.5,
-        "routingAccuracyPct": 87.5,
-        "avgCostReductionVsAPct": 78.9,
-        "avgCostReductionVsBPct": 90.4,
-        "weightedCostReductionVsAPct": 69.9,
-        "weightedCostReductionVsBPct": 90.4,
-        "compilerOnlyCostReductionVsAPct": 50.6,
+        "avgLatencyMs": 6.79,
+        "fastRoutedCount": 4,
+        "frontierRoutedCount": 4,
+        "fastRoutedPct": 50,
+        "routingAccuracyPct": 100,
+        "avgCostReductionVsAPct": 71.5,
+        "avgCostReductionVsBPct": 88.3,
+        "weightedCostReductionVsAPct": 63.4,
+        "weightedCostReductionVsBPct": 88.3,
+        "compilerOnlyCostReductionVsAPct": 48.5,
         "baselineACostPer1kTurns": 8.03,
         "baselineBCostPer1kTurns": 25.11,
-        "compilerFrontierCostPer1kTurns": 3.96,
-        "compilerAdaptiveCostPer1kTurns": 2.42
+        "compilerFrontierCostPer1kTurns": 4.14,
+        "compilerAdaptiveCostPer1kTurns": 2.94
       },
       "4000": {
         "budget": 4000,
         "taskCount": 8,
         "avgBaselineATokens": 3211,
         "avgBaselineBTokens": 10046,
-        "avgCompiledTokens": 1954,
+        "avgCompiledTokens": 2054,
         "totalBaselineATokens": 25685,
         "totalBaselineBTokens": 80368,
-        "totalCompiledTokens": 15634,
-        "avgTokenReductionVsAPct": 38.9,
-        "avgTokenReductionVsBPct": 80.5,
-        "weightedTokenReductionVsAPct": 39.1,
-        "weightedTokenReductionVsBPct": 80.5,
+        "totalCompiledTokens": 16428,
+        "avgTokenReductionVsAPct": 35.1,
+        "avgTokenReductionVsBPct": 79.6,
+        "weightedTokenReductionVsAPct": 36,
+        "weightedTokenReductionVsBPct": 79.6,
         "avgSymbolRecallPct": 100,
         "microSymbolRecallPct": 100,
-        "tier1RecallPct": 86.2,
+        "tier1RecallPct": 100,
         "recalledSymbols": 29,
         "totalExpectedSymbols": 29,
-        "avgLatencyMs": 9.99,
-        "fastRoutedCount": 5,
-        "frontierRoutedCount": 3,
-        "fastRoutedPct": 62.5,
-        "routingAccuracyPct": 87.5,
-        "avgCostReductionVsAPct": 71.5,
-        "avgCostReductionVsBPct": 86.7,
-        "weightedCostReductionVsAPct": 58.4,
-        "weightedCostReductionVsBPct": 86.7,
-        "compilerOnlyCostReductionVsAPct": 39.1,
+        "avgLatencyMs": 5.88,
+        "fastRoutedCount": 4,
+        "frontierRoutedCount": 4,
+        "fastRoutedPct": 50,
+        "routingAccuracyPct": 100,
+        "avgCostReductionVsAPct": 63.1,
+        "avgCostReductionVsBPct": 84.3,
+        "weightedCostReductionVsAPct": 51,
+        "weightedCostReductionVsBPct": 84.3,
+        "compilerOnlyCostReductionVsAPct": 36,
         "baselineACostPer1kTurns": 8.03,
         "baselineBCostPer1kTurns": 25.11,
-        "compilerFrontierCostPer1kTurns": 4.89,
-        "compilerAdaptiveCostPer1kTurns": 3.34
+        "compilerFrontierCostPer1kTurns": 5.13,
+        "compilerAdaptiveCostPer1kTurns": 3.93
       }
     },
     "real-compiler-repo": {
       "1500": {
         "budget": 1500,
         "taskCount": 2,
-        "avgBaselineATokens": 31203,
-        "avgBaselineBTokens": 83263,
-        "avgCompiledTokens": 1480,
-        "totalBaselineATokens": 62406,
-        "totalBaselineBTokens": 166526,
-        "totalCompiledTokens": 2959,
-        "avgTokenReductionVsAPct": 95.1,
-        "avgTokenReductionVsBPct": 98.2,
-        "weightedTokenReductionVsAPct": 95.3,
-        "weightedTokenReductionVsBPct": 98.2,
-        "avgSymbolRecallPct": 87.5,
-        "microSymbolRecallPct": 83.3,
-        "tier1RecallPct": 83.3,
-        "recalledSymbols": 5,
+        "avgBaselineATokens": 43012,
+        "avgBaselineBTokens": 247741,
+        "avgCompiledTokens": 953,
+        "totalBaselineATokens": 86024,
+        "totalBaselineBTokens": 495482,
+        "totalCompiledTokens": 1906,
+        "avgTokenReductionVsAPct": 97.9,
+        "avgTokenReductionVsBPct": 99.6,
+        "weightedTokenReductionVsAPct": 97.8,
+        "weightedTokenReductionVsBPct": 99.6,
+        "avgSymbolRecallPct": 100,
+        "microSymbolRecallPct": 100,
+        "tier1RecallPct": 100,
+        "recalledSymbols": 6,
         "totalExpectedSymbols": 6,
-        "avgLatencyMs": 21.31,
-        "fastRoutedCount": 1,
-        "frontierRoutedCount": 1,
-        "fastRoutedPct": 50,
-        "routingAccuracyPct": 100,
-        "avgCostReductionVsAPct": 96.9,
-        "avgCostReductionVsBPct": 99.1,
-        "weightedCostReductionVsAPct": 97.5,
-        "weightedCostReductionVsBPct": 99.1,
-        "compilerOnlyCostReductionVsAPct": 95.3,
-        "baselineACostPer1kTurns": 78.01,
-        "baselineBCostPer1kTurns": 208.16,
-        "compilerFrontierCostPer1kTurns": 3.7,
-        "compilerAdaptiveCostPer1kTurns": 1.96
+        "avgLatencyMs": 52.58,
+        "fastRoutedCount": 2,
+        "frontierRoutedCount": 0,
+        "fastRoutedPct": 100,
+        "routingAccuracyPct": 50,
+        "avgCostReductionVsAPct": 99.8,
+        "avgCostReductionVsBPct": 100,
+        "weightedCostReductionVsAPct": 99.9,
+        "weightedCostReductionVsBPct": 100,
+        "compilerOnlyCostReductionVsAPct": 97.8,
+        "baselineACostPer1kTurns": 107.53,
+        "baselineBCostPer1kTurns": 619.35,
+        "compilerFrontierCostPer1kTurns": 2.38,
+        "compilerAdaptiveCostPer1kTurns": 0.14
       },
       "2500": {
         "budget": 2500,
         "taskCount": 2,
-        "avgBaselineATokens": 31203,
-        "avgBaselineBTokens": 83263,
-        "avgCompiledTokens": 2403,
-        "totalBaselineATokens": 62406,
-        "totalBaselineBTokens": 166526,
-        "totalCompiledTokens": 4806,
-        "avgTokenReductionVsAPct": 92,
-        "avgTokenReductionVsBPct": 97.2,
-        "weightedTokenReductionVsAPct": 92.3,
-        "weightedTokenReductionVsBPct": 97.1,
+        "avgBaselineATokens": 43012,
+        "avgBaselineBTokens": 247741,
+        "avgCompiledTokens": 1450,
+        "totalBaselineATokens": 86024,
+        "totalBaselineBTokens": 495482,
+        "totalCompiledTokens": 2900,
+        "avgTokenReductionVsAPct": 96.8,
+        "avgTokenReductionVsBPct": 99.4,
+        "weightedTokenReductionVsAPct": 96.6,
+        "weightedTokenReductionVsBPct": 99.4,
         "avgSymbolRecallPct": 100,
         "microSymbolRecallPct": 100,
-        "tier1RecallPct": 66.7,
+        "tier1RecallPct": 100,
         "recalledSymbols": 6,
         "totalExpectedSymbols": 6,
-        "avgLatencyMs": 24.8,
-        "fastRoutedCount": 0,
-        "frontierRoutedCount": 2,
-        "fastRoutedPct": 0,
-        "routingAccuracyPct": 50,
-        "avgCostReductionVsAPct": 92,
-        "avgCostReductionVsBPct": 97.2,
-        "weightedCostReductionVsAPct": 92.3,
-        "weightedCostReductionVsBPct": 97.1,
-        "compilerOnlyCostReductionVsAPct": 92.3,
-        "baselineACostPer1kTurns": 78.01,
-        "baselineBCostPer1kTurns": 208.16,
-        "compilerFrontierCostPer1kTurns": 6.01,
-        "compilerAdaptiveCostPer1kTurns": 6.01
+        "avgLatencyMs": 43.36,
+        "fastRoutedCount": 1,
+        "frontierRoutedCount": 1,
+        "fastRoutedPct": 50,
+        "routingAccuracyPct": 100,
+        "avgCostReductionVsAPct": 97.3,
+        "avgCostReductionVsBPct": 99.5,
+        "weightedCostReductionVsAPct": 97.1,
+        "weightedCostReductionVsBPct": 99.5,
+        "compilerOnlyCostReductionVsAPct": 96.6,
+        "baselineACostPer1kTurns": 107.53,
+        "baselineBCostPer1kTurns": 619.35,
+        "compilerFrontierCostPer1kTurns": 3.63,
+        "compilerAdaptiveCostPer1kTurns": 3.13
       },
       "4000": {
         "budget": 4000,
         "taskCount": 2,
-        "avgBaselineATokens": 31203,
-        "avgBaselineBTokens": 83263,
-        "avgCompiledTokens": 3961,
-        "totalBaselineATokens": 62406,
-        "totalBaselineBTokens": 166526,
-        "totalCompiledTokens": 7921,
-        "avgTokenReductionVsAPct": 86.8,
-        "avgTokenReductionVsBPct": 95.3,
-        "weightedTokenReductionVsAPct": 87.3,
-        "weightedTokenReductionVsBPct": 95.2,
-        "avgSymbolRecallPct": 87.5,
-        "microSymbolRecallPct": 83.3,
-        "tier1RecallPct": 83.3,
-        "recalledSymbols": 5,
+        "avgBaselineATokens": 43012,
+        "avgBaselineBTokens": 247741,
+        "avgCompiledTokens": 2193,
+        "totalBaselineATokens": 86024,
+        "totalBaselineBTokens": 495482,
+        "totalCompiledTokens": 4386,
+        "avgTokenReductionVsAPct": 95.3,
+        "avgTokenReductionVsBPct": 99.1,
+        "weightedTokenReductionVsAPct": 94.9,
+        "weightedTokenReductionVsBPct": 99.1,
+        "avgSymbolRecallPct": 100,
+        "microSymbolRecallPct": 100,
+        "tier1RecallPct": 100,
+        "recalledSymbols": 6,
         "totalExpectedSymbols": 6,
-        "avgLatencyMs": 24.5,
-        "fastRoutedCount": 0,
-        "frontierRoutedCount": 2,
-        "fastRoutedPct": 0,
-        "routingAccuracyPct": 50,
-        "avgCostReductionVsAPct": 86.8,
-        "avgCostReductionVsBPct": 95.3,
-        "weightedCostReductionVsAPct": 87.3,
-        "weightedCostReductionVsBPct": 95.2,
-        "compilerOnlyCostReductionVsAPct": 87.3,
-        "baselineACostPer1kTurns": 78.01,
-        "baselineBCostPer1kTurns": 208.16,
-        "compilerFrontierCostPer1kTurns": 9.9,
-        "compilerAdaptiveCostPer1kTurns": 9.9
+        "avgLatencyMs": 44.08,
+        "fastRoutedCount": 1,
+        "frontierRoutedCount": 1,
+        "fastRoutedPct": 50,
+        "routingAccuracyPct": 100,
+        "avgCostReductionVsAPct": 95.8,
+        "avgCostReductionVsBPct": 99.2,
+        "weightedCostReductionVsAPct": 95.4,
+        "weightedCostReductionVsBPct": 99.2,
+        "compilerOnlyCostReductionVsAPct": 94.9,
+        "baselineACostPer1kTurns": 107.53,
+        "baselineBCostPer1kTurns": 619.35,
+        "compilerFrontierCostPer1kTurns": 5.48,
+        "compilerAdaptiveCostPer1kTurns": 4.98
       }
     }
   },
@@ -374,156 +374,156 @@
       "compilerRuns": {
         "1500": {
           "budget": 1500,
-          "usedTokens": 916,
-          "compilerTouchedBaselineTokens": 916,
+          "usedTokens": 965,
+          "compilerTouchedBaselineTokens": 965,
           "compilerTouchedSavingsPct": 0,
-          "tokenReductionVsBaselineAPct": 37.6,
-          "tokenReductionVsBaselineBPct": 90.9,
+          "tokenReductionVsBaselineAPct": 34.3,
+          "tokenReductionVsBaselineBPct": 90.4,
           "symbolRecallPct": 100,
           "recalledSymbols": [
             {
               "expected": "computeRetryAfterMs",
               "matchedName": "computeRetryAfterMs",
               "tier": 1,
-              "score": 0.569,
+              "score": 0.786,
               "matchKind": "direct"
             },
             {
               "expected": "TokenBucketLimiter.consume",
               "matchedName": "TokenBucketLimiter.consume",
               "tier": 1,
-              "score": 0.701,
+              "score": 0.949,
               "matchKind": "direct"
             },
             {
               "expected": "RateLimitDecision",
               "matchedName": "RateLimitDecision",
-              "tier": 3,
-              "score": 0.331,
+              "tier": 1,
+              "score": 0.724,
               "matchKind": "direct"
             }
           ],
           "missedSymbols": [],
-          "tier1RecalledCount": 2,
-          "selectedSymbols": 6,
+          "tier1RecalledCount": 3,
+          "selectedSymbols": 7,
           "crossFileHops": 0,
-          "rawGraphComplexityScore": 0.17,
-          "adaptiveComplexityScore": 0.07,
+          "rawGraphComplexityScore": 0.18,
+          "adaptiveComplexityScore": 0.05,
           "t1Files": 1,
           "t1CrossFileHops": 0,
           "recommendedModelTier": "fast",
           "tierCounts": {
-            "t1": 3,
-            "t2": 0,
-            "t3": 3
+            "t1": 6,
+            "t2": 1,
+            "t3": 0
           },
-          "latencyMs": 21.29,
-          "frontierOnlyCostUsd": 0.00229,
-          "adaptiveCostUsd": 0.0001374,
-          "costReductionVsBaselineAPct": 96.3,
-          "costReductionVsBaselineBPct": 99.5
+          "latencyMs": 29.12,
+          "frontierOnlyCostUsd": 0.0024125,
+          "adaptiveCostUsd": 0.00014475,
+          "costReductionVsBaselineAPct": 96.1,
+          "costReductionVsBaselineBPct": 99.4
         },
         "2500": {
           "budget": 2500,
-          "usedTokens": 916,
-          "compilerTouchedBaselineTokens": 916,
+          "usedTokens": 965,
+          "compilerTouchedBaselineTokens": 965,
           "compilerTouchedSavingsPct": 0,
-          "tokenReductionVsBaselineAPct": 37.6,
-          "tokenReductionVsBaselineBPct": 90.9,
+          "tokenReductionVsBaselineAPct": 34.3,
+          "tokenReductionVsBaselineBPct": 90.4,
           "symbolRecallPct": 100,
           "recalledSymbols": [
             {
               "expected": "computeRetryAfterMs",
               "matchedName": "computeRetryAfterMs",
               "tier": 1,
-              "score": 0.569,
+              "score": 0.786,
               "matchKind": "direct"
             },
             {
               "expected": "TokenBucketLimiter.consume",
               "matchedName": "TokenBucketLimiter.consume",
               "tier": 1,
-              "score": 0.701,
+              "score": 0.949,
               "matchKind": "direct"
             },
             {
               "expected": "RateLimitDecision",
               "matchedName": "RateLimitDecision",
-              "tier": 3,
-              "score": 0.331,
+              "tier": 1,
+              "score": 0.724,
               "matchKind": "direct"
             }
           ],
           "missedSymbols": [],
-          "tier1RecalledCount": 2,
-          "selectedSymbols": 6,
+          "tier1RecalledCount": 3,
+          "selectedSymbols": 7,
           "crossFileHops": 0,
-          "rawGraphComplexityScore": 0.17,
-          "adaptiveComplexityScore": 0.07,
+          "rawGraphComplexityScore": 0.18,
+          "adaptiveComplexityScore": 0.05,
           "t1Files": 1,
           "t1CrossFileHops": 0,
           "recommendedModelTier": "fast",
           "tierCounts": {
-            "t1": 3,
-            "t2": 0,
-            "t3": 3
+            "t1": 6,
+            "t2": 1,
+            "t3": 0
           },
-          "latencyMs": 13.18,
-          "frontierOnlyCostUsd": 0.00229,
-          "adaptiveCostUsd": 0.0001374,
-          "costReductionVsBaselineAPct": 96.3,
-          "costReductionVsBaselineBPct": 99.5
+          "latencyMs": 11.95,
+          "frontierOnlyCostUsd": 0.0024125,
+          "adaptiveCostUsd": 0.00014475,
+          "costReductionVsBaselineAPct": 96.1,
+          "costReductionVsBaselineBPct": 99.4
         },
         "4000": {
           "budget": 4000,
-          "usedTokens": 916,
-          "compilerTouchedBaselineTokens": 916,
+          "usedTokens": 965,
+          "compilerTouchedBaselineTokens": 965,
           "compilerTouchedSavingsPct": 0,
-          "tokenReductionVsBaselineAPct": 37.6,
-          "tokenReductionVsBaselineBPct": 90.9,
+          "tokenReductionVsBaselineAPct": 34.3,
+          "tokenReductionVsBaselineBPct": 90.4,
           "symbolRecallPct": 100,
           "recalledSymbols": [
             {
               "expected": "computeRetryAfterMs",
               "matchedName": "computeRetryAfterMs",
               "tier": 1,
-              "score": 0.569,
+              "score": 0.786,
               "matchKind": "direct"
             },
             {
               "expected": "TokenBucketLimiter.consume",
               "matchedName": "TokenBucketLimiter.consume",
               "tier": 1,
-              "score": 0.701,
+              "score": 0.949,
               "matchKind": "direct"
             },
             {
               "expected": "RateLimitDecision",
               "matchedName": "RateLimitDecision",
-              "tier": 3,
-              "score": 0.331,
+              "tier": 1,
+              "score": 0.724,
               "matchKind": "direct"
             }
           ],
           "missedSymbols": [],
-          "tier1RecalledCount": 2,
-          "selectedSymbols": 6,
+          "tier1RecalledCount": 3,
+          "selectedSymbols": 7,
           "crossFileHops": 0,
-          "rawGraphComplexityScore": 0.17,
-          "adaptiveComplexityScore": 0.07,
+          "rawGraphComplexityScore": 0.18,
+          "adaptiveComplexityScore": 0.05,
           "t1Files": 1,
           "t1CrossFileHops": 0,
           "recommendedModelTier": "fast",
           "tierCounts": {
-            "t1": 3,
-            "t2": 0,
-            "t3": 3
+            "t1": 6,
+            "t2": 1,
+            "t3": 0
           },
-          "latencyMs": 14.28,
-          "frontierOnlyCostUsd": 0.00229,
-          "adaptiveCostUsd": 0.0001374,
-          "costReductionVsBaselineAPct": 96.3,
-          "costReductionVsBaselineBPct": 99.5
+          "latencyMs": 5.64,
+          "frontierOnlyCostUsd": 0.0024125,
+          "adaptiveCostUsd": 0.00014475,
+          "costReductionVsBaselineAPct": 96.1,
+          "costReductionVsBaselineBPct": 99.4
         }
       }
     },
@@ -563,32 +563,32 @@
       "compilerRuns": {
         "1500": {
           "budget": 1500,
-          "usedTokens": 897,
-          "compilerTouchedBaselineTokens": 897,
+          "usedTokens": 979,
+          "compilerTouchedBaselineTokens": 979,
           "compilerTouchedSavingsPct": 0,
-          "tokenReductionVsBaselineAPct": 40.6,
-          "tokenReductionVsBaselineBPct": 91.1,
+          "tokenReductionVsBaselineAPct": 35.1,
+          "tokenReductionVsBaselineBPct": 90.3,
           "symbolRecallPct": 100,
           "recalledSymbols": [
             {
               "expected": "evaluate_velocity_risk",
               "matchedName": "evaluate_velocity_risk",
               "tier": 1,
-              "score": 0.815,
+              "score": 0.861,
               "matchKind": "direct"
             },
             {
               "expected": "FraudScorer.score_transaction",
               "matchedName": "FraudScorer.score_transaction",
               "tier": 1,
-              "score": 0.95,
+              "score": 1,
               "matchKind": "direct"
             },
             {
               "expected": "classify_risk_band",
               "matchedName": "classify_risk_band",
               "tier": 1,
-              "score": 0.518,
+              "score": 0.752,
               "matchKind": "direct"
             }
           ],
@@ -597,7 +597,7 @@
           "selectedSymbols": 7,
           "crossFileHops": 0,
           "rawGraphComplexityScore": 0.13,
-          "adaptiveComplexityScore": 0.04,
+          "adaptiveComplexityScore": 0.02,
           "t1Files": 1,
           "t1CrossFileHops": 0,
           "recommendedModelTier": "fast",
@@ -606,40 +606,40 @@
             "t2": 1,
             "t3": 0
           },
-          "latencyMs": 18.32,
-          "frontierOnlyCostUsd": 0.0022425,
-          "adaptiveCostUsd": 0.00013455,
-          "costReductionVsBaselineAPct": 96.4,
-          "costReductionVsBaselineBPct": 99.5
+          "latencyMs": 5.07,
+          "frontierOnlyCostUsd": 0.0024475,
+          "adaptiveCostUsd": 0.00014685,
+          "costReductionVsBaselineAPct": 96.1,
+          "costReductionVsBaselineBPct": 99.4
         },
         "2500": {
           "budget": 2500,
-          "usedTokens": 897,
-          "compilerTouchedBaselineTokens": 897,
+          "usedTokens": 979,
+          "compilerTouchedBaselineTokens": 979,
           "compilerTouchedSavingsPct": 0,
-          "tokenReductionVsBaselineAPct": 40.6,
-          "tokenReductionVsBaselineBPct": 91.1,
+          "tokenReductionVsBaselineAPct": 35.1,
+          "tokenReductionVsBaselineBPct": 90.3,
           "symbolRecallPct": 100,
           "recalledSymbols": [
             {
               "expected": "evaluate_velocity_risk",
               "matchedName": "evaluate_velocity_risk",
               "tier": 1,
-              "score": 0.815,
+              "score": 0.861,
               "matchKind": "direct"
             },
             {
               "expected": "FraudScorer.score_transaction",
               "matchedName": "FraudScorer.score_transaction",
               "tier": 1,
-              "score": 0.95,
+              "score": 1,
               "matchKind": "direct"
             },
             {
               "expected": "classify_risk_band",
               "matchedName": "classify_risk_band",
               "tier": 1,
-              "score": 0.518,
+              "score": 0.752,
               "matchKind": "direct"
             }
           ],
@@ -648,7 +648,7 @@
           "selectedSymbols": 7,
           "crossFileHops": 0,
           "rawGraphComplexityScore": 0.13,
-          "adaptiveComplexityScore": 0.04,
+          "adaptiveComplexityScore": 0.02,
           "t1Files": 1,
           "t1CrossFileHops": 0,
           "recommendedModelTier": "fast",
@@ -657,40 +657,40 @@
             "t2": 1,
             "t3": 0
           },
-          "latencyMs": 12.17,
-          "frontierOnlyCostUsd": 0.0022425,
-          "adaptiveCostUsd": 0.00013455,
-          "costReductionVsBaselineAPct": 96.4,
-          "costReductionVsBaselineBPct": 99.5
+          "latencyMs": 5.5,
+          "frontierOnlyCostUsd": 0.0024475,
+          "adaptiveCostUsd": 0.00014685,
+          "costReductionVsBaselineAPct": 96.1,
+          "costReductionVsBaselineBPct": 99.4
         },
         "4000": {
           "budget": 4000,
-          "usedTokens": 897,
-          "compilerTouchedBaselineTokens": 897,
+          "usedTokens": 979,
+          "compilerTouchedBaselineTokens": 979,
           "compilerTouchedSavingsPct": 0,
-          "tokenReductionVsBaselineAPct": 40.6,
-          "tokenReductionVsBaselineBPct": 91.1,
+          "tokenReductionVsBaselineAPct": 35.1,
+          "tokenReductionVsBaselineBPct": 90.3,
           "symbolRecallPct": 100,
           "recalledSymbols": [
             {
               "expected": "evaluate_velocity_risk",
               "matchedName": "evaluate_velocity_risk",
               "tier": 1,
-              "score": 0.815,
+              "score": 0.861,
               "matchKind": "direct"
             },
             {
               "expected": "FraudScorer.score_transaction",
               "matchedName": "FraudScorer.score_transaction",
               "tier": 1,
-              "score": 0.95,
+              "score": 1,
               "matchKind": "direct"
             },
             {
               "expected": "classify_risk_band",
               "matchedName": "classify_risk_band",
               "tier": 1,
-              "score": 0.518,
+              "score": 0.752,
               "matchKind": "direct"
             }
           ],
@@ -699,7 +699,7 @@
           "selectedSymbols": 7,
           "crossFileHops": 0,
           "rawGraphComplexityScore": 0.13,
-          "adaptiveComplexityScore": 0.04,
+          "adaptiveComplexityScore": 0.02,
           "t1Files": 1,
           "t1CrossFileHops": 0,
           "recommendedModelTier": "fast",
@@ -708,11 +708,11 @@
             "t2": 1,
             "t3": 0
           },
-          "latencyMs": 13.76,
-          "frontierOnlyCostUsd": 0.0022425,
-          "adaptiveCostUsd": 0.00013455,
-          "costReductionVsBaselineAPct": 96.4,
-          "costReductionVsBaselineBPct": 99.5
+          "latencyMs": 6.85,
+          "frontierOnlyCostUsd": 0.0024475,
+          "adaptiveCostUsd": 0.00014685,
+          "costReductionVsBaselineAPct": 96.1,
+          "costReductionVsBaselineBPct": 99.4
         }
       }
     },
@@ -752,25 +752,25 @@
       "compilerRuns": {
         "1500": {
           "budget": 1500,
-          "usedTokens": 1322,
-          "compilerTouchedBaselineTokens": 5752,
-          "compilerTouchedSavingsPct": 77,
-          "tokenReductionVsBaselineAPct": 12.4,
-          "tokenReductionVsBaselineBPct": 86.8,
+          "usedTokens": 1136,
+          "compilerTouchedBaselineTokens": 1136,
+          "compilerTouchedSavingsPct": 0,
+          "tokenReductionVsBaselineAPct": 24.7,
+          "tokenReductionVsBaselineBPct": 88.7,
           "symbolRecallPct": 100,
           "recalledSymbols": [
             {
               "expected": "calculate_vat_amount",
               "matchedName": "calculate_vat_amount",
               "tier": 1,
-              "score": 0.801,
+              "score": 0.899,
               "matchKind": "direct"
             },
             {
               "expected": "round_currency",
               "matchedName": "round_currency",
               "tier": 1,
-              "score": 0.517,
+              "score": 0.702,
               "matchKind": "direct"
             },
             {
@@ -783,45 +783,45 @@
           ],
           "missedSymbols": [],
           "tier1RecalledCount": 3,
-          "selectedSymbols": 16,
-          "crossFileHops": 8,
-          "rawGraphComplexityScore": 0.79,
-          "adaptiveComplexityScore": 0.06,
+          "selectedSymbols": 8,
+          "crossFileHops": 0,
+          "rawGraphComplexityScore": 0.14,
+          "adaptiveComplexityScore": 0.03,
           "t1Files": 1,
           "t1CrossFileHops": 0,
           "recommendedModelTier": "fast",
           "tierCounts": {
-            "t1": 6,
-            "t2": 5,
-            "t3": 5
+            "t1": 7,
+            "t2": 1,
+            "t3": 0
           },
-          "latencyMs": 12.3,
-          "frontierOnlyCostUsd": 0.003305,
-          "adaptiveCostUsd": 0.0001983,
-          "costReductionVsBaselineAPct": 94.7,
-          "costReductionVsBaselineBPct": 99.2
+          "latencyMs": 4.88,
+          "frontierOnlyCostUsd": 0.00284,
+          "adaptiveCostUsd": 0.0001704,
+          "costReductionVsBaselineAPct": 95.5,
+          "costReductionVsBaselineBPct": 99.3
         },
         "2500": {
           "budget": 2500,
-          "usedTokens": 1322,
-          "compilerTouchedBaselineTokens": 5752,
-          "compilerTouchedSavingsPct": 77,
-          "tokenReductionVsBaselineAPct": 12.4,
-          "tokenReductionVsBaselineBPct": 86.8,
+          "usedTokens": 1136,
+          "compilerTouchedBaselineTokens": 1136,
+          "compilerTouchedSavingsPct": 0,
+          "tokenReductionVsBaselineAPct": 24.7,
+          "tokenReductionVsBaselineBPct": 88.7,
           "symbolRecallPct": 100,
           "recalledSymbols": [
             {
               "expected": "calculate_vat_amount",
               "matchedName": "calculate_vat_amount",
               "tier": 1,
-              "score": 0.801,
+              "score": 0.899,
               "matchKind": "direct"
             },
             {
               "expected": "round_currency",
               "matchedName": "round_currency",
               "tier": 1,
-              "score": 0.517,
+              "score": 0.702,
               "matchKind": "direct"
             },
             {
@@ -834,45 +834,45 @@
           ],
           "missedSymbols": [],
           "tier1RecalledCount": 3,
-          "selectedSymbols": 16,
-          "crossFileHops": 8,
-          "rawGraphComplexityScore": 0.79,
-          "adaptiveComplexityScore": 0.06,
+          "selectedSymbols": 8,
+          "crossFileHops": 0,
+          "rawGraphComplexityScore": 0.14,
+          "adaptiveComplexityScore": 0.03,
           "t1Files": 1,
           "t1CrossFileHops": 0,
           "recommendedModelTier": "fast",
           "tierCounts": {
-            "t1": 6,
-            "t2": 5,
-            "t3": 5
+            "t1": 7,
+            "t2": 1,
+            "t3": 0
           },
-          "latencyMs": 13.5,
-          "frontierOnlyCostUsd": 0.003305,
-          "adaptiveCostUsd": 0.0001983,
-          "costReductionVsBaselineAPct": 94.7,
-          "costReductionVsBaselineBPct": 99.2
+          "latencyMs": 4.87,
+          "frontierOnlyCostUsd": 0.00284,
+          "adaptiveCostUsd": 0.0001704,
+          "costReductionVsBaselineAPct": 95.5,
+          "costReductionVsBaselineBPct": 99.3
         },
         "4000": {
           "budget": 4000,
-          "usedTokens": 1322,
-          "compilerTouchedBaselineTokens": 5752,
-          "compilerTouchedSavingsPct": 77,
-          "tokenReductionVsBaselineAPct": 12.4,
-          "tokenReductionVsBaselineBPct": 86.8,
+          "usedTokens": 1136,
+          "compilerTouchedBaselineTokens": 1136,
+          "compilerTouchedSavingsPct": 0,
+          "tokenReductionVsBaselineAPct": 24.7,
+          "tokenReductionVsBaselineBPct": 88.7,
           "symbolRecallPct": 100,
           "recalledSymbols": [
             {
               "expected": "calculate_vat_amount",
               "matchedName": "calculate_vat_amount",
               "tier": 1,
-              "score": 0.801,
+              "score": 0.899,
               "matchKind": "direct"
             },
             {
               "expected": "round_currency",
               "matchedName": "round_currency",
               "tier": 1,
-              "score": 0.517,
+              "score": 0.702,
               "matchKind": "direct"
             },
             {
@@ -885,23 +885,23 @@
           ],
           "missedSymbols": [],
           "tier1RecalledCount": 3,
-          "selectedSymbols": 16,
-          "crossFileHops": 8,
-          "rawGraphComplexityScore": 0.79,
-          "adaptiveComplexityScore": 0.06,
+          "selectedSymbols": 8,
+          "crossFileHops": 0,
+          "rawGraphComplexityScore": 0.14,
+          "adaptiveComplexityScore": 0.03,
           "t1Files": 1,
           "t1CrossFileHops": 0,
           "recommendedModelTier": "fast",
           "tierCounts": {
-            "t1": 6,
-            "t2": 5,
-            "t3": 5
+            "t1": 7,
+            "t2": 1,
+            "t3": 0
           },
-          "latencyMs": 9.88,
-          "frontierOnlyCostUsd": 0.003305,
-          "adaptiveCostUsd": 0.0001983,
-          "costReductionVsBaselineAPct": 94.7,
-          "costReductionVsBaselineBPct": 99.2
+          "latencyMs": 4.56,
+          "frontierOnlyCostUsd": 0.00284,
+          "adaptiveCostUsd": 0.0001704,
+          "costReductionVsBaselineAPct": 95.5,
+          "costReductionVsBaselineBPct": 99.3
         }
       }
     },
@@ -943,156 +943,156 @@
       "compilerRuns": {
         "1500": {
           "budget": 1500,
-          "usedTokens": 881,
-          "compilerTouchedBaselineTokens": 881,
+          "usedTokens": 1013,
+          "compilerTouchedBaselineTokens": 1013,
           "compilerTouchedSavingsPct": 0,
-          "tokenReductionVsBaselineAPct": 71.6,
-          "tokenReductionVsBaselineBPct": 91.2,
+          "tokenReductionVsBaselineAPct": 67.3,
+          "tokenReductionVsBaselineBPct": 89.9,
           "symbolRecallPct": 100,
           "recalledSymbols": [
             {
               "expected": "computeRequestHash",
               "matchedName": "computeRequestHash",
               "tier": 1,
-              "score": 0.267,
+              "score": 0.663,
               "matchKind": "direct"
             },
             {
               "expected": "IdempotencyStore.acquireIdempotencyLock",
               "matchedName": "IdempotencyStore.acquireIdempotencyLock",
               "tier": 1,
-              "score": 0.639,
+              "score": 0.899,
               "matchKind": "direct"
             },
             {
               "expected": "IdempotencyStore.evictExpiredKeys",
               "matchedName": "IdempotencyStore.evictExpiredKeys",
               "tier": 1,
-              "score": 0.331,
+              "score": 0.783,
               "matchKind": "direct"
             }
           ],
           "missedSymbols": [],
           "tier1RecalledCount": 3,
-          "selectedSymbols": 6,
+          "selectedSymbols": 7,
           "crossFileHops": 0,
-          "rawGraphComplexityScore": 0.14,
-          "adaptiveComplexityScore": 0.04,
+          "rawGraphComplexityScore": 0.15,
+          "adaptiveComplexityScore": 0.03,
           "t1Files": 1,
           "t1CrossFileHops": 0,
           "recommendedModelTier": "fast",
           "tierCounts": {
-            "t1": 4,
-            "t2": 0,
-            "t3": 2
+            "t1": 6,
+            "t2": 1,
+            "t3": 0
           },
-          "latencyMs": 18.98,
-          "frontierOnlyCostUsd": 0.0022025,
-          "adaptiveCostUsd": 0.00013215000000000001,
-          "costReductionVsBaselineAPct": 98.3,
-          "costReductionVsBaselineBPct": 99.5
+          "latencyMs": 5.13,
+          "frontierOnlyCostUsd": 0.0025325,
+          "adaptiveCostUsd": 0.00015194999999999998,
+          "costReductionVsBaselineAPct": 98,
+          "costReductionVsBaselineBPct": 99.4
         },
         "2500": {
           "budget": 2500,
-          "usedTokens": 881,
-          "compilerTouchedBaselineTokens": 881,
+          "usedTokens": 1013,
+          "compilerTouchedBaselineTokens": 1013,
           "compilerTouchedSavingsPct": 0,
-          "tokenReductionVsBaselineAPct": 71.6,
-          "tokenReductionVsBaselineBPct": 91.2,
+          "tokenReductionVsBaselineAPct": 67.3,
+          "tokenReductionVsBaselineBPct": 89.9,
           "symbolRecallPct": 100,
           "recalledSymbols": [
             {
               "expected": "computeRequestHash",
               "matchedName": "computeRequestHash",
               "tier": 1,
-              "score": 0.267,
+              "score": 0.663,
               "matchKind": "direct"
             },
             {
               "expected": "IdempotencyStore.acquireIdempotencyLock",
               "matchedName": "IdempotencyStore.acquireIdempotencyLock",
               "tier": 1,
-              "score": 0.639,
+              "score": 0.899,
               "matchKind": "direct"
             },
             {
               "expected": "IdempotencyStore.evictExpiredKeys",
               "matchedName": "IdempotencyStore.evictExpiredKeys",
               "tier": 1,
-              "score": 0.331,
+              "score": 0.783,
               "matchKind": "direct"
             }
           ],
           "missedSymbols": [],
           "tier1RecalledCount": 3,
-          "selectedSymbols": 6,
+          "selectedSymbols": 7,
           "crossFileHops": 0,
-          "rawGraphComplexityScore": 0.14,
-          "adaptiveComplexityScore": 0.04,
+          "rawGraphComplexityScore": 0.15,
+          "adaptiveComplexityScore": 0.03,
           "t1Files": 1,
           "t1CrossFileHops": 0,
           "recommendedModelTier": "fast",
           "tierCounts": {
-            "t1": 4,
-            "t2": 0,
-            "t3": 2
+            "t1": 6,
+            "t2": 1,
+            "t3": 0
           },
-          "latencyMs": 10.55,
-          "frontierOnlyCostUsd": 0.0022025,
-          "adaptiveCostUsd": 0.00013215000000000001,
-          "costReductionVsBaselineAPct": 98.3,
-          "costReductionVsBaselineBPct": 99.5
+          "latencyMs": 4.74,
+          "frontierOnlyCostUsd": 0.0025325,
+          "adaptiveCostUsd": 0.00015194999999999998,
+          "costReductionVsBaselineAPct": 98,
+          "costReductionVsBaselineBPct": 99.4
         },
         "4000": {
           "budget": 4000,
-          "usedTokens": 881,
-          "compilerTouchedBaselineTokens": 881,
+          "usedTokens": 1013,
+          "compilerTouchedBaselineTokens": 1013,
           "compilerTouchedSavingsPct": 0,
-          "tokenReductionVsBaselineAPct": 71.6,
-          "tokenReductionVsBaselineBPct": 91.2,
+          "tokenReductionVsBaselineAPct": 67.3,
+          "tokenReductionVsBaselineBPct": 89.9,
           "symbolRecallPct": 100,
           "recalledSymbols": [
             {
               "expected": "computeRequestHash",
               "matchedName": "computeRequestHash",
               "tier": 1,
-              "score": 0.267,
+              "score": 0.663,
               "matchKind": "direct"
             },
             {
               "expected": "IdempotencyStore.acquireIdempotencyLock",
               "matchedName": "IdempotencyStore.acquireIdempotencyLock",
               "tier": 1,
-              "score": 0.639,
+              "score": 0.899,
               "matchKind": "direct"
             },
             {
               "expected": "IdempotencyStore.evictExpiredKeys",
               "matchedName": "IdempotencyStore.evictExpiredKeys",
               "tier": 1,
-              "score": 0.331,
+              "score": 0.783,
               "matchKind": "direct"
             }
           ],
           "missedSymbols": [],
           "tier1RecalledCount": 3,
-          "selectedSymbols": 6,
+          "selectedSymbols": 7,
           "crossFileHops": 0,
-          "rawGraphComplexityScore": 0.14,
-          "adaptiveComplexityScore": 0.04,
+          "rawGraphComplexityScore": 0.15,
+          "adaptiveComplexityScore": 0.03,
           "t1Files": 1,
           "t1CrossFileHops": 0,
           "recommendedModelTier": "fast",
           "tierCounts": {
-            "t1": 4,
-            "t2": 0,
-            "t3": 2
+            "t1": 6,
+            "t2": 1,
+            "t3": 0
           },
-          "latencyMs": 11.78,
-          "frontierOnlyCostUsd": 0.0022025,
-          "adaptiveCostUsd": 0.00013215000000000001,
-          "costReductionVsBaselineAPct": 98.3,
-          "costReductionVsBaselineBPct": 99.5
+          "latencyMs": 5.09,
+          "frontierOnlyCostUsd": 0.0025325,
+          "adaptiveCostUsd": 0.00015194999999999998,
+          "costReductionVsBaselineAPct": 98,
+          "costReductionVsBaselineBPct": 99.4
         }
       }
     },
@@ -1136,25 +1136,25 @@
       "compilerRuns": {
         "1500": {
           "budget": 1500,
-          "usedTokens": 1236,
-          "compilerTouchedBaselineTokens": 5624,
-          "compilerTouchedSavingsPct": 78,
-          "tokenReductionVsBaselineAPct": 59.8,
-          "tokenReductionVsBaselineBPct": 87.7,
+          "usedTokens": 1390,
+          "compilerTouchedBaselineTokens": 2392,
+          "compilerTouchedSavingsPct": 41.9,
+          "tokenReductionVsBaselineAPct": 54.8,
+          "tokenReductionVsBaselineBPct": 86.2,
           "symbolRecallPct": 100,
           "recalledSymbols": [
             {
               "expected": "hasPermission",
               "matchedName": "hasPermission",
               "tier": 1,
-              "score": 0.53,
+              "score": 0.67,
               "matchKind": "direct"
             },
             {
               "expected": "AuthService.assertScope",
               "matchedName": "AuthService.assertScope",
               "tier": 1,
-              "score": 0.67,
+              "score": 0.785,
               "matchKind": "direct"
             },
             {
@@ -1168,51 +1168,51 @@
               "expected": "authenticateRequest",
               "matchedName": "authenticateRequest",
               "tier": 1,
-              "score": 0.535,
+              "score": 0.787,
               "matchKind": "direct"
             }
           ],
           "missedSymbols": [],
           "tier1RecalledCount": 4,
-          "selectedSymbols": 22,
-          "crossFileHops": 15,
-          "rawGraphComplexityScore": 0.92,
-          "adaptiveComplexityScore": 0.37,
-          "t1Files": 2,
-          "t1CrossFileHops": 3,
-          "recommendedModelTier": "fast",
+          "selectedSymbols": 14,
+          "crossFileHops": 8,
+          "rawGraphComplexityScore": 0.72,
+          "adaptiveComplexityScore": 0.64,
+          "t1Files": 3,
+          "t1CrossFileHops": 6,
+          "recommendedModelTier": "frontier",
           "tierCounts": {
-            "t1": 6,
-            "t2": 8,
-            "t3": 8
+            "t1": 11,
+            "t2": 3,
+            "t3": 0
           },
-          "latencyMs": 19.03,
-          "frontierOnlyCostUsd": 0.00309,
-          "adaptiveCostUsd": 0.0001854,
-          "costReductionVsBaselineAPct": 97.6,
-          "costReductionVsBaselineBPct": 99.3
+          "latencyMs": 6.28,
+          "frontierOnlyCostUsd": 0.003475,
+          "adaptiveCostUsd": 0.003475,
+          "costReductionVsBaselineAPct": 54.8,
+          "costReductionVsBaselineBPct": 86.2
         },
         "2500": {
           "budget": 2500,
-          "usedTokens": 1236,
-          "compilerTouchedBaselineTokens": 5624,
-          "compilerTouchedSavingsPct": 78,
-          "tokenReductionVsBaselineAPct": 59.8,
-          "tokenReductionVsBaselineBPct": 87.7,
+          "usedTokens": 2129,
+          "compilerTouchedBaselineTokens": 2392,
+          "compilerTouchedSavingsPct": 11,
+          "tokenReductionVsBaselineAPct": 30.7,
+          "tokenReductionVsBaselineBPct": 78.8,
           "symbolRecallPct": 100,
           "recalledSymbols": [
             {
               "expected": "hasPermission",
               "matchedName": "hasPermission",
               "tier": 1,
-              "score": 0.53,
+              "score": 0.67,
               "matchKind": "direct"
             },
             {
               "expected": "AuthService.assertScope",
               "matchedName": "AuthService.assertScope",
               "tier": 1,
-              "score": 0.67,
+              "score": 0.785,
               "matchKind": "direct"
             },
             {
@@ -1226,51 +1226,51 @@
               "expected": "authenticateRequest",
               "matchedName": "authenticateRequest",
               "tier": 1,
-              "score": 0.535,
+              "score": 0.787,
               "matchKind": "direct"
             }
           ],
           "missedSymbols": [],
           "tier1RecalledCount": 4,
-          "selectedSymbols": 22,
-          "crossFileHops": 15,
-          "rawGraphComplexityScore": 0.92,
-          "adaptiveComplexityScore": 0.37,
-          "t1Files": 2,
-          "t1CrossFileHops": 3,
-          "recommendedModelTier": "fast",
+          "selectedSymbols": 18,
+          "crossFileHops": 8,
+          "rawGraphComplexityScore": 0.74,
+          "adaptiveComplexityScore": 0.71,
+          "t1Files": 3,
+          "t1CrossFileHops": 6,
+          "recommendedModelTier": "frontier",
           "tierCounts": {
-            "t1": 6,
-            "t2": 8,
-            "t3": 8
+            "t1": 17,
+            "t2": 1,
+            "t3": 0
           },
-          "latencyMs": 8.22,
-          "frontierOnlyCostUsd": 0.00309,
-          "adaptiveCostUsd": 0.0001854,
-          "costReductionVsBaselineAPct": 97.6,
-          "costReductionVsBaselineBPct": 99.3
+          "latencyMs": 6.74,
+          "frontierOnlyCostUsd": 0.0053225,
+          "adaptiveCostUsd": 0.0053225,
+          "costReductionVsBaselineAPct": 30.7,
+          "costReductionVsBaselineBPct": 78.8
         },
         "4000": {
           "budget": 4000,
-          "usedTokens": 1236,
-          "compilerTouchedBaselineTokens": 5624,
-          "compilerTouchedSavingsPct": 78,
-          "tokenReductionVsBaselineAPct": 59.8,
-          "tokenReductionVsBaselineBPct": 87.7,
+          "usedTokens": 2129,
+          "compilerTouchedBaselineTokens": 2392,
+          "compilerTouchedSavingsPct": 11,
+          "tokenReductionVsBaselineAPct": 30.7,
+          "tokenReductionVsBaselineBPct": 78.8,
           "symbolRecallPct": 100,
           "recalledSymbols": [
             {
               "expected": "hasPermission",
               "matchedName": "hasPermission",
               "tier": 1,
-              "score": 0.53,
+              "score": 0.67,
               "matchKind": "direct"
             },
             {
               "expected": "AuthService.assertScope",
               "matchedName": "AuthService.assertScope",
               "tier": 1,
-              "score": 0.67,
+              "score": 0.785,
               "matchKind": "direct"
             },
             {
@@ -1284,29 +1284,29 @@
               "expected": "authenticateRequest",
               "matchedName": "authenticateRequest",
               "tier": 1,
-              "score": 0.535,
+              "score": 0.787,
               "matchKind": "direct"
             }
           ],
           "missedSymbols": [],
           "tier1RecalledCount": 4,
-          "selectedSymbols": 22,
-          "crossFileHops": 15,
-          "rawGraphComplexityScore": 0.92,
-          "adaptiveComplexityScore": 0.37,
-          "t1Files": 2,
-          "t1CrossFileHops": 3,
-          "recommendedModelTier": "fast",
+          "selectedSymbols": 18,
+          "crossFileHops": 8,
+          "rawGraphComplexityScore": 0.74,
+          "adaptiveComplexityScore": 0.71,
+          "t1Files": 3,
+          "t1CrossFileHops": 6,
+          "recommendedModelTier": "frontier",
           "tierCounts": {
-            "t1": 6,
-            "t2": 8,
-            "t3": 8
+            "t1": 17,
+            "t2": 1,
+            "t3": 0
           },
-          "latencyMs": 7.82,
-          "frontierOnlyCostUsd": 0.00309,
-          "adaptiveCostUsd": 0.0001854,
-          "costReductionVsBaselineAPct": 97.6,
-          "costReductionVsBaselineBPct": 99.3
+          "latencyMs": 4.58,
+          "frontierOnlyCostUsd": 0.0053225,
+          "adaptiveCostUsd": 0.0053225,
+          "costReductionVsBaselineAPct": 30.7,
+          "costReductionVsBaselineBPct": 78.8
         }
       }
     },
@@ -1352,167 +1352,177 @@
       "compilerRuns": {
         "1500": {
           "budget": 1500,
-          "usedTokens": 1498,
-          "compilerTouchedBaselineTokens": 3556,
-          "compilerTouchedSavingsPct": 57.9,
+          "usedTokens": 1497,
+          "compilerTouchedBaselineTokens": 4238,
+          "compilerTouchedSavingsPct": 64.7,
           "tokenReductionVsBaselineAPct": 73,
           "tokenReductionVsBaselineBPct": 85.1,
-          "symbolRecallPct": 75,
-          "recalledSymbols": [
-            {
-              "expected": "OrderService.cancelOrderWithRefund",
-              "matchedName": "OrderService.cancelOrderWithRefund",
-              "tier": 1,
-              "score": 0.784,
-              "matchKind": "direct"
-            },
-            {
-              "expected": "BillingService.issueRefund",
-              "matchedName": "BillingService.issueRefund",
-              "tier": 2,
-              "score": 0.586,
-              "matchKind": "direct"
-            },
-            {
-              "expected": "WebhookProcessor.handleChargeRefunded",
-              "matchedName": "WebhookProcessor.handleChargeRefunded",
-              "tier": 1,
-              "score": 0.603,
-              "matchKind": "direct"
-            }
-          ],
-          "missedSymbols": [
-            "OrderStatus"
-          ],
-          "tier1RecalledCount": 2,
-          "selectedSymbols": 8,
-          "crossFileHops": 8,
-          "rawGraphComplexityScore": 0.59,
-          "adaptiveComplexityScore": 0.71,
-          "t1Files": 3,
-          "t1CrossFileHops": 5,
-          "recommendedModelTier": "frontier",
-          "tierCounts": {
-            "t1": 5,
-            "t2": 3,
-            "t3": 0
-          },
-          "latencyMs": 6.19,
-          "frontierOnlyCostUsd": 0.003745,
-          "adaptiveCostUsd": 0.003745,
-          "costReductionVsBaselineAPct": 73,
-          "costReductionVsBaselineBPct": 85.1
-        },
-        "2500": {
-          "budget": 2500,
-          "usedTokens": 2462,
-          "compilerTouchedBaselineTokens": 3556,
-          "compilerTouchedSavingsPct": 30.8,
-          "tokenReductionVsBaselineAPct": 55.7,
-          "tokenReductionVsBaselineBPct": 75.5,
-          "symbolRecallPct": 75,
-          "recalledSymbols": [
-            {
-              "expected": "OrderService.cancelOrderWithRefund",
-              "matchedName": "OrderService.cancelOrderWithRefund",
-              "tier": 2,
-              "score": 0.784,
-              "matchKind": "direct"
-            },
-            {
-              "expected": "BillingService.issueRefund",
-              "matchedName": "BillingService [Tier-1 full class body]",
-              "tier": 1,
-              "score": 0.943,
-              "matchKind": "enclosing-tier1-class"
-            },
-            {
-              "expected": "WebhookProcessor.handleChargeRefunded",
-              "matchedName": "WebhookProcessor.handleChargeRefunded",
-              "tier": 1,
-              "score": 0.603,
-              "matchKind": "direct"
-            }
-          ],
-          "missedSymbols": [
-            "OrderStatus"
-          ],
-          "tier1RecalledCount": 2,
-          "selectedSymbols": 5,
-          "crossFileHops": 5,
-          "rawGraphComplexityScore": 0.41,
-          "adaptiveComplexityScore": 0.64,
-          "t1Files": 3,
-          "t1CrossFileHops": 3,
-          "recommendedModelTier": "frontier",
-          "tierCounts": {
-            "t1": 4,
-            "t2": 1,
-            "t3": 0
-          },
-          "latencyMs": 6.48,
-          "frontierOnlyCostUsd": 0.006155,
-          "adaptiveCostUsd": 0.006155,
-          "costReductionVsBaselineAPct": 55.7,
-          "costReductionVsBaselineBPct": 75.5
-        },
-        "4000": {
-          "budget": 4000,
-          "usedTokens": 3634,
-          "compilerTouchedBaselineTokens": 5553,
-          "compilerTouchedSavingsPct": 34.6,
-          "tokenReductionVsBaselineAPct": 34.6,
-          "tokenReductionVsBaselineBPct": 63.8,
           "symbolRecallPct": 100,
           "recalledSymbols": [
             {
               "expected": "OrderService.cancelOrderWithRefund",
               "matchedName": "OrderService.cancelOrderWithRefund",
               "tier": 1,
-              "score": 0.784,
+              "score": 0.75,
               "matchKind": "direct"
             },
             {
               "expected": "BillingService.issueRefund",
               "matchedName": "BillingService.issueRefund",
               "tier": 1,
-              "score": 0.586,
+              "score": 0.943,
               "matchKind": "direct"
             },
             {
               "expected": "WebhookProcessor.handleChargeRefunded",
               "matchedName": "WebhookProcessor.handleChargeRefunded",
               "tier": 1,
-              "score": 0.603,
+              "score": 0.973,
               "matchKind": "direct"
             },
             {
               "expected": "OrderStatus",
               "matchedName": "OrderStatus",
-              "tier": 3,
-              "score": 0.24,
+              "tier": 1,
+              "score": 0.156,
               "matchKind": "direct"
             }
           ],
           "missedSymbols": [],
-          "tier1RecalledCount": 3,
-          "selectedSymbols": 24,
-          "crossFileHops": 48,
-          "rawGraphComplexityScore": 0.92,
-          "adaptiveComplexityScore": 0.86,
-          "t1Files": 3,
-          "t1CrossFileHops": 7,
+          "tier1RecalledCount": 4,
+          "selectedSymbols": 8,
+          "crossFileHops": 4,
+          "rawGraphComplexityScore": 0.45,
+          "adaptiveComplexityScore": 0.52,
+          "t1Files": 4,
+          "t1CrossFileHops": 2,
+          "recommendedModelTier": "fast",
+          "tierCounts": {
+            "t1": 4,
+            "t2": 3,
+            "t3": 1
+          },
+          "latencyMs": 5.35,
+          "frontierOnlyCostUsd": 0.0037425,
+          "adaptiveCostUsd": 0.00022454999999999998,
+          "costReductionVsBaselineAPct": 98.4,
+          "costReductionVsBaselineBPct": 99.1
+        },
+        "2500": {
+          "budget": 2500,
+          "usedTokens": 2367,
+          "compilerTouchedBaselineTokens": 4238,
+          "compilerTouchedSavingsPct": 44.1,
+          "tokenReductionVsBaselineAPct": 57.4,
+          "tokenReductionVsBaselineBPct": 76.4,
+          "symbolRecallPct": 100,
+          "recalledSymbols": [
+            {
+              "expected": "OrderService.cancelOrderWithRefund",
+              "matchedName": "OrderService.cancelOrderWithRefund",
+              "tier": 1,
+              "score": 0.75,
+              "matchKind": "direct"
+            },
+            {
+              "expected": "BillingService.issueRefund",
+              "matchedName": "BillingService.issueRefund",
+              "tier": 1,
+              "score": 0.943,
+              "matchKind": "direct"
+            },
+            {
+              "expected": "WebhookProcessor.handleChargeRefunded",
+              "matchedName": "WebhookProcessor.handleChargeRefunded",
+              "tier": 1,
+              "score": 0.973,
+              "matchKind": "direct"
+            },
+            {
+              "expected": "OrderStatus",
+              "matchedName": "OrderStatus",
+              "tier": 1,
+              "score": 0.156,
+              "matchKind": "direct"
+            }
+          ],
+          "missedSymbols": [],
+          "tier1RecalledCount": 4,
+          "selectedSymbols": 10,
+          "crossFileHops": 8,
+          "rawGraphComplexityScore": 0.67,
+          "adaptiveComplexityScore": 0.58,
+          "t1Files": 4,
+          "t1CrossFileHops": 2,
           "recommendedModelTier": "frontier",
           "tierCounts": {
             "t1": 6,
-            "t2": 12,
-            "t3": 6
+            "t2": 4,
+            "t3": 0
           },
-          "latencyMs": 6.24,
-          "frontierOnlyCostUsd": 0.009085,
-          "adaptiveCostUsd": 0.009085,
-          "costReductionVsBaselineAPct": 34.6,
-          "costReductionVsBaselineBPct": 63.8
+          "latencyMs": 6,
+          "frontierOnlyCostUsd": 0.0059175,
+          "adaptiveCostUsd": 0.0059175,
+          "costReductionVsBaselineAPct": 57.4,
+          "costReductionVsBaselineBPct": 76.4
+        },
+        "4000": {
+          "budget": 4000,
+          "usedTokens": 3606,
+          "compilerTouchedBaselineTokens": 4238,
+          "compilerTouchedSavingsPct": 14.9,
+          "tokenReductionVsBaselineAPct": 35.1,
+          "tokenReductionVsBaselineBPct": 64.1,
+          "symbolRecallPct": 100,
+          "recalledSymbols": [
+            {
+              "expected": "OrderService.cancelOrderWithRefund",
+              "matchedName": "OrderService.cancelOrderWithRefund",
+              "tier": 1,
+              "score": 0.75,
+              "matchKind": "direct"
+            },
+            {
+              "expected": "BillingService.issueRefund",
+              "matchedName": "BillingService.issueRefund",
+              "tier": 1,
+              "score": 0.943,
+              "matchKind": "direct"
+            },
+            {
+              "expected": "WebhookProcessor.handleChargeRefunded",
+              "matchedName": "WebhookProcessor.handleChargeRefunded",
+              "tier": 1,
+              "score": 0.973,
+              "matchKind": "direct"
+            },
+            {
+              "expected": "OrderStatus",
+              "matchedName": "OrderStatus",
+              "tier": 1,
+              "score": 0.156,
+              "matchKind": "direct"
+            }
+          ],
+          "missedSymbols": [],
+          "tier1RecalledCount": 4,
+          "selectedSymbols": 24,
+          "crossFileHops": 14,
+          "rawGraphComplexityScore": 0.85,
+          "adaptiveComplexityScore": 0.89,
+          "t1Files": 4,
+          "t1CrossFileHops": 5,
+          "recommendedModelTier": "frontier",
+          "tierCounts": {
+            "t1": 18,
+            "t2": 6,
+            "t3": 0
+          },
+          "latencyMs": 6.59,
+          "frontierOnlyCostUsd": 0.009015,
+          "adaptiveCostUsd": 0.009015,
+          "costReductionVsBaselineAPct": 35.1,
+          "costReductionVsBaselineBPct": 64.1
         }
       }
     },
@@ -1558,177 +1568,177 @@
       "compilerRuns": {
         "1500": {
           "budget": 1500,
-          "usedTokens": 1481,
-          "compilerTouchedBaselineTokens": 4866,
-          "compilerTouchedSavingsPct": 69.6,
-          "tokenReductionVsBaselineAPct": 73.3,
-          "tokenReductionVsBaselineBPct": 85.3,
+          "usedTokens": 1422,
+          "compilerTouchedBaselineTokens": 3556,
+          "compilerTouchedSavingsPct": 60,
+          "tokenReductionVsBaselineAPct": 74.4,
+          "tokenReductionVsBaselineBPct": 85.8,
           "symbolRecallPct": 100,
           "recalledSymbols": [
             {
               "expected": "WebhookProcessor.dispatchWebhookEvent",
               "matchedName": "WebhookProcessor.dispatchWebhookEvent",
               "tier": 1,
-              "score": 0.655,
+              "score": 0.936,
               "matchKind": "direct"
             },
             {
               "expected": "verifyHmacSignature",
               "matchedName": "verifyHmacSignature",
-              "tier": 2,
-              "score": 0.271,
+              "tier": 1,
+              "score": 0.72,
               "matchKind": "direct"
             },
             {
               "expected": "OrderService.fulfillOrder",
               "matchedName": "OrderService.fulfillOrder",
-              "tier": 2,
-              "score": 0.215,
+              "tier": 1,
+              "score": 0.509,
               "matchKind": "direct"
             },
             {
               "expected": "BillingService.syncInvoiceStatus",
               "matchedName": "BillingService.syncInvoiceStatus",
-              "tier": 2,
-              "score": 0.21,
+              "tier": 1,
+              "score": 0.136,
               "matchKind": "direct"
             }
           ],
           "missedSymbols": [],
-          "tier1RecalledCount": 1,
+          "tier1RecalledCount": 4,
           "selectedSymbols": 9,
-          "crossFileHops": 13,
-          "rawGraphComplexityScore": 0.8,
-          "adaptiveComplexityScore": 0.58,
+          "crossFileHops": 4,
+          "rawGraphComplexityScore": 0.51,
+          "adaptiveComplexityScore": 0.55,
           "t1Files": 3,
-          "t1CrossFileHops": 3,
+          "t1CrossFileHops": 2,
           "recommendedModelTier": "frontier",
           "tierCounts": {
-            "t1": 4,
-            "t2": 4,
-            "t3": 1
+            "t1": 7,
+            "t2": 2,
+            "t3": 0
           },
-          "latencyMs": 9.78,
-          "frontierOnlyCostUsd": 0.0037025,
-          "adaptiveCostUsd": 0.0037025,
-          "costReductionVsBaselineAPct": 73.3,
-          "costReductionVsBaselineBPct": 85.3
+          "latencyMs": 6.6,
+          "frontierOnlyCostUsd": 0.003555,
+          "adaptiveCostUsd": 0.003555,
+          "costReductionVsBaselineAPct": 74.4,
+          "costReductionVsBaselineBPct": 85.8
         },
         "2500": {
           "budget": 2500,
-          "usedTokens": 2470,
-          "compilerTouchedBaselineTokens": 4866,
-          "compilerTouchedSavingsPct": 49.2,
-          "tokenReductionVsBaselineAPct": 55.5,
-          "tokenReductionVsBaselineBPct": 75.4,
+          "usedTokens": 2281,
+          "compilerTouchedBaselineTokens": 4238,
+          "compilerTouchedSavingsPct": 46.2,
+          "tokenReductionVsBaselineAPct": 58.9,
+          "tokenReductionVsBaselineBPct": 77.3,
           "symbolRecallPct": 100,
           "recalledSymbols": [
             {
               "expected": "WebhookProcessor.dispatchWebhookEvent",
               "matchedName": "WebhookProcessor.dispatchWebhookEvent",
               "tier": 1,
-              "score": 0.655,
+              "score": 0.936,
               "matchKind": "direct"
             },
             {
               "expected": "verifyHmacSignature",
               "matchedName": "verifyHmacSignature",
               "tier": 1,
-              "score": 0.271,
+              "score": 0.72,
               "matchKind": "direct"
             },
             {
               "expected": "OrderService.fulfillOrder",
               "matchedName": "OrderService.fulfillOrder",
-              "tier": 2,
-              "score": 0.215,
+              "tier": 1,
+              "score": 0.509,
               "matchKind": "direct"
             },
             {
               "expected": "BillingService.syncInvoiceStatus",
               "matchedName": "BillingService.syncInvoiceStatus",
               "tier": 1,
-              "score": 0.21,
+              "score": 0.136,
               "matchKind": "direct"
             }
           ],
           "missedSymbols": [],
-          "tier1RecalledCount": 3,
-          "selectedSymbols": 11,
-          "crossFileHops": 15,
-          "rawGraphComplexityScore": 0.83,
-          "adaptiveComplexityScore": 0.77,
-          "t1Files": 3,
-          "t1CrossFileHops": 5,
+          "tier1RecalledCount": 4,
+          "selectedSymbols": 16,
+          "crossFileHops": 13,
+          "rawGraphComplexityScore": 0.85,
+          "adaptiveComplexityScore": 0.97,
+          "t1Files": 4,
+          "t1CrossFileHops": 8,
           "recommendedModelTier": "frontier",
           "tierCounts": {
-            "t1": 6,
+            "t1": 11,
             "t2": 4,
             "t3": 1
           },
-          "latencyMs": 7.96,
-          "frontierOnlyCostUsd": 0.006175,
-          "adaptiveCostUsd": 0.006175,
-          "costReductionVsBaselineAPct": 55.5,
-          "costReductionVsBaselineBPct": 75.4
+          "latencyMs": 6.71,
+          "frontierOnlyCostUsd": 0.0057025,
+          "adaptiveCostUsd": 0.0057025,
+          "costReductionVsBaselineAPct": 58.9,
+          "costReductionVsBaselineBPct": 77.3
         },
         "4000": {
           "budget": 4000,
-          "usedTokens": 3529,
-          "compilerTouchedBaselineTokens": 5553,
-          "compilerTouchedSavingsPct": 36.4,
-          "tokenReductionVsBaselineAPct": 36.4,
-          "tokenReductionVsBaselineBPct": 64.9,
+          "usedTokens": 2952,
+          "compilerTouchedBaselineTokens": 4238,
+          "compilerTouchedSavingsPct": 30.3,
+          "tokenReductionVsBaselineAPct": 46.8,
+          "tokenReductionVsBaselineBPct": 70.6,
           "symbolRecallPct": 100,
           "recalledSymbols": [
             {
               "expected": "WebhookProcessor.dispatchWebhookEvent",
               "matchedName": "WebhookProcessor.dispatchWebhookEvent",
               "tier": 1,
-              "score": 0.655,
+              "score": 0.936,
               "matchKind": "direct"
             },
             {
               "expected": "verifyHmacSignature",
               "matchedName": "verifyHmacSignature",
               "tier": 1,
-              "score": 0.271,
+              "score": 0.72,
               "matchKind": "direct"
             },
             {
               "expected": "OrderService.fulfillOrder",
               "matchedName": "OrderService.fulfillOrder",
-              "tier": 2,
-              "score": 0.215,
+              "tier": 1,
+              "score": 0.509,
               "matchKind": "direct"
             },
             {
               "expected": "BillingService.syncInvoiceStatus",
               "matchedName": "BillingService.syncInvoiceStatus",
               "tier": 1,
-              "score": 0.21,
+              "score": 0.136,
               "matchKind": "direct"
             }
           ],
           "missedSymbols": [],
-          "tier1RecalledCount": 3,
-          "selectedSymbols": 24,
-          "crossFileHops": 44,
-          "rawGraphComplexityScore": 0.92,
-          "adaptiveComplexityScore": 0.77,
-          "t1Files": 3,
-          "t1CrossFileHops": 5,
+          "tier1RecalledCount": 4,
+          "selectedSymbols": 19,
+          "crossFileHops": 13,
+          "rawGraphComplexityScore": 0.85,
+          "adaptiveComplexityScore": 1,
+          "t1Files": 4,
+          "t1CrossFileHops": 8,
           "recommendedModelTier": "frontier",
           "tierCounts": {
-            "t1": 6,
-            "t2": 7,
-            "t3": 11
+            "t1": 17,
+            "t2": 2,
+            "t3": 0
           },
-          "latencyMs": 7.74,
-          "frontierOnlyCostUsd": 0.0088225,
-          "adaptiveCostUsd": 0.0088225,
-          "costReductionVsBaselineAPct": 36.4,
-          "costReductionVsBaselineBPct": 64.9
+          "latencyMs": 5.84,
+          "frontierOnlyCostUsd": 0.00738,
+          "adaptiveCostUsd": 0.00738,
+          "costReductionVsBaselineAPct": 46.8,
+          "costReductionVsBaselineBPct": 70.6
         }
       }
     },
@@ -1774,182 +1784,198 @@
       "compilerRuns": {
         "1500": {
           "budget": 1500,
-          "usedTokens": 1476,
+          "usedTokens": 1478,
           "compilerTouchedBaselineTokens": 3919,
           "compilerTouchedSavingsPct": 62.3,
           "tokenReductionVsBaselineAPct": 62.3,
           "tokenReductionVsBaselineBPct": 85.3,
-          "symbolRecallPct": 60,
-          "recalledSymbols": [
-            {
-              "expected": "OrderService.createCheckoutOrder",
-              "matchedName": "OrderService.createCheckoutOrder",
-              "tier": 1,
-              "score": 0.876,
-              "matchKind": "direct"
-            },
-            {
-              "expected": "BillingService.chargePaymentIntent",
-              "matchedName": "BillingService.chargePaymentIntent",
-              "tier": 2,
-              "score": 0.842,
-              "matchKind": "direct"
-            },
-            {
-              "expected": "InsufficientFundsError",
-              "matchedName": "InsufficientFundsError",
-              "tier": 1,
-              "score": 0.396,
-              "matchKind": "direct"
-            }
-          ],
-          "missedSymbols": [
-            "computeOrderTotals",
-            "calculateProration"
-          ],
-          "tier1RecalledCount": 2,
-          "selectedSymbols": 6,
-          "crossFileHops": 9,
-          "rawGraphComplexityScore": 0.63,
-          "adaptiveComplexityScore": 0.53,
-          "t1Files": 3,
-          "t1CrossFileHops": 2,
-          "recommendedModelTier": "fast",
-          "tierCounts": {
-            "t1": 4,
-            "t2": 1,
-            "t3": 1
-          },
-          "latencyMs": 8.86,
-          "frontierOnlyCostUsd": 0.00369,
-          "adaptiveCostUsd": 0.00022140000000000001,
-          "costReductionVsBaselineAPct": 97.7,
-          "costReductionVsBaselineBPct": 99.1
-        },
-        "2500": {
-          "budget": 2500,
-          "usedTokens": 2492,
-          "compilerTouchedBaselineTokens": 3919,
-          "compilerTouchedSavingsPct": 36.4,
-          "tokenReductionVsBaselineAPct": 36.4,
-          "tokenReductionVsBaselineBPct": 75.2,
-          "symbolRecallPct": 80,
-          "recalledSymbols": [
-            {
-              "expected": "OrderService.createCheckoutOrder",
-              "matchedName": "OrderService.createCheckoutOrder",
-              "tier": 1,
-              "score": 0.876,
-              "matchKind": "direct"
-            },
-            {
-              "expected": "computeOrderTotals",
-              "matchedName": "computeOrderTotals",
-              "tier": 2,
-              "score": 0.379,
-              "matchKind": "direct"
-            },
-            {
-              "expected": "BillingService.chargePaymentIntent",
-              "matchedName": "BillingService.chargePaymentIntent",
-              "tier": 1,
-              "score": 0.842,
-              "matchKind": "direct"
-            },
-            {
-              "expected": "InsufficientFundsError",
-              "matchedName": "InsufficientFundsError",
-              "tier": 1,
-              "score": 0.396,
-              "matchKind": "direct"
-            }
-          ],
-          "missedSymbols": [
-            "calculateProration"
-          ],
-          "tier1RecalledCount": 3,
-          "selectedSymbols": 7,
-          "crossFileHops": 9,
-          "rawGraphComplexityScore": 0.66,
-          "adaptiveComplexityScore": 0.73,
-          "t1Files": 3,
-          "t1CrossFileHops": 5,
-          "recommendedModelTier": "frontier",
-          "tierCounts": {
-            "t1": 5,
-            "t2": 1,
-            "t3": 1
-          },
-          "latencyMs": 7.58,
-          "frontierOnlyCostUsd": 0.00623,
-          "adaptiveCostUsd": 0.00623,
-          "costReductionVsBaselineAPct": 36.4,
-          "costReductionVsBaselineBPct": 75.2
-        },
-        "4000": {
-          "budget": 4000,
-          "usedTokens": 3219,
-          "compilerTouchedBaselineTokens": 5553,
-          "compilerTouchedSavingsPct": 42,
-          "tokenReductionVsBaselineAPct": 17.9,
-          "tokenReductionVsBaselineBPct": 68,
           "symbolRecallPct": 100,
           "recalledSymbols": [
             {
               "expected": "OrderService.createCheckoutOrder",
               "matchedName": "OrderService.createCheckoutOrder",
               "tier": 1,
-              "score": 0.876,
+              "score": 0.985,
               "matchKind": "direct"
             },
             {
               "expected": "computeOrderTotals",
               "matchedName": "computeOrderTotals",
               "tier": 1,
-              "score": 0.379,
+              "score": 0.731,
               "matchKind": "direct"
             },
             {
               "expected": "calculateProration",
               "matchedName": "calculateProration",
-              "tier": 2,
-              "score": 0.319,
+              "tier": 1,
+              "score": 0.955,
               "matchKind": "direct"
             },
             {
               "expected": "BillingService.chargePaymentIntent",
               "matchedName": "BillingService.chargePaymentIntent",
               "tier": 1,
-              "score": 0.842,
+              "score": 0.982,
               "matchKind": "direct"
             },
             {
               "expected": "InsufficientFundsError",
               "matchedName": "InsufficientFundsError",
               "tier": 1,
-              "score": 0.396,
+              "score": 0.724,
               "matchKind": "direct"
             }
           ],
           "missedSymbols": [],
-          "tier1RecalledCount": 4,
-          "selectedSymbols": 24,
-          "crossFileHops": 46,
-          "rawGraphComplexityScore": 0.92,
-          "adaptiveComplexityScore": 0.77,
-          "t1Files": 3,
-          "t1CrossFileHops": 5,
+          "tier1RecalledCount": 5,
+          "selectedSymbols": 8,
+          "crossFileHops": 8,
+          "rawGraphComplexityScore": 0.64,
+          "adaptiveComplexityScore": 0.71,
+          "t1Files": 4,
+          "t1CrossFileHops": 4,
           "recommendedModelTier": "frontier",
           "tierCounts": {
-            "t1": 6,
-            "t2": 12,
-            "t3": 6
+            "t1": 7,
+            "t2": 1,
+            "t3": 0
           },
-          "latencyMs": 8.43,
-          "frontierOnlyCostUsd": 0.0080475,
-          "adaptiveCostUsd": 0.0080475,
-          "costReductionVsBaselineAPct": 17.9,
-          "costReductionVsBaselineBPct": 68
+          "latencyMs": 7.61,
+          "frontierOnlyCostUsd": 0.003695,
+          "adaptiveCostUsd": 0.003695,
+          "costReductionVsBaselineAPct": 62.3,
+          "costReductionVsBaselineBPct": 85.3
+        },
+        "2500": {
+          "budget": 2500,
+          "usedTokens": 2370,
+          "compilerTouchedBaselineTokens": 3919,
+          "compilerTouchedSavingsPct": 39.5,
+          "tokenReductionVsBaselineAPct": 39.5,
+          "tokenReductionVsBaselineBPct": 76.4,
+          "symbolRecallPct": 100,
+          "recalledSymbols": [
+            {
+              "expected": "OrderService.createCheckoutOrder",
+              "matchedName": "OrderService.createCheckoutOrder",
+              "tier": 1,
+              "score": 0.985,
+              "matchKind": "direct"
+            },
+            {
+              "expected": "computeOrderTotals",
+              "matchedName": "computeOrderTotals",
+              "tier": 1,
+              "score": 0.731,
+              "matchKind": "direct"
+            },
+            {
+              "expected": "calculateProration",
+              "matchedName": "calculateProration",
+              "tier": 1,
+              "score": 0.955,
+              "matchKind": "direct"
+            },
+            {
+              "expected": "BillingService.chargePaymentIntent",
+              "matchedName": "BillingService.chargePaymentIntent",
+              "tier": 1,
+              "score": 0.982,
+              "matchKind": "direct"
+            },
+            {
+              "expected": "InsufficientFundsError",
+              "matchedName": "InsufficientFundsError",
+              "tier": 1,
+              "score": 0.724,
+              "matchKind": "direct"
+            }
+          ],
+          "missedSymbols": [],
+          "tier1RecalledCount": 5,
+          "selectedSymbols": 12,
+          "crossFileHops": 20,
+          "rawGraphComplexityScore": 0.8,
+          "adaptiveComplexityScore": 1,
+          "t1Files": 4,
+          "t1CrossFileHops": 11,
+          "recommendedModelTier": "frontier",
+          "tierCounts": {
+            "t1": 10,
+            "t2": 2,
+            "t3": 0
+          },
+          "latencyMs": 7.8,
+          "frontierOnlyCostUsd": 0.005925,
+          "adaptiveCostUsd": 0.005925,
+          "costReductionVsBaselineAPct": 39.5,
+          "costReductionVsBaselineBPct": 76.4
+        },
+        "4000": {
+          "budget": 4000,
+          "usedTokens": 3648,
+          "compilerTouchedBaselineTokens": 3919,
+          "compilerTouchedSavingsPct": 6.9,
+          "tokenReductionVsBaselineAPct": 6.9,
+          "tokenReductionVsBaselineBPct": 63.7,
+          "symbolRecallPct": 100,
+          "recalledSymbols": [
+            {
+              "expected": "OrderService.createCheckoutOrder",
+              "matchedName": "OrderService.createCheckoutOrder",
+              "tier": 1,
+              "score": 0.985,
+              "matchKind": "direct"
+            },
+            {
+              "expected": "computeOrderTotals",
+              "matchedName": "computeOrderTotals",
+              "tier": 1,
+              "score": 0.731,
+              "matchKind": "direct"
+            },
+            {
+              "expected": "calculateProration",
+              "matchedName": "calculateProration",
+              "tier": 1,
+              "score": 0.955,
+              "matchKind": "direct"
+            },
+            {
+              "expected": "BillingService.chargePaymentIntent",
+              "matchedName": "BillingService.chargePaymentIntent",
+              "tier": 1,
+              "score": 0.982,
+              "matchKind": "direct"
+            },
+            {
+              "expected": "InsufficientFundsError",
+              "matchedName": "InsufficientFundsError",
+              "tier": 1,
+              "score": 0.724,
+              "matchKind": "direct"
+            }
+          ],
+          "missedSymbols": [],
+          "tier1RecalledCount": 5,
+          "selectedSymbols": 22,
+          "crossFileHops": 28,
+          "rawGraphComplexityScore": 0.85,
+          "adaptiveComplexityScore": 1,
+          "t1Files": 4,
+          "t1CrossFileHops": 18,
+          "recommendedModelTier": "frontier",
+          "tierCounts": {
+            "t1": 19,
+            "t2": 2,
+            "t3": 1
+          },
+          "latencyMs": 7.91,
+          "frontierOnlyCostUsd": 0.00912,
+          "adaptiveCostUsd": 0.00912,
+          "costReductionVsBaselineAPct": 6.9,
+          "costReductionVsBaselineBPct": 63.7
         }
       }
     },
@@ -1979,27 +2005,27 @@
           "router/src/types.ts"
         ],
         "fileCount": 10,
-        "tokens": 37457,
+        "tokens": 38921,
         "matchedSymbols": [
           "countTokens",
           "getEncoder"
         ],
         "symbolRecallPct": 100,
-        "costUsd": 0.0936425
+        "costUsd": 0.0973025
       },
       "baselineB": {
-        "fileCount": 33,
-        "tokens": 83263,
-        "costUsd": 0.2081575
+        "fileCount": 102,
+        "tokens": 247741,
+        "costUsd": 0.6193525
       },
       "compilerRuns": {
         "1500": {
           "budget": 1500,
-          "usedTokens": 1479,
-          "compilerTouchedBaselineTokens": 25111,
-          "compilerTouchedSavingsPct": 94.1,
-          "tokenReductionVsBaselineAPct": 96.1,
-          "tokenReductionVsBaselineBPct": 98.2,
+          "usedTokens": 424,
+          "compilerTouchedBaselineTokens": 424,
+          "compilerTouchedSavingsPct": 0,
+          "tokenReductionVsBaselineAPct": 98.9,
+          "tokenReductionVsBaselineBPct": 99.8,
           "symbolRecallPct": 100,
           "recalledSymbols": [
             {
@@ -2013,37 +2039,37 @@
               "expected": "getEncoder",
               "matchedName": "getEncoder",
               "tier": 1,
-              "score": 0.647,
+              "score": 0.829,
               "matchKind": "direct"
             }
           ],
           "missedSymbols": [],
           "tier1RecalledCount": 2,
-          "selectedSymbols": 11,
-          "crossFileHops": 14,
-          "rawGraphComplexityScore": 0.86,
-          "adaptiveComplexityScore": 0.45,
-          "t1Files": 3,
-          "t1CrossFileHops": 3,
+          "selectedSymbols": 2,
+          "crossFileHops": 0,
+          "rawGraphComplexityScore": 0.07,
+          "adaptiveComplexityScore": 0,
+          "t1Files": 1,
+          "t1CrossFileHops": 0,
           "recommendedModelTier": "fast",
           "tierCounts": {
-            "t1": 5,
-            "t2": 6,
+            "t1": 2,
+            "t2": 0,
             "t3": 0
           },
-          "latencyMs": 19.79,
-          "frontierOnlyCostUsd": 0.0036975,
-          "adaptiveCostUsd": 0.00022185,
-          "costReductionVsBaselineAPct": 99.8,
-          "costReductionVsBaselineBPct": 99.9
+          "latencyMs": 66.79,
+          "frontierOnlyCostUsd": 0.00106,
+          "adaptiveCostUsd": 0.0000636,
+          "costReductionVsBaselineAPct": 99.9,
+          "costReductionVsBaselineBPct": 100
         },
         "2500": {
           "budget": 2500,
-          "usedTokens": 2352,
-          "compilerTouchedBaselineTokens": 41526,
-          "compilerTouchedSavingsPct": 94.3,
-          "tokenReductionVsBaselineAPct": 93.7,
-          "tokenReductionVsBaselineBPct": 97.2,
+          "usedTokens": 424,
+          "compilerTouchedBaselineTokens": 424,
+          "compilerTouchedSavingsPct": 0,
+          "tokenReductionVsBaselineAPct": 98.9,
+          "tokenReductionVsBaselineBPct": 99.8,
           "symbolRecallPct": 100,
           "recalledSymbols": [
             {
@@ -2057,37 +2083,37 @@
               "expected": "getEncoder",
               "matchedName": "getEncoder",
               "tier": 1,
-              "score": 0.647,
+              "score": 0.829,
               "matchKind": "direct"
             }
           ],
           "missedSymbols": [],
           "tier1RecalledCount": 2,
-          "selectedSymbols": 24,
-          "crossFileHops": 43,
-          "rawGraphComplexityScore": 1,
-          "adaptiveComplexityScore": 0.7,
-          "t1Files": 5,
-          "t1CrossFileHops": 5,
-          "recommendedModelTier": "frontier",
+          "selectedSymbols": 2,
+          "crossFileHops": 0,
+          "rawGraphComplexityScore": 0.07,
+          "adaptiveComplexityScore": 0,
+          "t1Files": 1,
+          "t1CrossFileHops": 0,
+          "recommendedModelTier": "fast",
           "tierCounts": {
-            "t1": 7,
-            "t2": 14,
-            "t3": 3
+            "t1": 2,
+            "t2": 0,
+            "t3": 0
           },
-          "latencyMs": 21.84,
-          "frontierOnlyCostUsd": 0.00588,
-          "adaptiveCostUsd": 0.00588,
-          "costReductionVsBaselineAPct": 93.7,
-          "costReductionVsBaselineBPct": 97.2
+          "latencyMs": 46.76,
+          "frontierOnlyCostUsd": 0.00106,
+          "adaptiveCostUsd": 0.0000636,
+          "costReductionVsBaselineAPct": 99.9,
+          "costReductionVsBaselineBPct": 100
         },
         "4000": {
           "budget": 4000,
-          "usedTokens": 3922,
-          "compilerTouchedBaselineTokens": 25111,
-          "compilerTouchedSavingsPct": 84.4,
-          "tokenReductionVsBaselineAPct": 89.5,
-          "tokenReductionVsBaselineBPct": 95.3,
+          "usedTokens": 424,
+          "compilerTouchedBaselineTokens": 424,
+          "compilerTouchedSavingsPct": 0,
+          "tokenReductionVsBaselineAPct": 98.9,
+          "tokenReductionVsBaselineBPct": 99.8,
           "symbolRecallPct": 100,
           "recalledSymbols": [
             {
@@ -2101,29 +2127,29 @@
               "expected": "getEncoder",
               "matchedName": "getEncoder",
               "tier": 1,
-              "score": 0.647,
+              "score": 0.829,
               "matchKind": "direct"
             }
           ],
           "missedSymbols": [],
           "tier1RecalledCount": 2,
-          "selectedSymbols": 10,
-          "crossFileHops": 11,
-          "rawGraphComplexityScore": 0.85,
-          "adaptiveComplexityScore": 0.7,
-          "t1Files": 5,
-          "t1CrossFileHops": 5,
-          "recommendedModelTier": "frontier",
+          "selectedSymbols": 2,
+          "crossFileHops": 0,
+          "rawGraphComplexityScore": 0.07,
+          "adaptiveComplexityScore": 0,
+          "t1Files": 1,
+          "t1CrossFileHops": 0,
+          "recommendedModelTier": "fast",
           "tierCounts": {
-            "t1": 7,
-            "t2": 3,
+            "t1": 2,
+            "t2": 0,
             "t3": 0
           },
-          "latencyMs": 22.08,
-          "frontierOnlyCostUsd": 0.009805,
-          "adaptiveCostUsd": 0.009805,
-          "costReductionVsBaselineAPct": 89.5,
-          "costReductionVsBaselineBPct": 95.3
+          "latencyMs": 50.09,
+          "frontierOnlyCostUsd": 0.00106,
+          "adaptiveCostUsd": 0.0000636,
+          "costReductionVsBaselineAPct": 99.9,
+          "costReductionVsBaselineBPct": 100
         }
       }
     },
@@ -2138,7 +2164,7 @@
       "expectedSymbols": [
         "CodeGraph.personalizedPageRank",
         "packContext",
-        "chooseDesiredTier",
+        "fitPiece",
         "ContextCompiler.compile"
       ],
       "baselineA": {
@@ -2147,97 +2173,51 @@
           "compiler/src/gitGraph.ts",
           "compiler/src/graph.ts",
           "compiler/src/ignore.ts",
+          "compiler/src/languages.ts",
           "compiler/src/packer.ts",
+          "compiler/src/pages.ts",
           "compiler/src/parser.ts",
+          "compiler/src/rank.test.ts",
+          "compiler/src/rank.ts",
+          "compiler/src/rename.ts",
+          "compiler/src/stepRouter.ts",
+          "compiler/src/tokenizer.ts",
           "compiler/src/types.ts",
-          "pr-bot/src/analyzePr.ts",
-          "router/src/complexity.ts",
-          "router/src/types.ts"
+          "mcp-server/src/init.test.ts",
+          "mcp-server/src/init.ts",
+          "mcp-server/src/packetCap.ts"
         ],
-        "fileCount": 10,
-        "tokens": 24949,
+        "fileCount": 17,
+        "tokens": 47103,
         "matchedSymbols": [
           "CodeGraph.personalizedPageRank",
           "packContext",
-          "chooseDesiredTier",
+          "fitPiece",
           "ContextCompiler.compile"
         ],
         "symbolRecallPct": 100,
-        "costUsd": 0.0623725
+        "costUsd": 0.1177575
       },
       "baselineB": {
-        "fileCount": 33,
-        "tokens": 83263,
-        "costUsd": 0.2081575
+        "fileCount": 102,
+        "tokens": 247741,
+        "costUsd": 0.6193525
       },
       "compilerRuns": {
         "1500": {
           "budget": 1500,
-          "usedTokens": 1480,
-          "compilerTouchedBaselineTokens": 8849,
-          "compilerTouchedSavingsPct": 83.3,
-          "tokenReductionVsBaselineAPct": 94.1,
-          "tokenReductionVsBaselineBPct": 98.2,
-          "symbolRecallPct": 75,
-          "recalledSymbols": [
-            {
-              "expected": "CodeGraph.personalizedPageRank",
-              "matchedName": "CodeGraph.personalizedPageRank",
-              "tier": 1,
-              "score": 0.439,
-              "matchKind": "direct"
-            },
-            {
-              "expected": "packContext",
-              "matchedName": "packContext",
-              "tier": 1,
-              "score": 1,
-              "matchKind": "direct"
-            },
-            {
-              "expected": "chooseDesiredTier",
-              "matchedName": "chooseDesiredTier",
-              "tier": 1,
-              "score": 0.43,
-              "matchKind": "direct"
-            }
-          ],
-          "missedSymbols": [
-            "ContextCompiler.compile"
-          ],
-          "tier1RecalledCount": 3,
-          "selectedSymbols": 5,
-          "crossFileHops": 4,
-          "rawGraphComplexityScore": 0.36,
-          "adaptiveComplexityScore": 0.67,
-          "t1Files": 3,
-          "t1CrossFileHops": 4,
-          "recommendedModelTier": "frontier",
-          "tierCounts": {
-            "t1": 5,
-            "t2": 0,
-            "t3": 0
-          },
-          "latencyMs": 22.83,
-          "frontierOnlyCostUsd": 0.0037,
-          "adaptiveCostUsd": 0.0037,
-          "costReductionVsBaselineAPct": 94.1,
-          "costReductionVsBaselineBPct": 98.2
-        },
-        "2500": {
-          "budget": 2500,
-          "usedTokens": 2454,
-          "compilerTouchedBaselineTokens": 8849,
-          "compilerTouchedSavingsPct": 72.3,
-          "tokenReductionVsBaselineAPct": 90.2,
-          "tokenReductionVsBaselineBPct": 97.1,
+          "usedTokens": 1482,
+          "compilerTouchedBaselineTokens": 28087,
+          "compilerTouchedSavingsPct": 94.7,
+          "tokenReductionVsBaselineAPct": 96.9,
+          "tokenReductionVsBaselineBPct": 99.4,
           "symbolRecallPct": 100,
           "recalledSymbols": [
             {
               "expected": "CodeGraph.personalizedPageRank",
               "matchedName": "CodeGraph.personalizedPageRank",
               "tier": 1,
-              "score": 0.439,
+              "score": 0.531,
               "matchKind": "direct"
             },
             {
@@ -2248,54 +2228,54 @@
               "matchKind": "direct"
             },
             {
-              "expected": "chooseDesiredTier",
-              "matchedName": "chooseDesiredTier",
-              "tier": 2,
-              "score": 0.43,
+              "expected": "fitPiece",
+              "matchedName": "fitPiece",
+              "tier": 1,
+              "score": 0.803,
               "matchKind": "direct"
             },
             {
               "expected": "ContextCompiler.compile",
               "matchedName": "ContextCompiler.compile",
-              "tier": 2,
-              "score": 0.39,
+              "tier": 1,
+              "score": 0.579,
               "matchKind": "direct"
             }
           ],
           "missedSymbols": [],
-          "tier1RecalledCount": 2,
-          "selectedSymbols": 7,
-          "crossFileHops": 6,
-          "rawGraphComplexityScore": 0.49,
-          "adaptiveComplexityScore": 0.68,
-          "t1Files": 3,
-          "t1CrossFileHops": 4,
-          "recommendedModelTier": "frontier",
+          "tier1RecalledCount": 4,
+          "selectedSymbols": 8,
+          "crossFileHops": 1,
+          "rawGraphComplexityScore": 0.36,
+          "adaptiveComplexityScore": 0.51,
+          "t1Files": 4,
+          "t1CrossFileHops": 1,
+          "recommendedModelTier": "fast",
           "tierCounts": {
-            "t1": 4,
-            "t2": 2,
-            "t3": 1
+            "t1": 5,
+            "t2": 3,
+            "t3": 0
           },
-          "latencyMs": 27.77,
-          "frontierOnlyCostUsd": 0.006135,
-          "adaptiveCostUsd": 0.006135,
-          "costReductionVsBaselineAPct": 90.2,
-          "costReductionVsBaselineBPct": 97.1
+          "latencyMs": 38.36,
+          "frontierOnlyCostUsd": 0.003705,
+          "adaptiveCostUsd": 0.00022229999999999998,
+          "costReductionVsBaselineAPct": 99.8,
+          "costReductionVsBaselineBPct": 100
         },
-        "4000": {
-          "budget": 4000,
-          "usedTokens": 3999,
-          "compilerTouchedBaselineTokens": 8849,
-          "compilerTouchedSavingsPct": 54.8,
-          "tokenReductionVsBaselineAPct": 84,
-          "tokenReductionVsBaselineBPct": 95.2,
-          "symbolRecallPct": 75,
+        "2500": {
+          "budget": 2500,
+          "usedTokens": 2476,
+          "compilerTouchedBaselineTokens": 28087,
+          "compilerTouchedSavingsPct": 91.2,
+          "tokenReductionVsBaselineAPct": 94.7,
+          "tokenReductionVsBaselineBPct": 99,
+          "symbolRecallPct": 100,
           "recalledSymbols": [
             {
               "expected": "CodeGraph.personalizedPageRank",
               "matchedName": "CodeGraph.personalizedPageRank",
               "tier": 1,
-              "score": 0.439,
+              "score": 0.531,
               "matchKind": "direct"
             },
             {
@@ -2306,34 +2286,97 @@
               "matchKind": "direct"
             },
             {
-              "expected": "ContextCompiler.compile",
-              "matchedName": "ContextCompiler [Tier-1 full class body]",
+              "expected": "fitPiece",
+              "matchedName": "fitPiece",
               "tier": 1,
-              "score": 0.529,
-              "matchKind": "enclosing-tier1-class"
+              "score": 0.803,
+              "matchKind": "direct"
+            },
+            {
+              "expected": "ContextCompiler.compile",
+              "matchedName": "ContextCompiler.compile",
+              "tier": 1,
+              "score": 0.579,
+              "matchKind": "direct"
             }
           ],
-          "missedSymbols": [
-            "chooseDesiredTier"
-          ],
-          "tier1RecalledCount": 3,
-          "selectedSymbols": 4,
-          "crossFileHops": 4,
-          "rawGraphComplexityScore": 0.34,
-          "adaptiveComplexityScore": 0.68,
-          "t1Files": 3,
-          "t1CrossFileHops": 4,
+          "missedSymbols": [],
+          "tier1RecalledCount": 4,
+          "selectedSymbols": 11,
+          "crossFileHops": 1,
+          "rawGraphComplexityScore": 0.43,
+          "adaptiveComplexityScore": 0.65,
+          "t1Files": 5,
+          "t1CrossFileHops": 1,
           "recommendedModelTier": "frontier",
           "tierCounts": {
-            "t1": 4,
-            "t2": 0,
-            "t3": 0
+            "t1": 8,
+            "t2": 2,
+            "t3": 1
           },
-          "latencyMs": 26.92,
-          "frontierOnlyCostUsd": 0.0099975,
-          "adaptiveCostUsd": 0.0099975,
-          "costReductionVsBaselineAPct": 84,
-          "costReductionVsBaselineBPct": 95.2
+          "latencyMs": 39.96,
+          "frontierOnlyCostUsd": 0.00619,
+          "adaptiveCostUsd": 0.00619,
+          "costReductionVsBaselineAPct": 94.7,
+          "costReductionVsBaselineBPct": 99
+        },
+        "4000": {
+          "budget": 4000,
+          "usedTokens": 3962,
+          "compilerTouchedBaselineTokens": 28087,
+          "compilerTouchedSavingsPct": 85.9,
+          "tokenReductionVsBaselineAPct": 91.6,
+          "tokenReductionVsBaselineBPct": 98.4,
+          "symbolRecallPct": 100,
+          "recalledSymbols": [
+            {
+              "expected": "CodeGraph.personalizedPageRank",
+              "matchedName": "CodeGraph.personalizedPageRank",
+              "tier": 1,
+              "score": 0.531,
+              "matchKind": "direct"
+            },
+            {
+              "expected": "packContext",
+              "matchedName": "packContext",
+              "tier": 1,
+              "score": 1,
+              "matchKind": "direct"
+            },
+            {
+              "expected": "fitPiece",
+              "matchedName": "fitPiece",
+              "tier": 1,
+              "score": 0.803,
+              "matchKind": "direct"
+            },
+            {
+              "expected": "ContextCompiler.compile",
+              "matchedName": "ContextCompiler.compile",
+              "tier": 1,
+              "score": 0.579,
+              "matchKind": "direct"
+            }
+          ],
+          "missedSymbols": [],
+          "tier1RecalledCount": 4,
+          "selectedSymbols": 9,
+          "crossFileHops": 1,
+          "rawGraphComplexityScore": 0.39,
+          "adaptiveComplexityScore": 0.65,
+          "t1Files": 5,
+          "t1CrossFileHops": 1,
+          "recommendedModelTier": "frontier",
+          "tierCounts": {
+            "t1": 8,
+            "t2": 0,
+            "t3": 1
+          },
+          "latencyMs": 38.07,
+          "frontierOnlyCostUsd": 0.009905,
+          "adaptiveCostUsd": 0.009905,
+          "costReductionVsBaselineAPct": 91.6,
+          "costReductionVsBaselineBPct": 98.4
         }
       }
     }

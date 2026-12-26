@@ -496,3 +496,168 @@ test("ContextCompiler resolves mounted FastAPI APIRouter and include_router pref
     await fs.rm(tmpDir, { recursive: true, force: true });
   }
 });
+
+test("ContextCompiler keeps a function the best match calls, even when its file is at the per-file cap", async () => {
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "ctx-per-file-cap-"));
+  try {
+    // A shared helper (wait, copy) is called by every db function, so it ranks above
+    // the one function the slow route really loops over.
+    await fs.writeFile(
+      path.join(tmpDir, "db.js"),
+      `const DELAY_MS = 5;
+const orders = [];
+const items = [];
+const products = [];
+const wait = () => new Promise((resolve) => setTimeout(resolve, DELAY_MS));
+const copy = (rows) => rows.map((row) => ({ ...row }));
+
+async function findOrders() {
+  await wait();
+  return copy(orders);
+}
+
+async function findItemsByOrder(orderId) {
+  await wait();
+  return copy(items.filter((item) => item.orderId === orderId));
+}
+
+async function findItemsByOrders(orderIds) {
+  await wait();
+  const ids = new Set(orderIds);
+  return copy(items.filter((item) => ids.has(item.orderId)));
+}
+
+async function findProducts() {
+  await wait();
+  return copy(products);
+}
+
+module.exports = { findOrders, findItemsByOrder, findItemsByOrders, findProducts };
+`
+    );
+    await fs.writeFile(
+      path.join(tmpDir, "server.js"),
+      `const express = require("express");
+const db = require("./db");
+const app = express();
+
+app.get("/health", (req, res) => {
+  res.json({ status: "ok" });
+});
+
+app.get("/api/products", async (req, res) => {
+  res.json(await db.findProducts());
+});
+
+app.get("/api/orders", async (req, res) => {
+  const orders = await db.findOrders();
+  const result = [];
+  for (const order of orders) {
+    const items = await db.findItemsByOrder(order.id);
+    result.push({ ...order, items });
+  }
+  res.json(result);
+});
+
+app.listen(3000);
+`
+    );
+
+    const compiler = new ContextCompiler();
+    const res = await compiler.compile(tmpDir, {
+      task: "Diagnose why the orders page (GET /api/orders) is slow",
+      tokenBudget: 4000,
+    });
+    const names = res.items.map((i) => i.name);
+    assert.ok(names.includes("GET /api/orders"), `route missing: ${names.join(", ")}`);
+    const looped = res.items.find((i) => i.name === "findItemsByOrder");
+    assert.ok(looped, `the function the route loops over must be sent: ${names.join(", ")}`);
+    assert.equal(looped.tier, 1, "its body is the evidence, so it is sent in full");
+  } finally {
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("ContextCompiler sends what the best match calls before look-alikes, and does not trust guessed links", async () => {
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "ctx-callees-"));
+  try {
+    const write = (name: string, code: string) => fs.writeFile(path.join(tmpDir, name), code);
+    // 30 functions that look like the task, more than a packet has places for.
+    await write(
+      "reports.ts",
+      Array.from({ length: 30 }, (_, i) => `export function invoiceTotalReport${i}(rows: number[]) {\n  return rows.length + ${i};\n}`).join("\n\n")
+    );
+    await write("math.ts", `export function addUp(xs: number[]) {\n  return xs.reduce((a, b) => a + b, 0);\n}\n`);
+    // Never imported by billing.ts: the call to `.json()` there only shares its name.
+    await write("reply.ts", `export function json(x: unknown) {\n  return JSON.stringify(x);\n}\n`);
+    await write(
+      "billing.ts",
+      `import { addUp } from "./math";\n\nexport async function invoiceTotal(res: Response) {\n  const rows = await res.json();\n  return addUp(rows);\n}\n`
+    );
+    const res = await new ContextCompiler().compile(tmpDir, { task: "invoiceTotal returns a wrong invoice total" });
+    const names = res.items.map((i) => i.name);
+    assert.deepEqual(names.slice(0, 2), ["invoiceTotal", "addUp"]);
+    assert.equal(res.items[1].tier, 1);
+    assert.notEqual(res.items.find((i) => i.name === "json")?.tier, 1, "a guessed link is not sent in full");
+  } finally {
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("ContextCompiler puts every function the task names before what the first one calls", async () => {
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "ctx-named-"));
+  try {
+    const helpers = Array.from({ length: 12 }, (_, i) => `function part${i}(n: number) {\n  return n * ${i} + ${"1 + ".repeat(40)}0;\n}`);
+    await fs.writeFile(
+      path.join(tmpDir, "stock.ts"),
+      `${helpers.join("\n\n")}\n\nexport function countStock(n: number) {\n  return ${helpers.map((_, i) => `part${i}(n)`).join(" + ")};\n}\n`
+    );
+    await fs.writeFile(path.join(tmpDir, "mail.ts"), `export function sendMail(to: string) {\n  return to.trim();\n}\n`);
+    const res = await new ContextCompiler().compile(tmpDir, { task: "Make countStock and sendMail log their input", tokenBudget: 900 });
+    const names = res.items.map((i) => i.name);
+    assert.deepEqual(names.slice(0, 2).sort(), ["countStock", "sendMail"]);
+    assert.ok(names.some((n) => n.startsWith("part")), names.join(", "));
+    assert.ok(res.usedTokens <= 900);
+  } finally {
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("ContextCompiler sends every focus symbol, also when they share one file", async () => {
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "ctx-focus-"));
+  try {
+    const names = ["alpha", "bravo", "carol", "delta", "eagle", "fable", "gamma"];
+    await fs.writeFile(
+      path.join(tmpDir, "all.ts"),
+      names.map((n, i) => `export function ${n}(n: number) {\n  return n + ${i};\n}`).join("\n\n")
+    );
+    const focusSymbols = names.slice(0, 6);
+    const res = await new ContextCompiler().compile(tmpDir, { task: "Explain these", focusSymbols });
+    const sent = res.items.map((i) => i.name);
+    assert.deepEqual(focusSymbols.filter((n) => !sent.includes(n)), []);
+  } finally {
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("ContextCompiler keeps room for every named function when one of them is very long", async () => {
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "ctx-long-"));
+  try {
+    const lines = Array.from({ length: 90 }, (_, i) => `  total += rows[${i}] * ${i};`).join("\n");
+    await fs.writeFile(
+      path.join(tmpDir, "all.ts"),
+      `export function sumAllRows(rows: number[]) {\n  let total = 0;\n${lines}\n  return total;\n}\n\n` +
+        `export function roundTotal(n: number) {\n  return Math.round(n);\n}\n\nexport function printTotal(n: number) {\n  return String(n);\n}\n`
+    );
+    const compiler = new ContextCompiler();
+    const task = "Make sumAllRows, roundTotal and printTotal accept strings";
+    const roomy = await compiler.compile(tmpDir, { task, tokenBudget: 4000 });
+    const long = roomy.items.find((i) => i.name === "sumAllRows")!;
+    assert.ok(!long.isSkeleton, "sent in full when there is room");
+    const tight = await compiler.compile(tmpDir, { task, tokenBudget: long.tokens + 100 });
+    assert.deepEqual(tight.items.map((i) => i.name).sort(), ["printTotal", "roundTotal", "sumAllRows"]);
+    assert.ok(tight.usedTokens <= long.tokens + 100);
+  } finally {
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  }
+});

@@ -9,6 +9,29 @@ export interface CoChangePair {
   weight: number;
 }
 
+/** One commit of the project: its message and the files it changed. */
+export interface PastCommit {
+  message: string;
+  files: string[];
+}
+
+/** The project's recent commits, newest first, or none when it is not a git repo. */
+export async function readPastCommits(repoRoot: string, maxCommits = 400): Promise<PastCommit[]> {
+  try {
+    const { stdout } = await execFileAsync(
+      "git",
+      ["-c", "core.quotepath=off", "log", `--max-count=${maxCommits}`, "--no-merges", "--relative", "--name-only", "--pretty=format:%x01%s%x02"],
+      { cwd: repoRoot, maxBuffer: 20 * 1024 * 1024 }
+    );
+    return stdout.split("\x01").slice(1).map((block) => {
+      const [message, names = ""] = block.split("\x02");
+      return { message, files: names.split(/\r?\n/).filter(Boolean) };
+    });
+  } catch {
+    return [];
+  }
+}
+
 /**
  * Mines recent git commits to find files that frequently change together.
  * Gracefully returns an empty list if the directory is not a git repo.

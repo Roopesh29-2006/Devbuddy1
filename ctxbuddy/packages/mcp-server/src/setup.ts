@@ -1,6 +1,7 @@
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import { ContextCompiler } from "@ctx-compile/compiler";
 import { RUNGS, type StepTier } from "@ctx-compile/compiler/steps";
@@ -20,8 +21,8 @@ const CLAUDE_MD_BLOCK = `${START}
 - Change a whole function or class with \`edit_symbol\` instead of quoting the old code; rename with \`rename_symbol\`.
 - "Can it handle N users?": \`sustain\` with the page and the number; repeat its answer as it is.
 - Speed work: \`diagnose\` names the slow function, then fix it on a branch, commit, and \`prove_fix\` with the endpoint and the branch.
-- Give each step to the subagent named in the CTXbuddy hint; without one, or if this chat already runs that model, stay here. For a later step, or when a step fails, call \`route_step\` (with the number of \`failures\`) and use the subagent it returns.
-- Answer briefly. Do not repeat code you just wrote.
+- A packet is a start, not a limit: read any file it leaves out, and read a function in full before you change it.
+- Give each step to the subagent named in the CTXbuddy hint; without one, or if this chat already runs that model, stay here. For a later step, or when a step fails, call \`route_step\` (with the number of \`failures\`) and use the subagent it returns. Never give code to write to a weaker model or a lower effort than this chat has: write it here instead.
 ${END}`;
 
 const READ_TOOLS = [
@@ -39,10 +40,11 @@ interface AgentText {
   body: string;
 }
 
+/** Code is never written by a weaker model than the chat's own: only searching goes to a small one. */
 const CLAUDE_MODELS: Record<StepTier, string> = {
   none: "inherit",
   small: "haiku",
-  mid: "sonnet",
+  mid: "inherit",
   strong: "opus",
 };
 
@@ -52,12 +54,12 @@ const BUILD =
 const AGENT_TEXTS: Record<string, AgentText> = {
   "ctx-scout": {
     description:
-      "Reads and searches code and answers questions about it, on a small model. For read steps.",
+      "Finds code and facts in many files, on a small model. For read steps; the chat writes the answer itself.",
     tools: READ_TOOLS,
     body: "Call compile_context first. Answer with file:line references and short facts. Do not paste whole functions back.",
   },
   "ctx-builder": {
-    description: "Writes code, on a mid-size model. For ordinary write steps.",
+    description: "Writes code on this chat's model, with a fresh context. For ordinary write steps.",
     body: BUILD,
   },
   "ctx-builder-high": {
@@ -76,7 +78,8 @@ const AGENT_TEXTS: Record<string, AgentText> = {
 const AGENTS = RUNGS.map((rung) => ({
   name: rung.agent,
   model: CLAUDE_MODELS[rung.tier],
-  effort: rung.effort,
+  // Left out, it is the chat's own effort: a lower one would write worse code than the chat does.
+  effort: rung.tier === "mid" && rung.effort === "medium" ? null : rung.effort,
   ...AGENT_TEXTS[rung.agent],
 }));
 
@@ -86,7 +89,7 @@ function agentFile(a: (typeof AGENTS)[number]): string {
     `name: ${a.name}`,
     `description: ${a.description}`,
     `model: ${a.model}`,
-    `effort: ${a.effort}`,
+    ...(a.effort ? [`effort: ${a.effort}`] : []),
     ...(a.tools ? [`tools: ${a.tools}`] : []),
     "---",
     AGENT_MARK,
@@ -95,6 +98,19 @@ function agentFile(a: (typeof AGENTS)[number]): string {
     "",
   ].join("\n");
 }
+
+/** The mod that shows CTXbuddy's packets inside Claude. */
+const PANEL_DIR = fileURLToPath(new URL("../claude-panel/", import.meta.url));
+const PANEL_FILES = [
+  ".claude-plugin/plugin.json",
+  "hooks/hooks.json",
+  "hooks/register.tsx",
+  "hooks/view.tsx",
+  "hooks/numbers.ts",
+  "hooks/packet.ts",
+  "types/index.d.ts",
+  "README.md",
+];
 
 export interface SetupChange {
   file: string;
@@ -195,7 +211,7 @@ async function hasStatusLine(files: string[]): Promise<boolean> {
  */
 export async function runSetup(
   repo: string,
-  options: { dryRun?: boolean; hooks?: boolean; statusLine?: boolean; home?: string } = {}
+  options: { dryRun?: boolean; hooks?: boolean; statusLine?: boolean; panel?: boolean; home?: string } = {}
 ): Promise<SetupChange[]> {
   const root = path.resolve(repo);
   if (!(await fs.stat(root).catch(() => null))?.isDirectory()) {
@@ -221,6 +237,12 @@ export async function runSetup(
       next: (old: string | null) => (old && !old.includes(AGENT_MARK) ? null : agentFile(a)),
     })),
   ];
+  if (options.panel !== false) {
+    for (const name of PANEL_FILES) {
+      const text = await fs.readFile(path.join(PANEL_DIR, name), "utf-8");
+      files.push({ file: `.claude/skills/ctx-panel/${name}`, next: () => text });
+    }
+  }
   // A status line of the user's own in one of these files would be hidden by ours, which then goes.
   const settingsIn = (dir: string) => path.join(dir, ".claude", "settings.json");
   const withStatusLine = options.statusLine !== false && !(await hasStatusLine([settingsIn(root), settingsIn(options.home ?? os.homedir())]));

@@ -46,7 +46,7 @@ export interface InitSummary {
 const RULE_BODY = `# CTX//COMPILE — Always-On AST Context Rule
 
 Before running directory listings (\`Get-ChildItem\`), broad \`grep\`/\`Select-String\` searches, or reading multiple raw files to understand a task:
-1. **FIRST**, call the \`ctx-compile\` MCP tool \`compile_context\` (via \`call_mcp_tool\` with \`ServerName: "ctx-compile"\`, \`ToolName: "compile_context"\`, and \`Arguments: { repoPath: "<workspace root>", task: "<concise task>", tokenBudget: 2200 }\`).
+1. **FIRST**, call the \`ctx-compile\` MCP tool \`compile_context\` (via \`call_mcp_tool\` with \`ServerName: "ctx-compile"\`, \`ToolName: "compile_context"\`, and \`Arguments: { repoPath: "<workspace root>", task: "<concise task>", tokenBudget: 2200, maxChars: 7200 }\`).
 2. Read the returned inline multi-resolution AST packet (Full Body, Smart Skeleton, Signatures, Type Stubs).
 3. Answer directly from the compiled packet when sufficient; if multiple summarized Tier 2/3 or omitted symbols need their full bodies, batch up to 6 expansions in a single round-trip via \`expand_symbols\` (via \`call_mcp_tool\` with \`ServerName: "ctx-compile"\`, \`ToolName: "expand_symbols"\`) instead of calling \`read_file\` repeatedly.`;
 

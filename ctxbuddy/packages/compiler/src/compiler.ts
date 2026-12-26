@@ -1,9 +1,10 @@
 import fs from "node:fs/promises";
 import path from "node:path";
-import { mineGitCoChanges, type CoChangePair } from "./gitGraph.js";
+import { mineGitCoChanges, readPastCommits, type CoChangePair, type PastCommit } from "./gitGraph.js";
 import { CodeGraph } from "./graph.js";
 import { loadCtxIgnore, type CtxIgnoreMatcher } from "./ignore.js";
 import { packContext } from "./packer.js";
+import { rankSymbols } from "./rank.js";
 import { applyEdits, type RenameResult } from "./rename.js";
 import { listPages, type LoopedCall, type PageInfo } from "./pages.js";
 import { detectLanguage } from "./languages.js";
@@ -51,7 +52,7 @@ const GIT_COCHANGE_TTL_MS = 30_000;
 
 const DISK_CACHE_DIR = ".ctx-compile";
 /** Raise this when the parser's output changes, so old caches are dropped. */
-const DISK_CACHE_VERSION = 2;
+const DISK_CACHE_VERSION = 3;
 
 export interface IncrementalIndexStats {
   parsedFiles: number;
@@ -93,6 +94,7 @@ export class ContextCompiler {
   private gitCoChangesCache: {
     repoRoot: string;
     pairs: CoChangePair[];
+    commits: PastCommit[];
     fetchedAt: number;
   } | null = null;
 
@@ -200,10 +202,12 @@ export class ContextCompiler {
     ) {
       coChanges = this.gitCoChangesCache.pairs;
     } else {
+      const commits = readPastCommits(absRoot);
       coChanges = await mineGitCoChanges(absRoot);
       this.gitCoChangesCache = {
         repoRoot: absRoot,
         pairs: coChanges,
+        commits: await commits,
         fetchedAt: now,
       };
     }
@@ -242,24 +246,19 @@ export class ContextCompiler {
     await this.indexRepo(repoRoot);
 
     const tokenBudget = request.tokenBudget ?? 4000;
-    const seeds = this.graph.findSeeds(
-      request.task,
-      request.focusFiles,
-      request.focusSymbols
-    );
-    const ranks = this.graph.personalizedPageRank(seeds);
+    const ranking = rankSymbols(this.graph, request.task, this.gitCoChangesCache?.commits);
     const compileTimeMs = Math.round(performance.now() - start);
 
     return packContext(this.graph, {
       task: request.task,
       tokenBudget,
-      seeds,
-      ranks,
+      ranking,
       compileTimeMs,
       minRelevanceScore: request.minRelevanceScore,
       maxSymbols: request.maxSymbols,
       maxPerFile: request.maxPerFile,
       focusFiles: request.focusFiles,
+      focusSymbols: request.focusSymbols,
       excludeSymbols: request.excludeSymbols,
     });
   }
