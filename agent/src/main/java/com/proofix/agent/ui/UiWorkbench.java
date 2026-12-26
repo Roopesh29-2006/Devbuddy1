@@ -602,6 +602,8 @@ public final class UiWorkbench implements AutoCloseable {
                 String status;
                 boolean login = false;
                 String skipped = writePages.refusal(method, ep.path());
+                boolean mayChange = skipped == null && (RealAddresses.pageActs(ep.path()) || known != null && RealAddresses.acts(known));
+                if (mayChange) skipped = RealAddresses.MAY_CHANGE;
                 if (skipped != null) {
                     status = "SKIPPED";
                 } else try {
@@ -653,6 +655,7 @@ public final class UiWorkbench implements AutoCloseable {
                 row.put("p95Ms", probeMs);
                 row.put("rps", 0.0);
                 if (skipped != null) row.put("note", skipped);
+                if (mayChange) row.put("mayChange", true);
                 if (NO_ADDRESS.equals(status)) row.put("note", "not tested: DevBuddy found no real address for " + ep.path());
                 if (login) {
                     row.put("login", true);
@@ -735,6 +738,7 @@ public final class UiWorkbench implements AutoCloseable {
             int schemaRequired = 0;
             int authRequired = 0;
             int skippedWrites = 0;
+            int mayChange = 0;
             int noAddress = 0;
             int errors = 0;
             for (Map<String, Object> r : rows) {
@@ -743,6 +747,7 @@ public final class UiWorkbench implements AutoCloseable {
                 else if ("DEGRADED".equals(st)) degraded++;
                 else if ("SCHEMA".equals(st)) schemaRequired++;
                 else if ("AUTH".equals(st)) authRequired++;
+                else if (r.containsKey("mayChange")) mayChange++;
                 else if ("SKIPPED".equals(st)) skippedWrites++;
                 else if (NO_ADDRESS.equals(st)) noAddress++;
                 else errors++;
@@ -760,6 +765,7 @@ public final class UiWorkbench implements AutoCloseable {
                 doneEv.put("schemaRequired", schemaRequired);
                 doneEv.put("authRequired", authRequired);
                 doneEv.put("skipped", skippedWrites);
+                doneEv.put("mayChange", mayChange);
                 doneEv.put("noAddress", noAddress);
                 doneEv.put("errors", errors);
                 doneEv.put("loadTested", loadLimit);
@@ -770,13 +776,13 @@ public final class UiWorkbench implements AutoCloseable {
 
                 String summaryLine = "Sweep complete: " + rows.size() + " endpoints ("
                         + passed + " PASS, " + degraded + " DEGRADED, " + schemaRequired + " SCHEMA, "
-                        + authRequired + " AUTH, " + skippedWrites + " SKIPPED, " + (noAddress == 0 ? "" : noAddress + " without a real address, ") + errors + " ERROR)";
+                        + authRequired + " AUTH, " + (skippedWrites + mayChange) + " SKIPPED, " + (noAddress == 0 ? "" : noAddress + " without a real address, ") + errors + " ERROR)";
                 events.emit("verdict", Map.of(
                         "page", "ALL (" + rows.size() + " endpoints)",
                         "missed", degraded > 0 || errors > 0,
                         "line", summaryLine));
                 if (fromChat || !rows.isEmpty()) {
-                    events.emit("agent", Map.of("text", (mostNeedLogin ? LoginGate.MOST + "\n" : "") + formatSweepSummary(rows, passed, degraded, schemaRequired, authRequired, skippedWrites, noAddress, errors, loadLimit, baseUrl, targetMs)
+                    events.emit("agent", Map.of("text", (mostNeedLogin ? LoginGate.MOST + "\n" : "") + formatSweepSummary(rows, passed, degraded, schemaRequired, authRequired, skippedWrites, mayChange, noAddress, errors, loadLimit, baseUrl, targetMs)
                             + (power == null ? "" : "\n" + power) + "\n" + com.proofix.agent.app.FullSpeed.line()));
                 }
             }
@@ -820,7 +826,7 @@ public final class UiWorkbench implements AutoCloseable {
     }
 
     private static String formatSweepSummary(List<Map<String, Object>> rows, int passed, int degraded,
-                                             int schemaRequired, int authRequired, int skippedWrites, int noAddress, int errors,
+                                             int schemaRequired, int authRequired, int skippedWrites, int mayChange, int noAddress, int errors,
                                              int loadTested, String baseUrl, int targetMs) {
         StringBuilder sb = new StringBuilder();
         sb.append("Swept ").append(rows.size()).append(" endpoints at ").append(baseUrl)
@@ -830,6 +836,7 @@ public final class UiWorkbench implements AutoCloseable {
                 .append(" | SCHEMA (400/422): ").append(schemaRequired)
                 .append(" | AUTH (401/403): ").append(authRequired)
                 .append(" | SKIPPED (would change data): ").append(skippedWrites)
+                .append(mayChange == 0 ? "" : " | SKIPPED (opening it may change something): " + mayChange)
                 .append(noAddress == 0 ? "" : " | NOT TESTED (no real address found): " + noAddress)
                 .append(" | ERROR: ").append(errors).append("\n");
         int shown = Math.min(6, rows.size());
@@ -879,10 +886,12 @@ public final class UiWorkbench implements AutoCloseable {
                 else if (NO_ADDRESS.equals(st)) noAddress++;
                 else { errs++; flagged.add(r); }
             }
+            long mayChange = sweep.stream().filter(r -> r.containsKey("mayChange")).count();
             sb.append("- Latest sweep across ").append(sweep.size()).append(" endpoints: ")
                     .append(passed).append(" PASS, ").append(degraded).append(" DEGRADED, ")
                     .append(schema).append(" SCHEMA (400/422), ").append(auth).append(" AUTH (401/403), ")
-                    .append(skipped).append(" SKIPPED (would change data), ")
+                    .append(skipped - mayChange).append(" SKIPPED (would change data), ")
+                    .append(mayChange == 0 ? "" : mayChange + " skipped (opening it may change something), ")
                     .append(noAddress == 0 ? "" : noAddress + " not tested (no real address found), ")
                     .append(errs).append(" ERROR.\n");
             if (!flagged.isEmpty()) {

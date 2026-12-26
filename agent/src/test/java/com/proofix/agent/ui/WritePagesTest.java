@@ -97,6 +97,25 @@ class WritePagesTest {
         assertEquals(List.of(), writesSeen());
     }
 
+    /** A careless app logs out, deletes or sends on a plain GET: such pages are listed as skipped, with or without a login. */
+    @Test
+    @SuppressWarnings("unchecked")
+    void pagesWhoseNameSaysTheyDoSomethingAreNeverOpened() throws Exception {
+        Files.writeString(dir.resolve("app.py"), "from flask import Flask\napp = Flask(__name__)\n@app.get('/a')\ndef a(): pass\n@app.get('/logout')\ndef b(): pass\n"
+                + "@app.get('/sign-out')\ndef c(): pass\n@app.get('/items/<int:id>/delete')\ndef d(id): pass\n@app.get('/of/<int:start>')\ndef f(start): pass\n@app.post('/items/add')\ndef e(): pass\n");
+        Files.writeString(dir.resolve("requirements.txt"), "flask\n");
+        Files.delete(dir.resolve("main.py"));
+        Map<String, Object> done = sweep(Map.of("baseUrl", base, "levels", List.of(1), "testDatabase", true, "allowWrite", List.of("POST /items/add")));
+        assertTrue(seen.contains("GET /a"), seen.toString());
+        assertTrue(seen.contains("GET /of/1"), "a variable's name says nothing about the page: " + seen);
+        assertTrue(seen.stream().noneMatch(r -> r.matches(".*(out|delete|add)$")), seen.toString());
+        assertEquals(4, done.get("mayChange"));
+        assertEquals(0, done.get("errors"));
+        List<Map<String, Object>> skipped = ((List<Map<String, Object>>) done.get("rows")).stream().filter(r -> "SKIPPED".equals(r.get("status"))).toList();
+        assertEquals(4, skipped.size());
+        for (Map<String, Object> row : skipped) assertEquals("Skipped: opening it may change something", row.get("note"), row.toString());
+    }
+
     @Test
     void onlyTheNamedPagesGetARequest() throws Exception {
         Map<String, Object> done = sweep(Map.of("baseUrl", base, "levels", List.of(1), "testDatabase", true,

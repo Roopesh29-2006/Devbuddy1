@@ -87,6 +87,8 @@ class RealAddressesTest {
         assertNull(r.of("/item/<int:id>/delete/"));
         assertEquals(Set.of("GET /", "GET /item/5/"), opened);
         assertFalse(RealAddresses.acts("/items/latest/"));
+        for (String out : List.of("/log-out", "/log_out/", "/users/sign-out", "/sign_out", "/log-off", "/sign.off", "/log/out")) assertTrue(RealAddresses.acts(out), out);
+        for (String in : List.of("/log-in", "/blog/outdoor", "/catalog/output", "/logs", "/design/offers")) assertFalse(RealAddresses.acts(in), in);
     }
 
     @Test

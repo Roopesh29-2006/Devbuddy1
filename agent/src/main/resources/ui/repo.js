@@ -308,7 +308,8 @@ const DBRepo = (() => {
       badge.textContent = r.status || "ERROR";
       if (r.note) badge.title = r.note;
       tdSt.appendChild(badge);
-      if (r.status === "SKIPPED") tdSt.appendChild(document.createTextNode(" would change data"));
+      if (r.mayChange) tdSt.appendChild(document.createTextNode(" " + r.note));
+      else if (r.status === "SKIPPED") tdSt.appendChild(document.createTextNode(" would change data"));
       tr.appendChild(tdSt);
 
       const tdHttp = document.createElement("td");
@@ -434,6 +435,7 @@ const DBRepo = (() => {
     const schemaPart = (e.schemaRequired || 0) > 0 ? ", " + e.schemaRequired + " SCHEMA" : "";
     const summary = "Done: " + (e.passed || 0) + " PASS, " + (e.degraded || 0) + " DEGRADED"
       + schemaPart + ", " + (e.authRequired || 0) + " AUTH, " + (e.skipped || 0) + " SKIPPED (would change data), "
+      + ((e.mayChange || 0) > 0 ? e.mayChange + " skipped (opening it may change something), " : "")
       + ((e.noAddress || 0) > 0 ? e.noAddress + " not tested (no real address found), " : "") + (e.errors || 0) + " ERROR";
     if (note) note.textContent = (e.loginNote ? e.loginNote + " " : "") + summary;
     setStatus(e.loginNote || "All Endpoints Sweep -> " + summary, (e.errors || 0) > 0 || (e.degraded || 0) > 0 ? "bad" : "good");

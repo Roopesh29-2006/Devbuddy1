@@ -85,7 +85,19 @@ public final class RealAddresses {
         return VARIABLE.matcher(page).find();
     }
 
-    static boolean acts(String address) {
+    /** "log-out" and "sign_out": two words that do something only together. */
+    private static final Pattern OUT = Pattern.compile("(?<![a-z])(?:log|sign)[^a-z]+(?:out|off)(?![a-z])");
+
+    /** What a person reads about a page that DevBuddy never opens. */
+    public static final String MAY_CHANGE = "Skipped: opening it may change something";
+
+    /** Whether a page of the page list says it does something; the names of its variable parts say nothing. */
+    public static boolean pageActs(String page) {
+        return acts(VARIABLE.matcher(page).replaceAll("1"));
+    }
+
+    public static boolean acts(String address) {
+        if (OUT.matcher(address.toLowerCase(Locale.ROOT)).find()) return true;
         for (String word : address.toLowerCase(Locale.ROOT).split("[^a-z]+")) if (ACTS.contains(word) || word.startsWith("check")) return true;
         return false;
     }
