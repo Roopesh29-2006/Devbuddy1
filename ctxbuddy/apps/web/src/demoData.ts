@@ -34,7 +34,7 @@ export const PRESET_TASKS: PresetTask[] = [
   },
   {
     id: "ast-parser-imports",
-    label: "AST Parser Imports",
+    label: "How imports are read",
     shortDesc: "Tree-sitter grammar & cross-file edges",
     task: "Refactor the Tree-sitter AST parser import extraction and cross-file dependency graph builder across TypeScript, TSX, and Python modules to resolve re-exported type aliases.",
     tokenBudget: 6000,

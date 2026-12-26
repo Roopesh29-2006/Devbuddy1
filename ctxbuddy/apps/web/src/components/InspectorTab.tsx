@@ -30,28 +30,28 @@ interface InspectorTabProps {
 function TierPill({ tier }: { tier: 1 | 2 | 3 | null }) {
   if (tier === 1) {
     return (
-      <span className="rounded-md border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 font-mono text-[10.5px] font-semibold text-emerald-300">
-        TIER 1 • FULL BODY
+      <span className="rounded-md border border-ink/50 bg-marker px-2 py-0.5 text-xs font-semibold text-ink">
+        Full code
       </span>
     );
   }
   if (tier === 2) {
     return (
-      <span className="rounded-md border border-amber-500/40 bg-amber-500/15 px-2 py-0.5 font-mono text-[10.5px] font-semibold text-amber-300">
-        TIER 2 • SIGNATURE
+      <span className="rounded-md border border-ink/30 bg-marker-pale px-2 py-0.5 text-xs font-semibold text-ink">
+        Shortened
       </span>
     );
   }
   if (tier === 3) {
     return (
-      <span className="rounded-md border border-sky-500/40 bg-sky-500/15 px-2 py-0.5 font-mono text-[10.5px] font-semibold text-sky-300">
-        TIER 3 • TYPE STUB
+      <span className="rounded-md border border-line bg-well px-2 py-0.5 text-xs font-semibold text-ink-2">
+        First line only
       </span>
     );
   }
   return (
-    <span className="rounded-md border border-zinc-700 bg-zinc-800 px-2 py-0.5 font-mono text-[10.5px] font-semibold text-zinc-400">
-      PRUNED
+    <span className="rounded-md border border-zinc-700 bg-zinc-800 px-2 py-0.5 font-mono text-xs font-semibold text-zinc-400">
+      Not sent
     </span>
   );
 }
@@ -81,7 +81,7 @@ export function InspectorTab({
   const displayedCode = isShowingExpanded
     ? expandedSymbol.body
     : selectedItem?.content ??
-      "// Pruned from compiled packet to save tokens.\n// Click 'Expand Full Source' to hydrate on demand via /api/expand.";
+      "// Not sent, to save tokens.\n// Choose 'Show all of it' to read it here.";
 
   const handleCopy = async (text: string, which: "code" | "packet") => {
     try {
@@ -100,9 +100,9 @@ export function InspectorTab({
 
   return (
     <div className="flex h-full flex-col overflow-hidden">
-      {/* Sub-mode switch: Selected Symbol vs Full Compiled Packet */}
-      <div className="flex items-center justify-between gap-2 px-4 py-2.5 border-b border-white/[0.07] bg-[#0e0e13]">
-        <div className="flex items-center gap-1 rounded-lg bg-zinc-900/90 p-0.5 border border-white/10">
+      {/* Sub-mode switch: Selected Symbol vs Full Whole packet */}
+      <div className="flex items-center justify-between gap-2 px-4 py-2.5 border-b border-line bg-well">
+        <div className="flex items-center gap-1 rounded-lg bg-zinc-900/90 p-0.5 border border-line">
           <button
             type="button"
             onClick={() => setShowPacket(false)}
@@ -112,8 +112,8 @@ export function InspectorTab({
                 : "text-zinc-400 hover:text-zinc-200"
             }`}
           >
-            <Code2 className="w-3.5 h-3.5 text-emerald-400" />
-            <span>Symbol Inspector</span>
+            <Code2 className="w-3.5 h-3.5 text-ink-2" />
+            <span>Selected code</span>
           </button>
           <button
             type="button"
@@ -124,8 +124,8 @@ export function InspectorTab({
                 : "text-zinc-400 hover:text-zinc-200"
             }`}
           >
-            <Package className="w-3.5 h-3.5 text-cyan-400" />
-            <span>Compiled Packet</span>
+            <Package className="w-3.5 h-3.5 text-ink-2" />
+            <span>Whole packet</span>
           </button>
         </div>
 
@@ -133,7 +133,7 @@ export function InspectorTab({
           <button
             type="button"
             onClick={() => handleCopy(compile.formattedPacket, "packet")}
-            className="flex items-center gap-1.5 rounded-md border border-white/10 bg-white/[0.04] px-2.5 py-1 text-[11px] font-mono text-zinc-300 hover:bg-white/[0.08] hover:text-white transition cursor-pointer"
+            className="flex items-center gap-1.5 rounded-md border border-line bg-white/[0.04] px-2.5 py-1 text-xs font-mono text-zinc-300 hover:bg-white/[0.08] hover:text-white transition cursor-pointer"
           >
             {copiedPacket ? (
               <>
@@ -143,28 +143,28 @@ export function InspectorTab({
             ) : (
               <>
                 <Copy className="w-3.5 h-3.5" />
-                <span>Copy Packet</span>
+                <span>Copy packet</span>
               </>
             )}
           </button>
         ) : (
-          <span className="font-mono text-[11px] text-zinc-500">
-            {compile.items.length} packed symbols
+          <span className="font-mono text-xs text-zinc-500">
+            {compile.items.length} {compile.items.length === 1 ? "piece" : "pieces"}
           </span>
         )}
       </div>
 
       {showPacket ? (
-        /* Compiled Packet Preview */
+        /* Whole packet Preview */
         <div className="flex-1 flex flex-col overflow-hidden p-4 gap-3">
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-white/10 bg-[#121218] px-3 py-2 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line bg-sheet px-3 py-2 text-xs">
             <div className="flex items-center gap-2">
-              <Sparkles className="w-3.5 h-3.5 text-emerald-400" />
+              <Sparkles className="w-3.5 h-3.5 text-ink-2" />
               <span className="font-medium text-zinc-200">
-                Ready-to-Inject LLM Context Packet
+                What your AI gets
               </span>
             </div>
-            <div className="flex items-center gap-2 font-mono text-[11px] text-zinc-400">
+            <div className="flex items-center gap-2 font-mono text-xs text-zinc-400">
               <span className="text-emerald-300 font-semibold">
                 {compile.usedTokens.toLocaleString()} tok
               </span>
@@ -173,31 +173,31 @@ export function InspectorTab({
             </div>
           </div>
 
-          <pre className="flex-1 overflow-auto rounded-xl border border-white/10 bg-[#08080b] p-3.5 font-mono text-[11.5px] leading-relaxed text-zinc-300 whitespace-pre-wrap break-words">
+          <pre className="flex-1 overflow-auto rounded-xl border border-line bg-well p-3.5 font-mono text-xs leading-relaxed text-zinc-300 whitespace-pre-wrap break-words">
             {compile.formattedPacket}
           </pre>
         </div>
       ) : (
-        /* Symbol Inspector */
+        /* Selected code */
         <div className="flex-1 overflow-y-auto p-4 space-y-4">
           {activeId && activeName ? (
             <>
               {/* Metadata Card */}
-              <div className="rounded-xl border border-white/10 bg-[#121218] p-3.5 space-y-3">
+              <div className="rounded-xl border border-line bg-sheet p-3.5 space-y-3">
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
                     <div className="flex items-center gap-2 flex-wrap">
                       <TierPill tier={selectedItem?.tier ?? null} />
                       {isShowingExpanded && (
-                        <span className="rounded-md border border-cyan-500/35 bg-cyan-500/12 px-2 py-0.5 font-mono text-[10px] font-semibold text-cyan-300">
-                          EXPANDED SOURCE
+                        <span className="rounded-md border border-cyan-500/35 bg-cyan-500/12 px-2 py-0.5 font-mono text-xs font-semibold text-cyan-300">
+                          Full source
                         </span>
                       )}
                     </div>
                     <h3 className="mt-2 font-mono text-sm font-bold text-zinc-100 break-all">
                       {activeName}
                     </h3>
-                    <div className="mt-1 flex items-center gap-1.5 font-mono text-[11px] text-zinc-400">
+                    <div className="mt-1 flex items-center gap-1.5 font-mono text-xs text-zinc-400">
                       <FileCode2 className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
                       <span className="truncate" title={activeFile}>
                         {activeFile}:{activeStartLine}-{activeEndLine}
@@ -208,25 +208,25 @@ export function InspectorTab({
 
                 {/* Metrics Grid */}
                 <div className="grid grid-cols-3 gap-2">
-                  <div className="rounded-lg border border-white/[0.07] bg-[#0b0b0f] px-2.5 py-2">
-                    <div className="text-[10px] font-mono uppercase text-zinc-500">
-                      PageRank
+                  <div className="rounded-lg border border-line bg-well px-2.5 py-2">
+                    <div className="text-xs font-mono text-zinc-500">
+                      Importance
                     </div>
                     <div className="mt-0.5 font-mono text-sm font-semibold text-zinc-100 tabular-nums">
                       {selectedItem ? selectedItem.score.toFixed(3) : "—"}
                     </div>
                   </div>
-                  <div className="rounded-lg border border-white/[0.07] bg-[#0b0b0f] px-2.5 py-2">
-                    <div className="text-[10px] font-mono uppercase text-zinc-500">
-                      Packed Tok
+                  <div className="rounded-lg border border-line bg-well px-2.5 py-2">
+                    <div className="text-xs font-mono text-zinc-500">
+                      Tokens sent
                     </div>
                     <div className="mt-0.5 font-mono text-sm font-semibold text-emerald-300 tabular-nums">
                       {selectedItem ? selectedItem.tokens : 0}
                     </div>
                   </div>
-                  <div className="rounded-lg border border-white/[0.07] bg-[#0b0b0f] px-2.5 py-2">
-                    <div className="text-[10px] font-mono uppercase text-zinc-500">
-                      Full Tok
+                  <div className="rounded-lg border border-line bg-well px-2.5 py-2">
+                    <div className="text-xs font-mono text-zinc-500">
+                      Tokens in full
                     </div>
                     <div className="mt-0.5 font-mono text-sm font-semibold text-zinc-300 tabular-nums">
                       {expandedSymbol?.tokensFull ??
@@ -238,9 +238,9 @@ export function InspectorTab({
                 </div>
 
                 {selectedItem?.reason && (
-                  <div className="rounded-lg border border-white/[0.06] bg-white/[0.02] px-3 py-2 text-xs text-zinc-300">
-                    <span className="font-mono text-[10px] uppercase tracking-wider text-zinc-500 block mb-0.5">
-                      Selection Rationale
+                  <div className="rounded-lg border border-line bg-white/[0.02] px-3 py-2 text-xs text-zinc-300">
+                    <span className="font-mono text-xs text-zinc-500 block mb-0.5">
+                      Why it was chosen
                     </span>
                     {selectedItem.reason}
                   </div>
@@ -260,14 +260,14 @@ export function InspectorTab({
                       <Expand className="w-3.5 h-3.5" />
                     )}
                     <span>
-                      {isShowingExpanded ? "Re-fetch Full Source" : "Expand Full Source"}
+                      {isShowingExpanded ? "Load it again" : "Show all of it"}
                     </span>
                   </button>
 
                   <button
                     type="button"
                     onClick={() => handleCopy(displayedCode, "code")}
-                    className="flex items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.03] px-2.5 py-1.5 text-[11px] font-mono text-zinc-300 hover:bg-white/[0.07] transition cursor-pointer"
+                    className="flex items-center gap-1.5 rounded-lg border border-line bg-white/[0.03] px-2.5 py-1.5 text-xs font-mono text-zinc-300 hover:bg-white/[0.07] transition cursor-pointer"
                   >
                     {copiedCode ? (
                       <>
@@ -284,45 +284,45 @@ export function InspectorTab({
                 </div>
 
                 {expandError && (
-                  <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-2.5 py-1.5 text-[11px] font-mono text-rose-300">
+                  <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-2.5 py-1.5 text-xs font-mono text-rose-300">
                     {expandError}
                   </div>
                 )}
               </div>
 
               {/* Code Preview */}
-              <div className="rounded-xl border border-white/10 bg-[#08080b] overflow-hidden">
-                <div className="flex items-center justify-between px-3 py-1.5 border-b border-white/[0.07] bg-[#0e0e13] text-[10.5px] font-mono text-zinc-400">
+              <div className="rounded-xl border border-line bg-well overflow-hidden">
+                <div className="flex items-center justify-between px-3 py-1.5 border-b border-line bg-well text-xs font-mono text-zinc-400">
                   <span>
                     {isShowingExpanded
-                      ? "Full AST Symbol Body (/api/expand)"
+                      ? "Full code"
                       : selectedItem
-                      ? `Tier ${selectedItem.tier} Compiled Representation`
+                      ? "What your AI gets"
                       : "Pruned Symbol"}
                   </span>
                   <span>
                     L{activeStartLine}–{activeEndLine}
                   </span>
                 </div>
-                <pre className="max-h-[300px] overflow-auto p-3.5 font-mono text-[11.5px] leading-relaxed text-zinc-200">
+                <pre className="max-h-[300px] overflow-auto p-3.5 font-mono text-xs leading-relaxed text-zinc-200">
                   <code>{displayedCode}</code>
                 </pre>
               </div>
             </>
           ) : (
-            <div className="rounded-xl border border-dashed border-white/15 bg-[#101015] p-6 text-center text-xs text-zinc-400">
-              Click any node in the AST Dependency Graph to inspect its Tier, PageRank score, and source code.
+            <div className="rounded-xl border border-dashed border-line bg-sheet p-6 text-center text-xs text-zinc-400">
+              Click any node in the graph to see its code and why it was chosen.
             </div>
           )}
 
           {/* Quick Symbol Picker List */}
           <div>
             <div className="mb-2 flex items-center justify-between">
-              <span className="font-mono text-[10.5px] uppercase tracking-wider text-zinc-500">
-                Packed Context Symbols ({compile.items.length})
+              <span className="font-mono text-xs text-zinc-500">
+                All pieces ({compile.items.length})
               </span>
-              <span className="font-mono text-[10.5px] text-zinc-500">
-                Click to focus
+              <span className="font-mono text-xs text-zinc-500">
+                Choose one to see it
               </span>
             </div>
             <div className="space-y-1.5">
@@ -330,10 +330,10 @@ export function InspectorTab({
                 const isSelected = item.symbolId === activeId;
                 const badgeColor =
                   item.tier === 1
-                    ? "text-emerald-300 bg-emerald-500/15 border-emerald-500/30"
+                    ? "border-ink/50 bg-marker text-ink"
                     : item.tier === 2
-                    ? "text-amber-300 bg-amber-500/15 border-amber-500/30"
-                    : "text-sky-300 bg-sky-500/15 border-sky-500/30";
+                    ? "border-ink/30 bg-marker-pale text-ink"
+                    : "border-line bg-well text-ink-2";
                 return (
                   <button
                     key={item.symbolId}
@@ -341,13 +341,13 @@ export function InspectorTab({
                     onClick={() => onSelectSymbol(item.symbolId)}
                     className={`w-full flex items-center justify-between gap-2 rounded-lg border px-2.5 py-2 text-left transition cursor-pointer ${
                       isSelected
-                        ? "border-white/30 bg-white/[0.08]"
-                        : "border-white/[0.07] bg-[#101015] hover:border-white/15 hover:bg-white/[0.04]"
+                        ? "border-line bg-white/[0.08]"
+                        : "border-line bg-sheet hover:border-line hover:bg-white/[0.04]"
                     }`}
                   >
                     <div className="flex items-center gap-2 min-w-0">
                       <span
-                        className={`shrink-0 rounded border px-1.5 py-0.5 font-mono text-[10px] font-semibold ${badgeColor}`}
+                        className={`shrink-0 rounded border px-1.5 py-0.5 font-mono text-xs font-semibold ${badgeColor}`}
                       >
                         T{item.tier}
                       </span>
@@ -355,7 +355,7 @@ export function InspectorTab({
                         {item.name}
                       </span>
                     </div>
-                    <div className="flex items-center gap-2 shrink-0 font-mono text-[11px] text-zinc-400 tabular-nums">
+                    <div className="flex items-center gap-2 shrink-0 font-mono text-xs text-zinc-400 tabular-nums">
                       <span>{item.tokens}t</span>
                       <span className="text-zinc-600">|</span>
                       <span className="text-zinc-300">{item.score.toFixed(2)}</span>

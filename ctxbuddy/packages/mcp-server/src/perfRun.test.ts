@@ -30,6 +30,14 @@ function project(files: Record<string, string>): string {
   return dir;
 }
 
+/** The same project, opened through a link to its folder. */
+function linked(dir: string): string {
+  const link = `${dir}-link`;
+  fs.symlinkSync(dir, link, "junction");
+  made.push(link);
+  return link;
+}
+
 const detect = (dir: string) => detectProject(dir, new ContextCompiler());
 
 test("setup's config fits Express, FastAPI, Flask in a sub folder, and Spring", async () => {
@@ -101,7 +109,7 @@ test("a copy installs its own packages, and secrets reach the app only when name
   assert.equal(installCommand(project({ "package.json": deps, "node_modules/a/index.js": "" })), null);
   assert.equal(installCommand(project({ "package.json": "{}" })), null);
 
-  const dir = project({ "devbuddy.yml": "start: {command: node -e process.exit(3), passEnv: [DB_PASSWORD]}\ntest: {command: node t.js}\n", "t.js": "process.exit(4)" });
+  const dir = project({ "devbuddy.yml": "start: {command: node s.js, passEnv: [DB_PASSWORD]}\ntest: {command: node t.js}\n", "s.js": "process.exit(3)", "t.js": "process.exit(4)" });
   const cfg = readAppConfig(path.join(dir, "devbuddy.yml"));
   const env = appEnv(cfg, { DB_PASSWORD: "x", API_KEY: "y", HOME: "h" });
   assert.deepEqual([env.DB_PASSWORD, env.API_KEY, env.HOME], ["x", undefined, "h"]);
@@ -136,10 +144,11 @@ test("a traced request names the function that runs in a loop, for CommonJS and 
   ];
   for (const [i, files] of variants.entries()) {
     const port = await freePort();
-    const dir = project({
+    const real = project({
       ...files,
       "devbuddy.yml": `target: {port: ${port}}\nstart: {command: node server.js}\nready: {healthUrl: /health, timeoutSeconds: 20}\n`,
     });
+    const dir = i === 0 ? linked(real) : real;
     process.env.PORT = String(port);
     try {
       const traces = await tracePages(readAppConfig(path.join(dir, "devbuddy.yml")), dir, ["GET /orders", "POST /x"], "t1");
@@ -205,10 +214,11 @@ async def orders():
   ];
   for (const [files, command, text, symbol] of variants) {
     const port = await freePort();
-    const dir = project({
+    const real = project({
       ...files,
       "devbuddy.yml": `target: {port: ${port}}\nstart: {command: ${command(port)}}\nready: {healthUrl: /health, timeoutSeconds: 30}\n`,
     });
+    const dir = files["app.py"] ? linked(real) : real;
     const traces = await tracePages(readAppConfig(path.join(dir, "devbuddy.yml")), dir, ["GET /orders"], "t1");
     const cause = findCause(traces.get("GET /orders"), [{ call: "store.find_items", name: "find_items", line: 13, filePath: "main.py" }]);
     assert.match(cause?.text ?? "", text);

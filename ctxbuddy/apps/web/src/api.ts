@@ -27,6 +27,26 @@ export const API_BASE_URL: string = (
   (window as { __CTX_API__?: string }).__CTX_API__ || (import.meta.env.VITE_API_URL as string | undefined)
 )?.replace(/\/+$/, "") || DEFAULT_API_URL;
 
+const TOKEN_KEY = "ctx-admin-token";
+
+/**
+ * A hosted server asks other computers for its admin token. Opening the dashboard once with
+ * `#token=<token>` keeps it for this browser tab. The part after # is never sent over the network,
+ * and it is removed from the address right away.
+ */
+const adminToken: string | null = (() => {
+  try {
+    const given = /^#token=(.+)$/.exec(window.location.hash);
+    if (given) {
+      window.sessionStorage.setItem(TOKEN_KEY, decodeURIComponent(given[1]));
+      window.history.replaceState(null, "", window.location.pathname + window.location.search);
+    }
+    return window.sessionStorage.getItem(TOKEN_KEY);
+  } catch {
+    return null; // storage is blocked in this browser
+  }
+})();
+
 async function fetchJson<T>(
   path: string,
   options?: RequestInit,
@@ -41,6 +61,7 @@ async function fetchJson<T>(
       signal: controller.signal,
       headers: {
         "Content-Type": "application/json",
+        ...(adminToken ? { "X-Ctx-Admin-Token": adminToken } : {}),
         ...(options?.headers ?? {}),
       },
     });

@@ -1,0 +1,77 @@
+name: Tests
+
+on:
+  push:
+    branches-ignore: [perf-results]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Build and test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      # The Flask and FastAPI tracing test is skipped without these.
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install --quiet flask fastapi uvicorn
+
+      - run: npm ci --no-audit --no-fund
+      - run: npm run build
+      - run: npm test 2>&1 | tee test.log
+        shell: bash
+
+      # Shows the failing tests on the run page, where they can be read without signing in.
+      - if: failure()
+        shell: bash
+        run: |
+          [ -f test.log ] || exit 0
+          grep -E -A 12 "^ *not ok " test.log | grep -E "^ *(not ok|error:|location:)" | head -20 | while IFS= read -r line; do echo "::error::$line"; done
+
+  dashboard:
+    name: Build the dashboard
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+      - run: npm ci --no-audit --no-fund
+        working-directory: apps/web
+      - run: npm run build
+        working-directory: apps/web
+
+  known-problems:
+    name: No serious known problems in the libraries
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: npm audit --omit=dev --audit-level=high
+      - run: npm audit --omit=dev --audit-level=high
+        working-directory: apps/web

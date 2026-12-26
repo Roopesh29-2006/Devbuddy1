@@ -46,7 +46,7 @@ it("serves the dashboard, keeps files outside its folder private, and gives savi
       complete: true,
     });
     assert.equal((await get(port, "/api/savings", { origin: "https://example.com" })).status, 403);
-    assert.equal((await get(port, "/api/savings", { host: "evil.example" })).status, 403);
+    assert.equal((await get(port, "/api/savings", { host: "evil.example" })).status, 401);
   } finally {
     await handle.stop();
     for (const [name, value] of [["USERPROFILE", saved.home], ["HOME", saved.HOME], ["CTX_COMPILE_HOME", saved.store]]) {

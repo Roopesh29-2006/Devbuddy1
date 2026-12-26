@@ -49,12 +49,12 @@ export function RepoSourcePicker({
   return (
     <div className="space-y-2">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="text-xs font-medium text-zinc-300">
-          Project Source
+        <span className="text-[0.9375rem] font-semibold">
+          Project
         </span>
 
         {/* 2-Pill Source Toggle */}
-        <div className="inline-flex items-center rounded-lg border border-white/10 bg-[#0b0b0f] p-0.5">
+        <div className="inline-flex items-center rounded-lg border border-line bg-well p-0.5">
           <button
             type="button"
             onClick={() => onSourceModeChange("local")}
@@ -65,7 +65,7 @@ export function RepoSourcePicker({
             }`}
           >
             <FolderOpen className="w-3.5 h-3.5 text-emerald-400" />
-            <span>Local Folder</span>
+            <span>Folder</span>
           </button>
           <button
             type="button"
@@ -77,7 +77,7 @@ export function RepoSourcePicker({
             }`}
           >
             <GitBranch className="w-3.5 h-3.5 text-cyan-400" />
-            <span>GitHub URL</span>
+            <span>GitHub</span>
           </button>
         </div>
       </div>
@@ -94,8 +94,8 @@ export function RepoSourcePicker({
                 onClearGitHubRepo();
               }
             }}
-            placeholder="Leave blank for current project, or paste e.g. C:\my-app"
-            className={`w-full rounded-xl border border-white/12 bg-[#0b0b0f] pl-10 pr-9 text-zinc-100 placeholder:text-zinc-500 focus:border-emerald-500/60 focus:outline-none focus:ring-2 focus:ring-emerald-500/15 transition ${
+            placeholder="Empty means this project, or C:\my-app"
+            className={`ctx-field !pl-10 pr-9 ${
               compact ? "py-2 text-xs" : "py-2.5 text-sm"
             }`}
           />
@@ -128,8 +128,8 @@ export function RepoSourcePicker({
                     handleLoadClick();
                   }
                 }}
-                placeholder="e.g. expressjs/express or https://github.com/owner/repo"
-                className={`w-full rounded-xl border border-white/12 bg-[#0b0b0f] pl-10 pr-3.5 text-zinc-100 placeholder:text-zinc-500 focus:border-cyan-500/60 focus:outline-none focus:ring-2 focus:ring-cyan-500/15 transition ${
+                placeholder="expressjs/express or a GitHub link"
+                className={`ctx-field !pl-10 ${
                   compact ? "py-2 text-xs" : "py-2.5 text-sm"
                 }`}
               />
@@ -146,12 +146,12 @@ export function RepoSourcePicker({
               {isLoadingGitHub ? (
                 <>
                   <Loader2 className="w-4 h-4 animate-spin" />
-                  <span>Cloning &amp; Indexing...</span>
+                  <span>Loading...</span>
                 </>
               ) : (
                 <>
                   <Download className="w-4 h-4" />
-                  <span>Load Repo</span>
+                  <span>Load</span>
                 </>
               )}
             </button>
@@ -173,11 +173,11 @@ export function RepoSourcePicker({
             <span className="font-mono font-semibold text-emerald-200 truncate">
               {loadedGitHubRepo.owner}/{loadedGitHubRepo.repo}
             </span>
-            <span className="text-emerald-300/80 font-mono text-[11px]">
-              · {loadedGitHubRepo.indexedFiles} files · {loadedGitHubRepo.indexedSymbols} symbols
+            <span className="text-emerald-300/80 font-mono text-xs">
+              {loadedGitHubRepo.indexedFiles} files, {loadedGitHubRepo.indexedSymbols} functions, classes and types
             </span>
             {loadedGitHubRepo.cached && (
-              <span className="rounded border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 font-mono text-[10px] text-emerald-300">
+              <span className="rounded border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 font-mono text-xs text-emerald-300">
                 cached
               </span>
             )}
@@ -189,7 +189,7 @@ export function RepoSourcePicker({
               onClearGitHubRepo();
               onRepoPathChange("");
             }}
-            className="text-emerald-300/70 hover:text-emerald-100 cursor-pointer text-[11px] font-mono flex items-center gap-1"
+            className="text-emerald-300/70 hover:text-emerald-100 cursor-pointer text-xs font-mono flex items-center gap-1"
             title="Switch back to current workspace"
           >
             <X className="w-3.5 h-3.5" />

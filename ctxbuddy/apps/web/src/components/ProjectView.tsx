@@ -73,7 +73,7 @@ const kindName = (k: string) => KIND[k] ?? k;
 
 function Tile({ label, value, note }: { label: string; value: string; note: string }) {
   return (
-    <div className="rounded-2xl border border-zinc-800 bg-[#0f0f12] p-4">
+    <div className="rounded-2xl border border-zinc-800 bg-sheet p-4">
       <div className="text-xs text-zinc-400">{label}</div>
       <div className="mt-1 text-2xl font-semibold text-zinc-100">{value}</div>
       <div className="mt-1 text-xs text-zinc-500">{note}</div>
@@ -179,7 +179,7 @@ function CostByChat({ sessions }: { sessions: Savings["sessions"] }) {
   );
 }
 
-const card = "rounded-2xl border border-zinc-800 bg-[#0f0f12] p-4 space-y-3";
+const card = "rounded-2xl border border-zinc-800 bg-sheet p-4 space-y-3";
 
 function SavingsPanel({ repoPath }: { repoPath: string }) {
   const [days, setDays] = useState(7);
@@ -214,11 +214,11 @@ function SavingsPanel({ repoPath }: { repoPath: string }) {
   const missed = data ? sum(data.missed, "before") - sum(data.missed, "after") : 0;
 
   return (
-    <section className="mx-auto w-full max-w-6xl px-4 sm:px-6 pt-6 space-y-4">
+    <section className="mx-auto w-full max-w-[1440px] px-3 sm:px-[clamp(20px,4vw,56px)] pt-6 space-y-4">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div className="min-w-0">
           <div className="flex items-center gap-2">
-            <Coins className="w-5 h-5 text-emerald-400" />
+            <Coins className="w-5 h-5 text-ink-2" />
             <h2 className="text-xl font-semibold tracking-tight text-zinc-100">Tokens and cost</h2>
           </div>
           <p className="mt-1 truncate text-sm text-zinc-400">{data?.repoPath ?? "From Claude Code's own logs on this computer."}</p>
@@ -312,7 +312,7 @@ function SavingsPanel({ repoPath }: { repoPath: string }) {
 /** One project: what the AI work cost, and how fast the app is. */
 export function ProjectView({ repoPath, backendOnline }: { repoPath: string; backendOnline: boolean }) {
   return (
-    <div className="flex-1 bg-[#09090b]">
+    <div className="flex-1 bg-ground">
       <SavingsPanel repoPath={repoPath} />
       <PerformanceView repoPath={repoPath} backendOnline={backendOnline} localOnly />
     </div>

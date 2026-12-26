@@ -39,10 +39,13 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
+          # Titles and branch names are written by strangers: pass them as values, never inside the command.
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          BASE_REF: ${{ github.base_ref }}
         run: >
           node packages/pr-bot/dist/cli.js
           --repo .
-          --base origin/${{ github.base_ref }}
+          --base "origin/$BASE_REF"
           --head HEAD
-          --title "${{ github.event.pull_request.title }}"
+          --title "$PR_TITLE"
           --post-github

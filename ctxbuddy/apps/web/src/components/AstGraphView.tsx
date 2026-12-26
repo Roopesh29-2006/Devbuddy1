@@ -36,26 +36,26 @@ const EDGE_STYLE_CONFIG: Record<
   { color: string; strokeDasharray?: string; animated: boolean; label: string; width: number }
 > = {
   calls: {
-    color: "#10b981",
+    color: "#152033",
     animated: true,
     label: "calls",
     width: 1.9,
   },
   references_type: {
-    color: "#38bdf8",
+    color: "#1f5fa8",
     strokeDasharray: "5 4",
     animated: false,
     label: "type ref",
     width: 1.5,
   },
   imports: {
-    color: "#71717a",
+    color: "#8593a5",
     animated: false,
     label: "imports",
     width: 1.3,
   },
   git_cochange: {
-    color: "#a855f7",
+    color: "#6247b5",
     strokeDasharray: "2 4",
     animated: false,
     label: "git co-change",
@@ -97,6 +97,9 @@ function buildFlowElements(
     tierBuckets[tierKey].push({
       id: item.symbolId,
       type: "symbolNode",
+      // The small map needs a size before the cards are drawn.
+      initialWidth: 236,
+      initialHeight: 104,
       position: { x: 0, y: 0 },
       data: {
         symbolId: item.symbolId,
@@ -135,6 +138,9 @@ function buildFlowElements(
       tierBuckets.none.push({
         id: snap.id,
         type: "symbolNode",
+      // The small map needs a size before the cards are drawn.
+      initialWidth: 236,
+      initialHeight: 104,
         position: { x: 0, y: 0 },
         data: {
           symbolId: snap.id,
@@ -309,24 +315,24 @@ function AstGraphInner({
   ]);
 
   return (
-    <div className="relative h-full w-full bg-[#09090b] console-grid-bg overflow-hidden">
+    <div className="relative h-full w-full bg-ground console-grid-bg overflow-hidden">
       {/* Top-Left Graph Header & Controls */}
       <div className="pointer-events-none absolute top-3 left-3 right-3 z-10 flex flex-wrap items-center justify-between gap-2">
-        <div className="pointer-events-auto flex items-center gap-2 rounded-lg border border-white/10 bg-[#0d0d11]/90 px-3 py-1.5 backdrop-blur-md">
-          <Network className="w-3.5 h-3.5 text-emerald-400" />
-          <span className="text-xs font-semibold tracking-wide text-zinc-200">
-            AST Dependency Graph
+        <div className="pointer-events-auto flex items-center gap-2 rounded-lg border border-line bg-well px-3 py-1.5">
+          <Network className="w-3.5 h-3.5 text-ink-2" />
+          <span className="text-xs font-semibold text-zinc-200">
+            How the code is connected
           </span>
           <span className="h-3 w-px bg-white/10" />
-          <div className="flex items-center gap-1.5 font-mono text-[11px]">
-            <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-emerald-300 border border-emerald-500/30">
-              T1 {compile.metrics.tier1Count}
+          <div className="flex items-center gap-1.5 font-mono text-xs">
+            <span className="rounded bg-marker px-1.5 py-0.5 text-ink border border-ink/50">
+              {compile.metrics.tier1Count} full
             </span>
-            <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-amber-300 border border-amber-500/30">
-              T2 {compile.metrics.tier2Count}
+            <span className="rounded bg-marker-pale px-1.5 py-0.5 text-ink border border-ink/30">
+              {compile.metrics.tier2Count} shortened
             </span>
-            <span className="rounded bg-sky-500/15 px-1.5 py-0.5 text-sky-300 border border-sky-500/30">
-              T3 {compile.metrics.tier3Count}
+            <span className="rounded bg-well px-1.5 py-0.5 text-ink-2 border border-line">
+              {compile.metrics.tier3Count} first line
             </span>
           </div>
         </div>
@@ -335,39 +341,39 @@ function AstGraphInner({
           <button
             type="button"
             onClick={() => setShowUnselected((v) => !v)}
-            className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium backdrop-blur-md transition cursor-pointer ${
+            className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition cursor-pointer ${
               showUnselected
                 ? "border-zinc-500/70 bg-zinc-800/90 text-zinc-100"
-                : "border-white/10 bg-[#0d0d11]/90 text-zinc-400 hover:text-zinc-200 hover:border-white/20"
+                : "border-line bg-well text-zinc-400 hover:text-zinc-200 hover:border-line"
             }`}
-            title="Toggle pruned context symbols not selected for the current budget"
+            title="Show the code that is not sent"
           >
             {showUnselected ? (
               <Eye className="w-3.5 h-3.5 text-zinc-200" />
             ) : (
               <EyeOff className="w-3.5 h-3.5 text-zinc-500" />
             )}
-            <span>Pruned Nodes ({hiddenCount})</span>
+            <span>Not sent ({hiddenCount})</span>
           </button>
 
           <button
             type="button"
             onClick={handleFocusCore}
-            className="flex items-center gap-1.5 rounded-lg border border-emerald-500/35 bg-emerald-500/12 px-2.5 py-1.5 text-xs font-medium text-emerald-200 backdrop-blur-md hover:bg-emerald-500/20 hover:border-emerald-400/55 transition cursor-pointer"
-            title="Zoom directly onto Tier 1 & top Tier 2 core symbols for readable labels"
+            className="flex items-center gap-1.5 rounded-lg border border-line bg-sheet px-2.5 py-1.5 text-xs font-medium text-emerald-200 hover:bg-emerald-500/20 hover:border-emerald-400/55 transition cursor-pointer"
+            title="Zoom to the most important code"
           >
-            <Crosshair className="w-3.5 h-3.5 text-emerald-400" />
-            <span>Focus Core</span>
+            <Crosshair className="w-3.5 h-3.5 text-ink-2" />
+            <span>Show the core</span>
           </button>
 
           <button
             type="button"
             onClick={handleFitAll}
-            className="flex items-center gap-1.5 rounded-lg border border-white/10 bg-[#0d0d11]/90 px-2.5 py-1.5 text-xs font-medium text-zinc-300 backdrop-blur-md hover:border-white/20 hover:text-white transition cursor-pointer"
-            title="Fit entire AST dependency graph to canvas"
+            className="flex items-center gap-1.5 rounded-lg border border-line bg-well px-2.5 py-1.5 text-xs font-medium text-zinc-300 hover:border-line hover:text-white transition cursor-pointer"
+            title="Fit the whole graph in the window"
           >
             <Maximize2 className="w-3.5 h-3.5" />
-            <span>Fit All</span>
+            <span>Show all</span>
           </button>
         </div>
       </div>
@@ -390,7 +396,7 @@ function AstGraphInner({
           variant={BackgroundVariant.Dots}
           gap={22}
           size={1}
-          color="rgba(255,255,255,0.08)"
+          color="rgba(21,32,51,0.18)"
         />
         <Controls position="bottom-right" showInteractive={false} />
         <MiniMap
@@ -398,40 +404,40 @@ function AstGraphInner({
           style={{ marginTop: 48, width: 156, height: 100 }}
           pannable
           zoomable
-          bgColor="#0c0c11"
-          maskColor="rgba(9, 9, 11, 0.55)"
-          maskStrokeColor="rgba(16, 185, 129, 0.55)"
+          bgColor="#ffffff"
+          maskColor="rgba(201, 210, 220, 0.55)"
+          maskStrokeColor="#152033"
           maskStrokeWidth={1.5}
           nodeStrokeWidth={2}
           nodeColor={(n) => {
             const tier = (n.data as { tier?: ResolutionTier | null })?.tier;
-            if (tier === 1) return "#10b981";
-            if (tier === 2) return "#f59e0b";
-            if (tier === 3) return "#38bdf8";
-            return "#52525b";
+            if (tier === 1) return "#ffe14a";
+            if (tier === 2) return "#fff3b4";
+            if (tier === 3) return "#dbe2e9";
+            return "#eef2f5";
           }}
           nodeStrokeColor={(n) => {
             const tier = (n.data as { tier?: ResolutionTier | null })?.tier;
-            if (tier === 1) return "#34d399";
-            if (tier === 2) return "#fbbf24";
-            if (tier === 3) return "#7dd3fc";
-            return "#71717a";
+            if (tier === 1) return "#152033";
+            if (tier === 2) return "#46546a";
+            if (tier === 3) return "#8593a5";
+            return "#b3bfcb";
           }}
         />
       </ReactFlow>
 
       {/* Bottom-Left Edge Legend */}
-      <div className="pointer-events-none absolute bottom-3 left-3 z-10 flex flex-wrap items-center gap-3 rounded-lg border border-white/10 bg-[#0d0d11]/90 px-3 py-1.5 text-[11px] text-zinc-400 backdrop-blur-md">
-        <span className="font-mono text-[10px] uppercase tracking-wider text-zinc-500">
-          Edges
+      <div className="pointer-events-none absolute bottom-3 left-3 z-10 flex flex-wrap items-center gap-3 rounded-lg border border-line bg-well px-3 py-1.5 text-xs text-zinc-400">
+        <span className="font-mono text-xs text-zinc-500">
+          Lines
         </span>
         <div className="flex items-center gap-1.5">
-          <span className="h-[2px] w-4 bg-emerald-400 inline-block" />
+          <span className="h-[2px] w-4 bg-ink inline-block" />
           <span className="text-zinc-300">calls</span>
         </div>
         <div className="flex items-center gap-1.5">
           <span className="h-0 w-4 border-t-2 border-dashed border-sky-400 inline-block" />
-          <span className="text-zinc-300">references_type</span>
+          <span className="text-zinc-300">uses the type</span>
         </div>
         <div className="flex items-center gap-1.5">
           <span className="h-[2px] w-4 bg-zinc-500 inline-block" />
@@ -439,7 +445,7 @@ function AstGraphInner({
         </div>
         <div className="flex items-center gap-1.5">
           <span className="h-0 w-4 border-t-2 border-dotted border-purple-400 inline-block" />
-          <span className="text-zinc-300">git_cochange</span>
+          <span className="text-zinc-300">changed together in git</span>
         </div>
       </div>
     </div>

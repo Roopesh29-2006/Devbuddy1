@@ -1,20 +1,4 @@
-import {
-  AlertTriangle,
-  ArrowRight,
-  Clock,
-  Coins,
-  FileText,
-  Gauge,
-  GitCompareArrows,
-  KeyRound,
-  Layers,
-  Loader2,
-  Play,
-  ShieldAlert,
-  ShieldCheck,
-  Sparkles,
-  Zap,
-} from "lucide-react";
+import { Loader2 } from "lucide-react";
 import type {
   CompareApiResponse,
   GitHubLoadResponse,
@@ -49,23 +33,23 @@ interface CompareViewProps {
 
 const COMPARE_CHIPS = [
   {
-    label: "Optimize PageRank & Packing",
+    label: "Tune ranking and packing",
     task: "Optimize the personalized PageRank damping factor and 3-tier token budget packing in ContextCompiler.",
   },
   {
-    label: "Explain Main Entry Points",
+    label: "Explain the entry points",
     task: "Explain the main entry points and how requests flow through the codebase.",
   },
   {
-    label: "Cross-File Refactor",
+    label: "Refactor across files",
     task: "Refactor the cross-file dependency graph and import resolution across modules without breaking types.",
   },
 ];
 
 const BUDGET_PILLS = [
-  { label: "Quick", sub: "1,500 tok", value: 1500 },
-  { label: "Balanced", sub: "3,000 tok", value: 3000 },
-  { label: "Deep", sub: "6,000 tok", value: 6000 },
+  { label: "Quick", value: 1500 },
+  { label: "Balanced", value: 3000 },
+  { label: "Deep", value: 6000 },
 ];
 
 function formatUsd(val: number): string {
@@ -73,6 +57,12 @@ function formatUsd(val: number): string {
   if (val >= 1) return `$${val.toFixed(2)}`;
   if (val >= 0.01) return `$${val.toFixed(4)}`;
   return `$${val.toFixed(5)}`;
+}
+
+function change(before: number, after: number): string {
+  if (!before) return "";
+  const percent = Math.round(((after - before) / before) * 100);
+  return percent === 0 ? "same" : `${Math.abs(percent)}% ${percent < 0 ? "less" : "more"}`;
 }
 
 export function CompareView({
@@ -112,56 +102,72 @@ export function CompareView({
     }
   }
 
+  const before = compareResult?.baseline;
+  const after = compareResult?.compiled;
+  const rows: [string, string, string, string][] =
+    compareResult && before && after
+      ? [
+          ["Tokens sent", before.inputTokens.toLocaleString(), after.inputTokens.toLocaleString(), change(before.inputTokens, after.inputTokens)],
+          ["Cost of one request", formatUsd(before.estimatedCostUsd), formatUsd(after.estimatedCostUsd), change(before.estimatedCostUsd, after.estimatedCostUsd)],
+          ["Time to answer", `${before.latencyMs.toLocaleString()} ms`, `${after.latencyMs.toLocaleString()} ms`, change(before.latencyMs, after.latencyMs)],
+          ["Code read", `${before.filesRead} files`, `${after.symbolsSelected} pieces`, ""],
+          ["Tokens in the answer", before.outputTokens.toLocaleString(), after.outputTokens.toLocaleString(), change(before.outputTokens, after.outputTokens)],
+          ["Model", before.model, `${after.model} (${after.finalTier})`, ""],
+          ["Syntax check", "not checked", after.syntaxGatePassed ? "passed" : "error found", ""],
+        ]
+      : [];
+
   return (
-    <div data-scroll-container="true" className="flex-1 overflow-y-auto bg-[#09090b]">
-      <div className="mx-auto max-w-6xl px-4 sm:px-6 py-6 space-y-5">
-        {/* Header */}
-        <div className="flex flex-wrap items-end justify-between gap-3">
-          <div>
-            <div className="flex items-center gap-2">
-              <GitCompareArrows className="w-5 h-5 text-emerald-400" />
-              <h2 className="text-xl font-semibold tracking-tight text-zinc-100">
-                Before vs. After Split Comparison
-              </h2>
-            </div>
-            <p className="mt-1 text-sm text-zinc-400">
-              Watch the exact same task run against raw whole-file Frontier context vs.{" "}
-              <span className="font-mono text-zinc-200">CTX//COMPILE</span> compiled + routed + Tree-sitter verified context.
-            </p>
-          </div>
+    <main className="mx-auto w-full max-w-[1440px] flex-1 space-y-10 px-3 py-8 sm:px-[clamp(20px,4vw,56px)] lg:py-12">
+      <form
+        className="grid items-start gap-x-12 gap-y-6 lg:grid-cols-2"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (!isComparing && task.trim()) onRunCompare();
+        }}
+      >
+        <div className="lg:col-span-2">
+          <h1 className="ctx-title">The same task, with and without CTXbuddy</h1>
+          <p className="mt-2 text-ink-2">Without it, the AI reads the matching files whole. With it, the AI reads the packet.</p>
+        </div>
 
-          <div className="flex items-center gap-2">
-            <span
-              className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 font-mono text-[11px] font-semibold ${
-                isLiveMode
-                  ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
-                  : "border-amber-500/35 bg-amber-500/12 text-amber-200"
-              }`}
-            >
-              <span
-                className={`h-2 w-2 rounded-full ${
-                  isLiveMode ? "bg-emerald-400" : "bg-amber-400"
-                }`}
-              />
-              {isLiveMode ? "LIVE AI" : "SIMULATION"}
-            </span>
-
-            {!isLiveMode && (
+        <div className="space-y-3">
+          <label htmlFor="compare-task" className="block text-[0.9375rem] font-semibold">
+            Task
+          </label>
+          <textarea
+            id="compare-task"
+            rows={3}
+            value={task}
+            onChange={(e) => onTaskChange(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.shiftKey && !isComparing && task.trim()) {
+                e.preventDefault();
+                onRunCompare();
+              }
+            }}
+            className="ctx-field resize-y py-3 leading-relaxed"
+          />
+          <div className="flex flex-wrap gap-x-4 gap-y-1 text-[0.9375rem]">
+            <span className="text-ink-2">Examples:</span>
+            {COMPARE_CHIPS.map((chip) => (
               <button
+                key={chip.label}
                 type="button"
-                onClick={onOpenProviderSettings}
-                className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.04] px-3 py-1 text-xs font-medium text-zinc-200 hover:bg-white/[0.1] transition cursor-pointer"
+                disabled={isComparing}
+                onClick={() => {
+                  onTaskChange(chip.task);
+                  onRunCompare(chip.task, tokenBudget);
+                }}
+                className="cursor-pointer text-left underline decoration-line decoration-2 underline-offset-4 hover:decoration-ink disabled:opacity-50"
               >
-                <KeyRound className="w-3.5 h-3.5 text-emerald-400" />
-                <span>Add AI Key for Live Run</span>
+                {chip.label}
               </button>
-            )}
+            ))}
           </div>
         </div>
 
-        {/* Controls Card */}
-        <section className="rounded-2xl border border-white/10 bg-[#101015] p-4 sm:p-5 space-y-4">
-          {/* Repo Source Picker (Local Folder | GitHub URL) */}
+        <div className="space-y-6">
           <RepoSourcePicker
             sourceMode={sourceMode}
             onSourceModeChange={onSourceModeChange}
@@ -172,401 +178,123 @@ export function CompareView({
             onLoadGitHubRepo={onLoadGitHubRepo}
             isLoadingGitHub={isLoadingGitHub}
             githubError={githubError}
-            compact
           />
-
-          {/* Task Input + Starter Chips */}
-          <div className="space-y-2">
-            <input
-              type="text"
-              value={task}
-              onChange={(e) => onTaskChange(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && !isComparing && task.trim()) {
-                  e.preventDefault();
-                  onRunCompare();
-                }
-              }}
-              placeholder="Enter a coding task to benchmark side-by-side..."
-              className="w-full rounded-xl border border-white/12 bg-[#0b0b0f] px-3.5 py-2.5 text-sm text-zinc-100 placeholder:text-zinc-500 focus:border-emerald-500/60 focus:outline-none focus:ring-2 focus:ring-emerald-500/15"
-            />
-
-            <div className="flex flex-wrap items-center gap-1.5">
-              <span className="text-[11px] text-zinc-500 mr-1">Quick tasks:</span>
-              {COMPARE_CHIPS.map((chip) => (
-                <button
-                  key={chip.label}
-                  type="button"
-                  disabled={isComparing}
-                  onClick={() => {
-                    onTaskChange(chip.task);
-                    onRunCompare(chip.task, tokenBudget);
-                  }}
-                  className="rounded-full border border-white/10 bg-white/[0.03] px-2.5 py-1 text-xs text-zinc-300 hover:border-white/25 hover:bg-white/[0.08] hover:text-white transition cursor-pointer disabled:opacity-50"
-                >
-                  {chip.label}
-                </button>
+          <fieldset>
+            <legend className="mb-2 text-[0.9375rem] font-semibold">How much code to send</legend>
+            <div className="ctx-choice">
+              {BUDGET_PILLS.map((pill) => (
+                <label key={pill.label} data-on={closestBudget === pill.value}>
+                  <input
+                    type="radio"
+                    name="compare-size"
+                    className="sr-only"
+                    checked={closestBudget === pill.value}
+                    onChange={() => onTokenBudgetChange(pill.value)}
+                  />
+                  <span className="block font-semibold">{pill.label}</span>
+                  <span className="block text-sm text-ink-2">{pill.value.toLocaleString()} tokens</span>
+                </label>
               ))}
             </div>
-          </div>
+          </fieldset>
+        </div>
 
-          {/* Budget Pills + Syntax Fault Toggle + Run CTA */}
-          <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-            <div className="flex flex-wrap items-center gap-2.5">
-              {/* Budget Pills */}
-              <div className="inline-flex flex-wrap items-center rounded-xl border border-white/10 bg-[#0b0b0f] p-1 gap-1">
-                {BUDGET_PILLS.map((pill) => {
-                  const active = closestBudget === pill.value;
-                  return (
-                    <button
-                      key={pill.label}
-                      type="button"
-                      onClick={() => onTokenBudgetChange(pill.value)}
-                      className={`rounded-lg px-2.5 py-1 text-xs font-medium transition cursor-pointer ${
-                        active
-                          ? "bg-emerald-500/20 text-emerald-200 border border-emerald-500/40"
-                          : "border border-transparent text-zinc-400 hover:text-zinc-200 hover:bg-white/[0.04]"
-                      }`}
-                    >
-                      <span className="font-semibold">{pill.label}</span>{" "}
-                      <span className="text-[11px] opacity-75">({pill.sub})</span>
-                    </button>
-                  );
-                })}
-              </div>
+        <div className="flex flex-wrap items-center gap-x-6 gap-y-3 lg:col-span-2">
+          <button type="submit" disabled={isComparing || !task.trim()} className="ctx-button">
+            {isComparing && <Loader2 className="h-4 w-4 animate-spin" aria-hidden />}
+            Compare
+          </button>
+          <label className="flex min-h-11 cursor-pointer items-center gap-2.5 text-[0.9375rem]">
+            <input
+              type="checkbox"
+              checked={forceSyntaxFailure}
+              onChange={(e) => onForceSyntaxFailureChange(e.target.checked)}
+              className="h-4 w-4 accent-ink"
+            />
+            Make the fast model write broken code, to see the check catch it
+          </label>
+        </div>
 
-              {/* Inject Fast Syntax Error Toggle */}
-              <label
-                className={`flex items-center gap-2 rounded-xl border px-3 py-1.5 text-xs font-medium select-none cursor-pointer transition ${
-                  forceSyntaxFailure
-                    ? "border-rose-500/50 bg-rose-500/12 text-rose-200"
-                    : "border-white/10 bg-[#0b0b0f] text-zinc-300 hover:border-white/20"
-                }`}
-              >
-                <input
-                  type="checkbox"
-                  checked={forceSyntaxFailure}
-                  onChange={(e) => onForceSyntaxFailureChange(e.target.checked)}
-                  className="sr-only"
-                />
-                <span
-                  className={`relative inline-flex h-4 w-7 items-center rounded-full transition-colors ${
-                    forceSyntaxFailure ? "bg-rose-500" : "bg-zinc-700"
-                  }`}
-                >
-                  <span
-                    className={`inline-block h-3 w-3 transform rounded-full bg-white transition-transform ${
-                      forceSyntaxFailure ? "translate-x-3.5" : "translate-x-0.5"
-                    }`}
-                  />
-                </span>
-                <AlertTriangle
-                  className={`w-3.5 h-3.5 ${
-                    forceSyntaxFailure ? "text-rose-400" : "text-zinc-500"
-                  }`}
-                />
-                <span>Inject Fast Syntax Error</span>
-              </label>
-            </div>
-
-            <button
-              type="button"
-              onClick={() => onRunCompare()}
-              disabled={isComparing || !task.trim()}
-              className="flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-emerald-500 to-cyan-500 px-5 py-2.5 text-sm font-semibold text-zinc-950 shadow-[0_0_24px_-6px_rgba(16,185,129,0.65)] hover:brightness-110 transition cursor-pointer disabled:opacity-50"
-            >
-              {isComparing ? (
-                <>
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                  <span>Comparing Both Paths...</span>
-                </>
-              ) : (
-                <>
-                  <Play className="w-4 h-4 fill-current" />
-                  <span>Run Side-by-Side Comparison</span>
-                </>
-              )}
-            </button>
-          </div>
-
-          {compareError && (
-            <div className="rounded-xl border border-rose-500/35 bg-rose-500/10 px-3.5 py-2 text-xs text-rose-200">
-              {compareError}
-            </div>
-          )}
-        </section>
-
-        {/* Results Section */}
-        {compareResult ? (
-          <>
-            {/* Top Delta Summary Banner */}
-            <section className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <div className="rounded-2xl border border-emerald-500/35 bg-gradient-to-br from-emerald-500/12 via-[#101513] to-[#101015] p-4">
-                <div className="flex items-center justify-between text-xs text-zinc-400">
-                  <span className="flex items-center gap-1.5">
-                    <Layers className="w-3.5 h-3.5 text-emerald-400" />
-                    Tokens Saved
-                  </span>
-                  <span className="font-mono text-[11px] text-emerald-300">
-                    -{compareResult.delta.tokensSaved.toLocaleString()} tok
-                  </span>
-                </div>
-                <div className="mt-2 font-mono text-3xl font-bold text-emerald-300 tabular-nums">
-                  {compareResult.delta.tokenSavingsPercent.toFixed(1)}%
-                </div>
-                <div className="mt-1 font-mono text-[11px] text-zinc-400">
-                  {compareResult.baseline.inputTokens.toLocaleString()} →{" "}
-                  <span className="text-zinc-200 font-semibold">
-                    {compareResult.compiled.inputTokens.toLocaleString()}
-                  </span>{" "}
-                  input tokens
-                </div>
-              </div>
-
-              <div className="rounded-2xl border border-cyan-500/35 bg-gradient-to-br from-cyan-500/12 via-[#0e1417] to-[#101015] p-4">
-                <div className="flex items-center justify-between text-xs text-zinc-400">
-                  <span className="flex items-center gap-1.5">
-                    <Coins className="w-3.5 h-3.5 text-cyan-400" />
-                    Cost Saved
-                  </span>
-                  <span className="font-mono text-[11px] text-cyan-300">
-                    {formatUsd(compareResult.delta.costSavedUsd)} saved
-                  </span>
-                </div>
-                <div className="mt-2 font-mono text-3xl font-bold text-cyan-300 tabular-nums">
-                  {compareResult.delta.costSavingsPercent.toFixed(1)}%
-                </div>
-                <div className="mt-1 font-mono text-[11px] text-zinc-400">
-                  {formatUsd(compareResult.baseline.estimatedCostUsd)} →{" "}
-                  <span className="text-zinc-200 font-semibold">
-                    {formatUsd(compareResult.compiled.estimatedCostUsd)}
-                  </span>{" "}
-                  per request
-                </div>
-              </div>
-
-              <div className="rounded-2xl border border-violet-500/35 bg-gradient-to-br from-violet-500/12 via-[#13101b] to-[#101015] p-4">
-                <div className="flex items-center justify-between text-xs text-zinc-400">
-                  <span className="flex items-center gap-1.5">
-                    <Gauge className="w-3.5 h-3.5 text-violet-400" />
-                    Speedup
-                  </span>
-                  <span className="font-mono text-[11px] text-violet-300 uppercase">
-                    {compareResult.mode}
-                  </span>
-                </div>
-                <div className="mt-2 font-mono text-3xl font-bold text-violet-200 tabular-nums">
-                  {compareResult.delta.speedupRatio.toFixed(2)}x
-                </div>
-                <div className="mt-1 font-mono text-[11px] text-zinc-400">
-                  {compareResult.baseline.latencyMs}ms →{" "}
-                  <span className="text-zinc-200 font-semibold">
-                    {compareResult.compiled.latencyMs}ms
-                  </span>{" "}
-                  (compile {compareResult.compiled.compileTimeMs}ms)
-                </div>
-              </div>
-            </section>
-
-            {/* Side-by-Side 2-Column Comparison Cards */}
-            <section className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-              {/* LEFT: Without CTX//COMPILE (Standard Frontier) */}
-              <div className="rounded-2xl border border-white/10 bg-[#101015] flex flex-col overflow-hidden">
-                <div className="px-4 py-3.5 border-b border-white/10 bg-[#14141b] flex items-center justify-between gap-2">
-                  <div>
-                    <span className="text-[10px] font-mono uppercase tracking-wider text-zinc-500">
-                      Baseline
-                    </span>
-                    <h3 className="text-sm font-semibold text-zinc-200">
-                      Without CTX//COMPILE (Standard Frontier)
-                    </h3>
-                  </div>
-                  <span className="rounded-md border border-zinc-700 bg-zinc-800 px-2 py-0.5 font-mono text-[11px] text-zinc-300">
-                    {compareResult.baseline.model}
-                  </span>
-                </div>
-
-                {/* Metrics Grid */}
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 p-4 border-b border-white/[0.06]">
-                  <div className="rounded-lg border border-white/[0.07] bg-[#0b0b0f] p-2.5">
-                    <div className="text-[10px] font-mono uppercase text-zinc-500">
-                      Raw Input
-                    </div>
-                    <div className="mt-0.5 font-mono text-sm font-bold text-rose-300 tabular-nums">
-                      {compareResult.baseline.inputTokens.toLocaleString()}
-                    </div>
-                  </div>
-                  <div className="rounded-lg border border-white/[0.07] bg-[#0b0b0f] p-2.5">
-                    <div className="text-[10px] font-mono uppercase text-zinc-500">
-                      Est. Cost
-                    </div>
-                    <div className="mt-0.5 font-mono text-sm font-bold text-zinc-200 tabular-nums">
-                      {formatUsd(compareResult.baseline.estimatedCostUsd)}
-                    </div>
-                  </div>
-                  <div className="rounded-lg border border-white/[0.07] bg-[#0b0b0f] p-2.5">
-                    <div className="text-[10px] font-mono uppercase text-zinc-500 flex items-center gap-1">
-                      <Clock className="w-3 h-3" />
-                      Latency
-                    </div>
-                    <div className="mt-0.5 font-mono text-sm font-bold text-zinc-200 tabular-nums">
-                      {compareResult.baseline.latencyMs}ms
-                    </div>
-                  </div>
-                  <div className="rounded-lg border border-white/[0.07] bg-[#0b0b0f] p-2.5">
-                    <div className="text-[10px] font-mono uppercase text-zinc-500 flex items-center gap-1">
-                      <FileText className="w-3 h-3" />
-                      Files Read
-                    </div>
-                    <div className="mt-0.5 font-mono text-sm font-bold text-zinc-200 tabular-nums">
-                      {compareResult.baseline.filesRead}
-                    </div>
-                  </div>
-                </div>
-
-                {/* Output Preview */}
-                <div className="p-4 flex-1 flex flex-col">
-                  <div className="mb-2 flex items-center justify-between font-mono text-[10.5px] text-zinc-500">
-                    <span>BASELINE OUTPUT PREVIEW</span>
-                    <span>{compareResult.baseline.outputTokens} out tok</span>
-                  </div>
-                  <pre className="flex-1 max-h-[340px] overflow-auto rounded-xl border border-white/10 bg-[#07070a] p-3.5 font-mono text-[11.5px] leading-relaxed text-zinc-300 whitespace-pre-wrap break-words">
-                    {compareResult.baseline.output}
-                  </pre>
-                </div>
-              </div>
-
-              {/* RIGHT: With CTX//COMPILE */}
-              <div className="rounded-2xl border border-emerald-500/35 bg-[#0e1412] flex flex-col overflow-hidden shadow-[0_0_40px_-18px_rgba(16,185,129,0.4)]">
-                <div className="px-4 py-3.5 border-b border-emerald-500/20 bg-[#101a16] flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <span className="text-[10px] font-mono uppercase tracking-wider text-emerald-400">
-                      Optimized
-                    </span>
-                    <h3 className="text-sm font-semibold text-white">
-                      With CTX//COMPILE (Compiled + Routed + Gate)
-                    </h3>
-                  </div>
-
-                  <div className="flex items-center gap-1.5 font-mono text-[10.5px]">
-                    {compareResult.compiled.escalated ? (
-                      <span className="inline-flex items-center gap-1 rounded-md border border-rose-500/45 bg-rose-500/15 px-2 py-0.5 font-semibold text-rose-200">
-                        <ShieldAlert className="w-3 h-3" />
-                        <span className="uppercase">
-                          {compareResult.compiled.initialTier}
-                        </span>
-                        <ArrowRight className="w-3 h-3" />
-                        <span className="uppercase">
-                          {compareResult.compiled.finalTier}
-                        </span>
-                      </span>
-                    ) : (
-                      <span
-                        className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 font-semibold uppercase ${
-                          compareResult.compiled.finalTier === "fast"
-                            ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
-                            : "border-violet-500/45 bg-violet-500/15 text-violet-200"
-                        }`}
-                      >
-                        {compareResult.compiled.finalTier === "fast" ? (
-                          <Zap className="w-3 h-3" />
-                        ) : (
-                          <Sparkles className="w-3 h-3" />
-                        )}
-                        {compareResult.compiled.finalTier}
-                      </span>
-                    )}
-                    <span className="rounded-md border border-white/10 bg-black/30 px-2 py-0.5 text-zinc-200">
-                      {compareResult.compiled.model}
-                    </span>
-                  </div>
-                </div>
-
-                {/* Metrics Grid */}
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 p-4 border-b border-white/[0.06]">
-                  <div className="rounded-lg border border-emerald-500/20 bg-black/30 p-2.5">
-                    <div className="text-[10px] font-mono uppercase text-zinc-400">
-                      Compiled In
-                    </div>
-                    <div className="mt-0.5 font-mono text-sm font-bold text-emerald-300 tabular-nums">
-                      {compareResult.compiled.inputTokens.toLocaleString()}
-                    </div>
-                  </div>
-                  <div className="rounded-lg border border-emerald-500/20 bg-black/30 p-2.5">
-                    <div className="text-[10px] font-mono uppercase text-zinc-400">
-                      Est. Cost
-                    </div>
-                    <div className="mt-0.5 font-mono text-sm font-bold text-cyan-300 tabular-nums">
-                      {formatUsd(compareResult.compiled.estimatedCostUsd)}
-                    </div>
-                  </div>
-                  <div className="rounded-lg border border-emerald-500/20 bg-black/30 p-2.5">
-                    <div className="text-[10px] font-mono uppercase text-zinc-400">
-                      Latency
-                    </div>
-                    <div className="mt-0.5 font-mono text-sm font-bold text-zinc-100 tabular-nums">
-                      {compareResult.compiled.latencyMs}ms
-                    </div>
-                  </div>
-                  <div className="rounded-lg border border-emerald-500/20 bg-black/30 p-2.5">
-                    <div className="text-[10px] font-mono uppercase text-zinc-400">
-                      Syntax Gate
-                    </div>
-                    <div className="mt-0.5 font-mono text-xs font-bold flex items-center gap-1">
-                      {compareResult.compiled.syntaxGatePassed ? (
-                        <span className="text-emerald-300 flex items-center gap-1">
-                          <ShieldCheck className="w-3.5 h-3.5" />
-                          VERIFIED
-                        </span>
-                      ) : (
-                        <span className="text-rose-300 flex items-center gap-1">
-                          <ShieldAlert className="w-3.5 h-3.5" />
-                          CAUGHT
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                </div>
-
-                {/* Escalation Notice (when triggered) */}
-                {compareResult.compiled.escalated &&
-                  compareResult.compiled.escalationReason && (
-                    <div className="mx-4 mt-3 rounded-xl border border-amber-500/35 bg-amber-500/12 px-3 py-2 text-xs text-amber-200 flex items-start gap-2">
-                      <ShieldAlert className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
-                      <span>
-                        <strong className="font-semibold">Auto-Escalated:</strong>{" "}
-                        {compareResult.compiled.escalationReason}
-                      </span>
-                    </div>
-                  )}
-
-                {/* Output Preview */}
-                <div className="p-4 flex-1 flex flex-col">
-                  <div className="mb-2 flex items-center justify-between font-mono text-[10.5px] text-zinc-400">
-                    <span>
-                      COMPILED OUTPUT ({compareResult.compiled.symbolsSelected} symbols packed)
-                    </span>
-                    <span>{compareResult.compiled.outputTokens} out tok</span>
-                  </div>
-                  <pre className="flex-1 max-h-[340px] overflow-auto rounded-xl border border-emerald-500/20 bg-[#070a08] p-3.5 font-mono text-[11.5px] leading-relaxed text-zinc-200 whitespace-pre-wrap break-words">
-                    {compareResult.compiled.output}
-                  </pre>
-                </div>
-              </div>
-            </section>
-          </>
-        ) : (
-          <div className="rounded-2xl border border-dashed border-white/15 bg-[#101015] p-10 text-center space-y-3">
-            <GitCompareArrows className="w-8 h-8 text-emerald-400/70 mx-auto" />
-            <div className="text-sm font-medium text-zinc-200">
-              Ready to compare Standard Frontier vs. CTX//COMPILE
-            </div>
-            <p className="text-xs text-zinc-400 max-w-md mx-auto">
-              Click <strong className="text-zinc-200">Run Side-by-Side Comparison</strong> above to measure real token reduction, cost savings, latency speedup, and Tree-sitter syntax verification.
-            </p>
-          </div>
+        {compareError && (
+          <p role="alert" className="text-rose-300 lg:col-span-2">
+            The comparison failed: {compareError}
+          </p>
         )}
-      </div>
-    </div>
+      </form>
+
+      {compareResult && before && after ? (
+        <section aria-label="Result" aria-busy={isComparing} className={`transition-opacity ${isComparing ? "opacity-50" : ""}`}>
+          <h2 className="ctx-title">
+            {Math.round(compareResult.delta.tokenSavingsPercent)}% fewer tokens for this task
+          </h2>
+          <p className="mt-2 text-ink-2">
+            {!backendOnline ? (
+              "Example data: the CTXbuddy server is not running, so nothing was measured."
+            ) : isLiveMode ? (
+              "Both answers come from the AI provider you chose."
+            ) : (
+              <>
+                The answers and the times are simulated.{" "}
+                <button
+                  type="button"
+                  onClick={onOpenProviderSettings}
+                  className="cursor-pointer font-semibold text-ink underline decoration-2 underline-offset-4"
+                >
+                  Add an AI key
+                </button>{" "}
+                to run the task for real.
+              </>
+            )}
+          </p>
+
+          <div className="mt-6 overflow-x-auto rounded-md bg-sheet px-4 sm:px-6">
+            <table className="w-full text-left tabular-nums">
+              <thead>
+                <tr className="text-sm text-ink-2">
+                  <td className="py-3" />
+                  <th scope="col" className="py-3 pl-4 text-right font-normal">Without</th>
+                  <th scope="col" className="py-3 pl-4 text-right font-normal">With CTXbuddy</th>
+                  <th scope="col" className="py-3 pl-4 text-right font-normal">Change</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map(([name, without, withCtx, diff]) => (
+                  <tr key={name} className="border-t border-line">
+                    <th scope="row" className="py-3 font-medium">{name}</th>
+                    <td className="py-3 pl-4 text-right">{without}</td>
+                    <td className="py-3 pl-4 text-right font-semibold">{withCtx}</td>
+                    <td className="py-3 pl-4 text-right text-ink-2">{diff}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          {after.escalated && after.escalationReason && (
+            <p className="mt-4 text-amber-300">
+              The fast model&apos;s code did not pass the check, so the stronger model answered: {after.escalationReason}
+            </p>
+          )}
+
+          <div className="mt-8 grid gap-6 lg:grid-cols-2">
+            {[
+              { title: "Answer without CTXbuddy", text: before.output },
+              { title: "Answer with CTXbuddy", text: after.output },
+            ].map((side) => (
+              <div key={side.title} className="min-w-0">
+                <h3 className="font-semibold">{side.title}</h3>
+                <pre className="mt-2 h-80 overflow-auto rounded-md bg-sheet p-4 text-[13px] leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]">
+                  {side.text}
+                </pre>
+              </div>
+            ))}
+          </div>
+        </section>
+      ) : (
+        <p className="rounded-md bg-sheet px-5 py-16 text-center text-ink-2">
+          Nothing compared yet. Write a task and choose Compare.
+        </p>
+      )}
+    </main>
   );
 }

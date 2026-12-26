@@ -21,7 +21,8 @@ def install(out, root):
     current = contextvars.ContextVar("ctx_trace", default=None)
     lock = threading.Lock()
     clock = time.perf_counter
-    base = os.path.normcase(os.path.abspath(root)) + os.sep
+    # A project opened through a linked or shortened folder name can be loaded by its real one, as Flask does.
+    bases = {os.path.normcase(p) + os.sep for p in (os.path.abspath(root), os.path.realpath(root))}
     files = {}
     running = {}  # frame -> (step, start time, the request's steps)
 
@@ -29,8 +30,9 @@ def install(out, root):
         """Path inside the project, or None for packages and anything outside it."""
         if filename not in files:
             full = os.path.abspath(filename)
-            inside = os.path.normcase(full).startswith(base) and not re.search(r"[\\/](?:site|dist)-packages[\\/]", full)
-            files[filename] = full[len(base):].replace("\\", "/") if inside and filename[:1] != "<" else None
+            base = next((b for b in bases if os.path.normcase(full).startswith(b)), None)
+            package = re.search(r"[\\/](?:site|dist)-packages[\\/]", full)
+            files[filename] = full[len(base):].replace("\\", "/") if base and not package and filename[:1] != "<" else None
         return files[filename]
 
     def begin(steps, name, file, count=1):

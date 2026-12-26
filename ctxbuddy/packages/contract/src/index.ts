@@ -17,7 +17,7 @@ const level = z
     p99Ms: z.number().optional(),
     avgMs: z.number().optional(),
     errors: z.number().int().optional(),
-    errorsByClass: z.record(z.number().int()).optional(),
+    errorsByClass: z.record(z.string(), z.number().int()).optional(),
     runId: z.string().optional(),
   })
   .passthrough();

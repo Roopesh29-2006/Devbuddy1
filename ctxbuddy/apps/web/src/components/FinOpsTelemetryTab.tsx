@@ -129,16 +129,16 @@ export function FinOpsTelemetryTab({
       {/* Header + Refresh */}
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2">
-          <BarChart3 className="w-4 h-4 text-emerald-400" />
-          <h3 className="text-xs font-semibold uppercase tracking-wider text-zinc-200">
-            Live FinOps &amp; Shadow Parity
+          <BarChart3 className="w-4 h-4 text-ink-2" />
+          <h3 className="text-xs font-semibold text-zinc-200">
+            Savings so far
           </h3>
         </div>
         <button
           type="button"
           onClick={onRefresh}
           disabled={isRefreshing}
-          className="flex items-center gap-1.5 rounded-md border border-white/10 bg-white/[0.04] px-2.5 py-1 text-[11px] font-mono text-zinc-300 hover:bg-white/[0.08] transition cursor-pointer disabled:opacity-50"
+          className="flex items-center gap-1.5 rounded-md border border-line bg-white/[0.04] px-2.5 py-1 text-xs font-mono text-zinc-300 hover:bg-white/[0.08] transition cursor-pointer disabled:opacity-50"
         >
           <RefreshCw className={`w-3 h-3 ${isRefreshing ? "animate-spin" : ""}`} />
           <span>Sync</span>
@@ -146,14 +146,14 @@ export function FinOpsTelemetryTab({
       </div>
 
       {/* SHADOW PARITY CALIBRATION SECTION */}
-      <section className="rounded-xl border border-emerald-500/30 bg-gradient-to-b from-[#0e1613] to-[#111116] p-3.5 space-y-3">
+      <section className="rounded-xl border border-line bg-sheet p-3.5 space-y-3">
         {/* Verified Parity Hero Banner */}
         <div className="flex flex-wrap items-start justify-between gap-2">
           <div className="space-y-1 min-w-0">
             <div className="flex items-center gap-1.5">
-              <FlaskConical className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-              <span className="font-mono text-[10.5px] uppercase tracking-wider font-semibold text-emerald-300">
-                Shadow Parity Calibration
+              <FlaskConical className="w-3.5 h-3.5 text-ink-2 shrink-0" />
+              <span className="font-mono text-xs font-semibold text-emerald-300">
+                Is the fast model good enough?
               </span>
             </div>
             <p className="text-xs font-semibold text-zinc-100 leading-snug">
@@ -162,7 +162,7 @@ export function FinOpsTelemetryTab({
           </div>
 
           <span
-            className={`whitespace-nowrap shrink-0 inline-flex items-center gap-1 rounded-md border px-2 py-0.5 font-mono text-[10px] font-bold uppercase ${
+            className={`whitespace-nowrap shrink-0 inline-flex items-center gap-1 rounded-md border px-2 py-0.5 font-mono text-xs font-bold ${
               calSummary.autoPromoteReady
                 ? "border-emerald-500/45 bg-emerald-500/15 text-emerald-300"
                 : "border-amber-500/40 bg-amber-500/12 text-amber-200"
@@ -177,12 +177,12 @@ export function FinOpsTelemetryTab({
           </span>
         </div>
 
-        {/* Interactive Sliders: Sample Rate + Auto-Promote Threshold */}
+        {/* Interactive Sliders: Sample Rate + Pass mark */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-          <div className="rounded-lg border border-white/[0.08] bg-black/30 px-2.5 py-2 space-y-1">
-            <div className="flex items-center justify-between font-mono text-[10.5px]">
+          <div className="rounded-lg border border-line bg-well px-2.5 py-2 space-y-1">
+            <div className="flex items-center justify-between font-mono text-xs">
               <label htmlFor="shadow-sample-rate" className="text-zinc-400">
-                Shadow Sample Rate
+                Share of runs tested
               </label>
               <span className="text-emerald-300 font-semibold tabular-nums">
                 {sampleRatePct}%
@@ -204,10 +204,10 @@ export function FinOpsTelemetryTab({
             />
           </div>
 
-          <div className="rounded-lg border border-white/[0.08] bg-black/30 px-2.5 py-2 space-y-1">
-            <div className="flex items-center justify-between font-mono text-[10.5px]">
+          <div className="rounded-lg border border-line bg-well px-2.5 py-2 space-y-1">
+            <div className="flex items-center justify-between font-mono text-xs">
               <label htmlFor="auto-promote-threshold" className="text-zinc-400">
-                Auto-Promote Threshold
+                Pass mark
               </label>
               <span className="text-cyan-300 font-semibold tabular-nums">
                 {thresholdPct}%
@@ -230,9 +230,9 @@ export function FinOpsTelemetryTab({
           </div>
         </div>
 
-        {/* Run Shadow Calibration Now CTA */}
+        {/* Test it now CTA */}
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="font-mono text-[10.5px] text-zinc-400">
+          <div className="font-mono text-xs text-zinc-400">
             {calSummary.totalCalibrations > 0 ? (
               <span>
                 Pass rate:{" "}
@@ -242,7 +242,7 @@ export function FinOpsTelemetryTab({
                 ({calSummary.passedThresholdCount}/{calSummary.totalCalibrations})
               </span>
             ) : (
-              <span>Compares Fast vs Frontier AST &amp; structural parity</span>
+              <span>Compares the code of the fast and the stronger model</span>
             )}
           </div>
 
@@ -250,43 +250,43 @@ export function FinOpsTelemetryTab({
             type="button"
             onClick={onRunCalibration}
             disabled={isRunningCalibration}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-gradient-to-r from-emerald-500 to-cyan-500 px-3 py-1.5 text-xs font-semibold text-zinc-950 shadow-[0_0_18px_-6px_rgba(16,185,129,0.65)] hover:brightness-110 transition cursor-pointer disabled:opacity-50"
+            className="inline-flex items-center gap-1.5 rounded-lg bg-zinc-100 px-3 py-1.5 text-xs font-semibold text-zinc-950 hover:bg-zinc-200 transition cursor-pointer disabled:opacity-50"
           >
             {isRunningCalibration ? (
               <>
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                <span>Calibrating...</span>
+                <span>Testing...</span>
               </>
             ) : (
               <>
                 <FlaskConical className="w-3.5 h-3.5" />
-                <span>Run Shadow Calibration Now</span>
+                <span>Test it now</span>
               </>
             )}
           </button>
         </div>
 
         {calibrationError && (
-          <div className="rounded-lg border border-rose-500/35 bg-rose-500/10 px-2.5 py-1.5 text-[11px] font-mono text-rose-200">
+          <div className="rounded-lg border border-rose-500/35 bg-rose-500/10 px-2.5 py-1.5 text-xs font-mono text-rose-200">
             {calibrationError}
           </div>
         )}
 
         {/* Calibration History Table */}
         {recentCalibrations.length > 0 && (
-          <div className="overflow-x-auto rounded-lg border border-white/[0.07] bg-black/30">
+          <div className="overflow-x-auto rounded-lg border border-line bg-well">
             <table className="w-full text-left border-collapse">
               <thead>
-                <tr className="border-b border-white/[0.06] font-mono text-[9.5px] uppercase text-zinc-500 bg-black/30">
+                <tr className="border-b border-line font-mono text-xs text-zinc-500 bg-well">
                   <th className="px-2.5 py-1.5 font-medium">Task / Models</th>
-                  <th className="px-2 py-1.5 font-medium text-right">AST</th>
-                  <th className="px-2 py-1.5 font-medium text-right">Struct</th>
+                  <th className="px-2 py-1.5 font-medium text-right">Syntax</th>
+                  <th className="px-2 py-1.5 font-medium text-right">Structure</th>
                   <th className="px-2 py-1.5 font-medium text-right">Overall</th>
                   <th className="px-2 py-1.5 font-medium text-right">Saved</th>
                   <th className="px-2.5 py-1.5 font-medium text-right">Status</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-white/[0.05] text-[10.5px]">
+              <tbody className="divide-y divide-white/[0.05] text-xs">
                 {recentCalibrations.slice(0, 8).map((cal) => (
                   <tr key={cal.id} className="hover:bg-white/[0.02]">
                     <td className="px-2.5 py-2 max-w-[150px]">
@@ -296,7 +296,7 @@ export function FinOpsTelemetryTab({
                       >
                         {cal.task}
                       </div>
-                      <div className="font-mono text-[9.5px] text-zinc-500 truncate">
+                      <div className="font-mono text-xs text-zinc-500 truncate">
                         {cal.fastModel} → {cal.frontierModel}
                       </div>
                     </td>
@@ -314,13 +314,13 @@ export function FinOpsTelemetryTab({
                     </td>
                     <td className="px-2.5 py-2 text-right whitespace-nowrap">
                       {cal.passedThreshold ? (
-                        <span className="inline-flex items-center gap-0.5 rounded border border-emerald-500/35 bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[9.5px] font-semibold text-emerald-300">
+                        <span className="inline-flex items-center gap-0.5 rounded border border-emerald-500/35 bg-emerald-500/15 px-1.5 py-0.5 font-mono text-xs font-semibold text-emerald-300">
                           <CheckCircle2 className="w-2.5 h-2.5" />
-                          PASS
+                          passed
                         </span>
                       ) : (
-                        <span className="rounded border border-amber-500/40 bg-amber-500/15 px-1.5 py-0.5 font-mono text-[9.5px] font-semibold text-amber-200">
-                          BELOW THRESHOLD
+                        <span className="rounded border border-amber-500/40 bg-amber-500/15 px-1.5 py-0.5 font-mono text-xs font-semibold text-amber-200">
+                          too low
                         </span>
                       )}
                     </td>
@@ -334,65 +334,65 @@ export function FinOpsTelemetryTab({
 
       {/* Aggregate FinOps Summary Grid */}
       <div className="grid grid-cols-2 gap-2.5">
-        <div className="rounded-xl border border-white/10 bg-[#111116] p-3">
-          <div className="flex items-center gap-1.5 text-[10.5px] text-zinc-400">
-            <TrendingDown className="w-3.5 h-3.5 text-emerald-400" />
-            <span>Avg Token Savings</span>
+        <div className="rounded-xl border border-line bg-sheet p-3">
+          <div className="flex items-center gap-1.5 text-xs text-zinc-400">
+            <TrendingDown className="w-3.5 h-3.5 text-ink-2" />
+            <span>Tokens saved, average</span>
           </div>
           <div className="mt-1.5 font-mono text-lg font-bold text-emerald-300 tabular-nums">
             {summary.avgTokenSavingsPercent.toFixed(1)}%
           </div>
-          <div className="mt-0.5 font-mono text-[10.5px] text-zinc-500 tabular-nums">
+          <div className="mt-0.5 font-mono text-xs text-zinc-500 tabular-nums">
             {summary.totalTokensSaved.toLocaleString()} tok saved total
           </div>
         </div>
 
-        <div className="rounded-xl border border-white/10 bg-[#111116] p-3">
-          <div className="flex items-center gap-1.5 text-[10.5px] text-zinc-400">
-            <Coins className="w-3.5 h-3.5 text-cyan-400" />
-            <span>Total Cost Saved</span>
+        <div className="rounded-xl border border-line bg-sheet p-3">
+          <div className="flex items-center gap-1.5 text-xs text-zinc-400">
+            <Coins className="w-3.5 h-3.5 text-ink-2" />
+            <span>Money saved</span>
           </div>
           <div className="mt-1.5 font-mono text-lg font-bold text-cyan-300 tabular-nums">
             {formatUsd(summary.estimatedMoneySavedUsd)}
           </div>
-          <div className="mt-0.5 font-mono text-[10.5px] text-zinc-500 tabular-nums">
+          <div className="mt-0.5 font-mono text-xs text-zinc-500 tabular-nums">
             {formatUsd(summary.estimatedActualCostUsd)} vs{" "}
             {formatUsd(summary.estimatedRawCostUsd)} raw
           </div>
         </div>
 
-        <div className="rounded-xl border border-white/10 bg-[#111116] p-3">
-          <div className="flex items-center gap-1.5 text-[10.5px] text-zinc-400">
+        <div className="rounded-xl border border-line bg-sheet p-3">
+          <div className="flex items-center gap-1.5 text-xs text-zinc-400">
             <ShieldAlert className="w-3.5 h-3.5 text-amber-400" />
-            <span>Escalation Rate</span>
+            <span>Stronger model needed</span>
           </div>
           <div className="mt-1.5 font-mono text-lg font-bold text-zinc-100 tabular-nums">
             {summary.escalationRatePercent.toFixed(1)}%
           </div>
-          <div className="mt-0.5 font-mono text-[10.5px] text-zinc-500 tabular-nums">
+          <div className="mt-0.5 font-mono text-xs text-zinc-500 tabular-nums">
             {summary.escalationCount} / {summary.totalRequests} runs caught
           </div>
         </div>
 
-        <div className="rounded-xl border border-white/10 bg-[#111116] p-3">
-          <div className="flex items-center gap-1.5 text-[10.5px] text-zinc-400">
-            <Gauge className="w-3.5 h-3.5 text-violet-400" />
-            <span>Avg Compile Time</span>
+        <div className="rounded-xl border border-line bg-sheet p-3">
+          <div className="flex items-center gap-1.5 text-xs text-zinc-400">
+            <Gauge className="w-3.5 h-3.5 text-ink-2" />
+            <span>Time to find code, average</span>
           </div>
           <div className="mt-1.5 font-mono text-lg font-bold text-zinc-100 tabular-nums">
             {Math.round(summary.avgCompileTimeMs)}ms
           </div>
-          <div className="mt-0.5 font-mono text-[10.5px] text-zinc-500 tabular-nums">
+          <div className="mt-0.5 font-mono text-xs text-zinc-500 tabular-nums">
             {summary.totalRequests} total routed runs
           </div>
         </div>
       </div>
 
       {/* Routing Split Bar: Fast vs Escalated vs Frontier */}
-      <div className="rounded-xl border border-white/10 bg-[#111116] p-3.5 space-y-2.5">
+      <div className="rounded-xl border border-line bg-sheet p-3.5 space-y-2.5">
         <div className="flex items-center justify-between text-xs">
-          <span className="font-medium text-zinc-200">Adaptive Model Tier Split</span>
-          <span className="font-mono text-[11px] text-zinc-500">
+          <span className="font-medium text-zinc-200">Fast and stronger model</span>
+          <span className="font-mono text-xs text-zinc-500">
             {totalRouted} decisions
           </span>
         </div>
@@ -409,41 +409,41 @@ export function FinOpsTelemetryTab({
             <div
               className="h-full bg-rose-500 transition-all duration-300"
               style={{ width: `${pctEscalated}%` }}
-              title={`Escalated via Syntax Gate (${escalatedCount})`}
+              title={`Changed to the stronger model after an error (${escalatedCount})`}
             />
           )}
           {pctFrontier > 0 && (
             <div
               className="h-full bg-violet-500 transition-all duration-300"
               style={{ width: `${pctFrontier}%` }}
-              title={`Frontier Direct (${directFrontier})`}
+              title={`Stronger model from the start (${directFrontier})`}
             />
           )}
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-mono">
           <div className="flex items-center gap-1.5">
             <span className="h-2 w-2 rounded-full bg-emerald-500" />
             <span className="text-zinc-300">Fast: {directFast}</span>
           </div>
           <div className="flex items-center gap-1.5">
             <span className="h-2 w-2 rounded-full bg-rose-500" />
-            <span className="text-zinc-300">Escalated: {escalatedCount}</span>
+            <span className="text-zinc-300">Changed after an error: {escalatedCount}</span>
           </div>
           <div className="flex items-center gap-1.5">
             <span className="h-2 w-2 rounded-full bg-violet-500" />
-            <span className="text-zinc-300">Frontier: {directFrontier}</span>
+            <span className="text-zinc-300">Stronger: {directFrontier}</span>
           </div>
         </div>
       </div>
 
       {/* Pure CSS/SVG Grouped Bar Chart: Raw vs Compiled Tokens per Run */}
-      <div className="rounded-xl border border-white/10 bg-[#111116] p-3.5">
+      <div className="rounded-xl border border-line bg-sheet p-3.5">
         <div className="flex items-center justify-between mb-3">
           <span className="text-xs font-medium text-zinc-200">
-            Raw vs Compiled Tokens (Recent Runs)
+            Raw vs Compiled Tokens (Recent runs)
           </span>
-          <div className="flex items-center gap-3 text-[10.5px] font-mono">
+          <div className="flex items-center gap-3 text-xs font-mono">
             <span className="flex items-center gap-1 text-zinc-400">
               <span className="h-2 w-2 rounded-sm bg-zinc-600" />
               Raw
@@ -457,7 +457,7 @@ export function FinOpsTelemetryTab({
 
         {chartRuns.length === 0 ? (
           <div className="py-6 text-center text-xs text-zinc-500">
-            No telemetry runs recorded yet. Click &quot;Run Adaptive Router&quot; to populate live FinOps metrics.
+            No runs yet. Choose &quot;Find it and choose a model&quot; to add one.
           </div>
         ) : (
           <div className="flex items-end gap-2 h-36 pt-4 px-1">
@@ -474,7 +474,7 @@ export function FinOpsTelemetryTab({
                   className="flex-1 flex flex-col items-center gap-1 min-w-0 group"
                   title={`${run.task}\nRaw: ${raw} tok | Compiled: ${comp} tok (-${savedPct}%)`}
                 >
-                  <span className="font-mono text-[9.5px] text-emerald-300 opacity-85 group-hover:opacity-100 tabular-nums">
+                  <span className="font-mono text-xs text-emerald-300 opacity-85 group-hover:opacity-100 tabular-nums">
                     -{Math.round(savedPct)}%
                   </span>
                   <div className="w-full h-24 flex items-end justify-center gap-1">
@@ -485,13 +485,13 @@ export function FinOpsTelemetryTab({
                     <div
                       className={`w-3 sm:w-3.5 rounded-t transition-all ${
                         run.escalated
-                          ? "bg-gradient-to-t from-rose-500 to-violet-400"
-                          : "bg-gradient-to-t from-emerald-500 to-cyan-400"
+                          ? "bg-emerald-400"
+                          : "bg-emerald-400"
                       }`}
                       style={{ height: `${compH}%` }}
                     />
                   </div>
-                  <span className="font-mono text-[9.5px] text-zinc-500">
+                  <span className="font-mono text-xs text-zinc-500">
                     #{idx + 1}
                   </span>
                 </div>
@@ -501,11 +501,11 @@ export function FinOpsTelemetryTab({
         )}
       </div>
 
-      {/* Recent Runs Table */}
-      <div className="rounded-xl border border-white/10 bg-[#111116] overflow-hidden">
-        <div className="px-3.5 py-2 border-b border-white/[0.07] flex items-center justify-between">
-          <span className="text-xs font-medium text-zinc-200">Recent Runs</span>
-          <span className="font-mono text-[10.5px] text-zinc-500">
+      {/* Recent runs Table */}
+      <div className="rounded-xl border border-line bg-sheet overflow-hidden">
+        <div className="px-3.5 py-2 border-b border-line flex items-center justify-between">
+          <span className="text-xs font-medium text-zinc-200">Recent runs</span>
+          <span className="font-mono text-xs text-zinc-500">
             Latest {Math.min(10, recentRuns.length)}
           </span>
         </div>
@@ -513,14 +513,14 @@ export function FinOpsTelemetryTab({
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse">
             <thead>
-              <tr className="border-b border-white/[0.06] font-mono text-[10px] uppercase text-zinc-500 bg-black/25">
+              <tr className="border-b border-line font-mono text-xs text-zinc-500 bg-well">
                 <th className="px-3 py-2 font-medium">Task</th>
                 <th className="px-2 py-2 font-medium">Route</th>
                 <th className="px-2 py-2 font-medium text-right">Tokens</th>
                 <th className="px-3 py-2 font-medium text-right">Saved</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-white/[0.05] text-[11px]">
+            <tbody className="divide-y divide-white/[0.05] text-xs">
               {recentRuns.slice(0, 10).map((run, idx) => {
                 const raw = getRunRawTokens(run);
                 const comp = getRunCompiledTokens(run);
@@ -537,18 +537,18 @@ export function FinOpsTelemetryTab({
                         {run.task}
                       </div>
                     </td>
-                    <td className="px-2 py-2 whitespace-nowrap font-mono text-[10px]">
+                    <td className="px-2 py-2 whitespace-nowrap font-mono text-xs">
                       {run.escalated ? (
                         <span className="inline-flex items-center gap-0.5 rounded border border-rose-500/40 bg-rose-500/15 px-1.5 py-0.5 text-rose-200">
                           F<ArrowRight className="w-2.5 h-2.5" />P
                         </span>
                       ) : finalTier === "frontier" ? (
                         <span className="rounded border border-violet-500/40 bg-violet-500/15 px-1.5 py-0.5 text-violet-300">
-                          FRONTIER
+                          stronger
                         </span>
                       ) : (
                         <span className="rounded border border-emerald-500/40 bg-emerald-500/15 px-1.5 py-0.5 text-emerald-300">
-                          FAST
+                          fast
                         </span>
                       )}
                     </td>

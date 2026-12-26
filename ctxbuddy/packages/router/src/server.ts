@@ -2,6 +2,7 @@ import http, { type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { GRAMMAR_FILES, RepoWatcher, type SupportedLanguage, type WatcherStatus } from "@ctx-compile/compiler";
 import { z } from "zod";
+import { ADMIN_TOKEN_HEADER, callerOf, localControlAllowed, originAllowed, readAccessRules, sharedRepo } from "./access.js";
 import { GitHubRepoValidationError } from "./githubRepo.js";
 import { AdaptiveRouter } from "./proxy.js";
 import { readRecent, readReport } from "@ctx-compile/mcp-server/report";
@@ -142,20 +143,10 @@ export interface RouterServerOptions {
   devbuddy?: DevBuddyBridge;
   /** Folder of the built dashboard, to serve it from this server too. */
   webDir?: string;
-}
-
-/**
- * For what only this machine's own user may do or see (starting DevBuddy, their chat history): not from
- * the network, and not from another website open in the same browser (the API answers CORS "*").
- * The Host check stops a website whose name was pointed at this machine.
- */
-export function localControlAllowed(req: IncomingMessage): boolean {
-  const ip = req.socket.remoteAddress ?? "";
-  const loopback = ip === "127.0.0.1" || ip === "::1" || ip === "::ffff:127.0.0.1";
-  const origin = req.headers.origin;
-  const originOk = !origin || /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin);
-  const hostOk = /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i.test(req.headers.host ?? "localhost");
-  return loopback && originOk && hostOk;
+  /** Token other computers must send to use /api. Default: CTX_ADMIN_TOKEN. */
+  adminToken?: string;
+  /** Websites that may call this server from a browser. Default: CTX_ALLOWED_ORIGINS, separated by commas. */
+  allowedOrigins?: string[];
 }
 
 export interface RouterServerHandle {
@@ -175,14 +166,17 @@ interface RequestAuthContext {
   apiKeyId: string | null;
 }
 
-function setCorsHeaders(res: ServerResponse): void {
-  res.setHeader("Access-Control-Allow-Origin", "*");
+/** Lets a browser hand our answer to the calling page, only when that page may use this server. */
+function setCorsHeaders(res: ServerResponse, allowedOrigin: string | undefined): void {
+  res.setHeader("Vary", "Origin");
+  if (!allowedOrigin) return;
+  res.setHeader("Access-Control-Allow-Origin", allowedOrigin);
   res.setHeader("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS");
   res.setHeader(
     "Access-Control-Allow-Headers",
-    "Content-Type, Authorization, X-Requested-With, X-Ctx-Api-Key, X-Ctx-Workspace-Id"
+    "Content-Type, Authorization, X-Requested-With, X-Ctx-Api-Key, X-Ctx-Workspace-Id, X-Ctx-Admin-Token"
   );
-  res.setHeader("Access-Control-Max-Age", "86400");
+  res.setHeader("Access-Control-Max-Age", "600");
 }
 
 function sendJson(
@@ -190,7 +184,6 @@ function sendJson(
   statusCode: number,
   payload: unknown
 ): void {
-  setCorsHeaders(res);
   const body = JSON.stringify(payload);
   res.writeHead(statusCode, {
     "Content-Type": "application/json; charset=utf-8",
@@ -292,6 +285,10 @@ export function createRouterServer(
   const enableWatcher = options.enableWatcher ?? false;
   let watcher: RepoWatcher | null = null;
   const devbuddy = options.devbuddy ?? new DevBuddyBridge();
+  const access = readAccessRules(
+    options.adminToken ?? process.env.CTX_ADMIN_TOKEN,
+    options.allowedOrigins ?? process.env.CTX_ALLOWED_ORIGINS
+  );
 
   const getWatcherStatus = (): WatcherStatus => {
     if (watcher) {
@@ -308,7 +305,7 @@ export function createRouterServer(
   };
 
   const server = http.createServer(async (req, res) => {
-    setCorsHeaders(res);
+    setCorsHeaders(res, originAllowed(req, access) ? req.headers.origin : undefined);
 
     const method = req.method ?? "GET";
     const url = new URL(req.url ?? "/", "http://localhost");
@@ -321,12 +318,23 @@ export function createRouterServer(
     }
 
     try {
+      const caller = callerOf(req, access);
+      if (pathname.startsWith("/api/") || pathname.startsWith("/v1/")) {
+        if (caller === "blocked") {
+          throw new HttpError(403, "This website may not use this server. To allow it, add its address to CTX_ALLOWED_ORIGINS.");
+        }
+        if (caller === "network" && pathname !== "/v1/chat/completions") {
+          throw new HttpError(401, `Other computers need this server's admin token (${ADMIN_TOKEN_HEADER} header, CTX_ADMIN_TOKEN on the server).`);
+        }
+      }
+
       if (method === "GET" && pathname === "/health") {
         sendJson(res, 200, {
           status: "ok",
           version: SERVER_VERSION,
           uptimeMs: Date.now() - startedAt,
-          watcher: getWatcherStatus(),
+          // The watcher names a folder of this machine, which strangers need not know.
+          ...(caller === "local" || caller === "admin" ? { watcher: getWatcherStatus() } : {}),
         });
         return;
       }
@@ -580,13 +588,17 @@ export function createRouterServer(
 
       if (method === "POST" && pathname === "/v1/chat/completions") {
         const auth = resolveRequestAuth(req, router);
-        if (router.requireApiKey && !auth.authenticated) {
+        if ((router.requireApiKey || caller === "network") && !auth.authenticated) {
           throw new HttpError(401, "Missing ctx_live_ API key");
         }
         const body = parseOrThrow(
           ChatCompletionsBodySchema,
           await readJsonBody(req)
         );
+        const askedRepo = body.ctx_compile?.repoPath;
+        if (caller === "network" && askedRepo && !sharedRepo(askedRepo, router.getDefaultRepoPath())) {
+          throw new HttpError(403, "A workspace key can only ask about the project this server was started for.");
+        }
         const effectiveWorkspaceId = auth.authenticated
           ? auth.workspaceId
           : body.ctx_compile?.workspaceId ||
@@ -630,7 +642,7 @@ export function createRouterServer(
 
   const start = async (
     port = options.port ?? Number(process.env.PORT ?? 4100),
-    host = options.host ?? process.env.HOST ?? "0.0.0.0"
+    host = options.host ?? process.env.HOST ?? "127.0.0.1"
   ): Promise<{ port: number; host: string; url: string }> => {
     await new Promise<void>((resolve, reject) => {
       server.once("error", reject);
