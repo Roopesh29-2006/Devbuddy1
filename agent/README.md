@@ -218,12 +218,19 @@ config files (`application*.yml/properties`) changed, test files deleted (file n
    entities refused). Without reports only the exit code counts, and the line says so. If the tests
    on before cannot run or do not finish, the proof stops (nothing counted).
 2. Your app is stopped; before starts from its copy (same command, ready checks and environment);
-   the answer check; the step-up at this chat's latest levels and seconds of the page (else 10, 25,
+   the check that a Java app runs its own code (below); the answer check; the step-up at this chat's latest levels and seconds of the page (else 10, 25,
    50, 100 users, 20 s each); stopped.
 3. The same for after.
 4. Always: your own app is restarted from your folder (in a chat), then the copies are removed.
    App starts, builds and your tests are not counted toward the testing minutes; their times are
    printed at the end.
+
+**The app's own code (Java).** After each copy's start the program that answers is asked for its class
+path (nothing is loaded into it, its start command stays as it is). Every class whose source file is in
+your project must come from that copy and be the same as one compiled there. So a jar in another folder,
+and a part of your project taken from the local Maven store, give NOT RUN with what to do, never a
+verdict. The same when DevBuddy can't tell: the app runs in Docker, in a separate server such as Tomcat,
+or without any class of your project on its class path.
 
 **The answer check.** Before each copy's load test the page's request is sent 3 times (the same body
 file). Each answer's status class (2xx, 4xx, ...) and the set of its JSON field names (nested names as
