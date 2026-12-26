@@ -134,6 +134,18 @@
 
     <div class="panel" id="sweep-panel" hidden>
       <div class="panel-head"><span class="panel-title">All Endpoints Sweep</span><span class="panel-note mono" id="sweep-note"></span></div>
+      <form class="login-box" id="login-form" autocomplete="off" hidden>
+        <div class="login-ask" id="login-ask"></div>
+        <label class="repo-label" for="login-user">Email or username</label>
+        <input type="text" id="login-user" class="repo-input" maxlength="300" autocomplete="off" spellcheck="false">
+        <label class="repo-label" for="login-password">Password</label>
+        <input type="password" id="login-password" class="repo-input" maxlength="300" autocomplete="new-password" aria-describedby="login-safe">
+        <span class="login-safe" id="login-safe">Stays on this computer and is forgotten when DevBuddy closes.</span>
+        <label class="repo-label login-tick"><input type="checkbox" id="login-test-account"> This is a test account</label>
+        <button type="submit" class="btn btn-primary" id="login-send" disabled>Log in</button>
+        <button type="button" class="btn" id="login-skip">Skip these pages</button>
+      </form>
+      <div class="login-said" id="login-said" role="status" aria-live="polite" hidden></div>
       <div class="panel-body" id="sweep-body"></div>
     </div>
 
