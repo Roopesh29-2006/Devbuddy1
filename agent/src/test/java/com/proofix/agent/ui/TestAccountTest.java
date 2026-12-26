@@ -99,8 +99,10 @@ class TestAccountTest {
 
         Map<String, Object> done = logIn(LoginApp.PASSWORD);
         assertEquals(true, done.get("ok"), done.toString());
-        assertEquals("Logged in with the test account: opened 5 of 6 pages, 3 more than before. 1 page is not for this account. "
-                + "1 page was skipped: opening it may change something.", done.get("text"));
+        assertEquals("Logged in with the test account.\n5 pages work with this account, 3 more than before.\n1 page is only for staff or other users.\n"
+                + "1 page was skipped for safety: opening it may change something.", done.get("text"));
+        assertEquals(List.of("Work with this account: 5", "Only for staff or other users: 1", "Skipped for safety, opening it may change something: 1", "Would change data, not opened: 1"),
+                groups(done), "the working pages first");
         Map<Object, Object> status = ((List<Map<String, Object>>) done.get("rows")).stream().filter(r -> "GET".equals(r.get("method")))
                 .collect(Collectors.toMap(r -> r.get("path"), r -> r.get("status")));
         assertEquals(Map.of("/", "PASS", "/about", "PASS", "/orders", "PASS", "/orders/A7/", "PASS", "/profile", "PASS", "/staff", "AUTH", "/logout", "SKIPPED"), status);
@@ -125,8 +127,28 @@ class TestAccountTest {
         app.toolbar = true;
         attached();
         assertEquals("4 pages need a login. Use a test account?", checkAll(app.base).get("loginNote"));
-        assertEquals("Logged in with the test account: opened 5 of 6 pages, 3 more than before. 1 page only sends visitors on to another page. "
-                + "1 page was skipped: opening it may change something.", logIn(LoginApp.PASSWORD).get("text"));
+        assertEquals("Logged in with the test account.\n5 pages work with this account, 3 more than before.\n1 page only redirects.\n"
+                + "1 page was skipped for safety: opening it may change something.", logIn(LoginApp.PASSWORD).get("text"));
+    }
+
+    /** Every page is in one group, so the numbers add up. */
+    @Test
+    void aPageWithoutARealAddressHasItsOwnGroup() throws Exception {
+        app.noLinks = true;
+        attached();
+        checkAll(app.base);
+        Map<String, Object> done = logIn(LoginApp.PASSWORD);
+        assertEquals("Logged in with the test account.\n4 pages work with this account, 2 more than before.\n1 page is only for staff or other users.\n"
+                + "1 page needs a real address.\n1 page was skipped for safety: opening it may change something.", done.get("text"));
+        assertEquals(List.of("Work with this account: 4", "Only for staff or other users: 1", "Need a real address: 1",
+                "Skipped for safety, opening it may change something: 1", "Would change data, not opened: 1"), groups(done));
+    }
+
+    @SuppressWarnings("unchecked")
+    private static List<String> groups(Map<String, Object> done) {
+        Map<Object, Long> n = ((List<Map<String, Object>>) done.get("rows")).stream()
+                .collect(Collectors.groupingBy(r -> r.get("group"), java.util.LinkedHashMap::new, Collectors.counting()));
+        return n.entrySet().stream().map(e -> e.getKey() + ": " + e.getValue()).toList();
     }
 
     @Test

@@ -904,8 +904,8 @@ public final class UiWorkbench implements AutoCloseable {
             return;
         }
         List<Map<String, Object>> rows = new ArrayList<>(r.rows());
-        rows.sort(Comparator.comparingInt((Map<String, Object> x) -> sweepRank((String) x.get("status")))
-                .thenComparing(x -> -((Number) x.get("p95Ms")).doubleValue()));
+        rows.sort(Comparator.comparingInt((Map<String, Object> x) -> LoginCheck.GROUPS.indexOf(x.get("group")))
+                .thenComparing(x -> sweepRank((String) x.get("status"))).thenComparing(x -> -((Number) x.get("p95Ms")).doubleValue()));
         latestSweepRows = List.copyOf(rows);
         emitSweepFanoutFlow(pages.baseUrl(), rows, 1, pages.targetMs());
         loginDone(r.text(), r);

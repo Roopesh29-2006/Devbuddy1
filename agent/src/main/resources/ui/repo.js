@@ -343,7 +343,20 @@ const DBRepo = (() => {
     table.appendChild(thead);
 
     const tbody = document.createElement("tbody");
+    const many = {};
+    for (const r of rows) if (r.group) many[r.group] = (many[r.group] || 0) + 1;
+    let group = "";
     for (const r of rows) {
+      if (r.group && r.group !== group) {
+        group = r.group;
+        const line = document.createElement("tr");
+        const th = document.createElement("th");
+        th.colSpan = 6;
+        th.className = "sweep-group";
+        th.textContent = group + " (" + many[group] + ")";
+        line.appendChild(th);
+        tbody.appendChild(line);
+      }
       const tr = document.createElement("tr");
       const tdEp = document.createElement("td");
       tdEp.className = "mono";
@@ -515,7 +528,7 @@ const DBRepo = (() => {
       closeLogin();
       renderSweepTable(e.rows || []);
       const note = $("sweep-note");
-      if (note) note.textContent = "Opened " + e.opened + " of " + e.of + " pages, " + e.more + " more than before";
+      if (note) note.textContent = e.opened + (e.opened === 1 ? " page works" : " pages work") + " with this account, " + e.more + " more than before";
     }
     setStatus(e.text, e.ok ? "good" : "bad");
     setControls();

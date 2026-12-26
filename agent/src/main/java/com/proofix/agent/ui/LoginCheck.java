@@ -12,6 +12,7 @@ import java.net.http.HttpClient;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -25,7 +26,18 @@ record LoginCheck(String baseUrl, List<PolyglotEndpoint> endpoints, List<Map<Str
 
     static final String NOT_ALLOWED = "This test account may not open this page.";
 
-    /** {@code rows}: null after a login that was lost, for then nothing is known. */
+    static final String WORKS = "Work with this account";
+    static final String OTHERS = "Only for staff or other users";
+    static final String ADDRESS = "Need a real address";
+    static final String REDIRECTS = "Only redirect";
+    static final String FAILED = "Answered with an error or need more input";
+    static final String SAFETY = "Skipped for safety, opening it may change something";
+    private static final String WRITES = "Would change data, not opened";
+    private static final String ALLOWED = "Change data, tested because you allowed it";
+    /** The order on the page: the working pages first. */
+    static final List<String> GROUPS = List.of(WORKS, OTHERS, ADDRESS, REDIRECTS, FAILED, SAFETY, WRITES, ALLOWED);
+
+    /** {@code rows}: null after a login that was lost, for then nothing is known; else each has its {@code group}. */
     record Result(String text, int opened, int of, int more, List<Map<String, Object>> rows) {}
 
     /** {@code loginAt}: where each page (by the address that was opened) sent its visitor. */
@@ -79,6 +91,21 @@ record LoginCheck(String baseUrl, List<PolyglotEndpoint> endpoints, List<Map<Str
         return "GET".equals(row.get("method")) && !"SKIPPED".equals(row.get("status"));
     }
 
+    private static String group(Map<String, Object> row) {
+        Object status = row.get("status");
+        if (row.containsKey("mayChange")) return SAFETY;
+        if (!"GET".equals(row.get("method"))) return "SKIPPED".equals(status) ? WRITES : ALLOWED;
+        if (row.containsKey("login")) return OTHERS;
+        if (UiWorkbench.NO_ADDRESS.equals(status)) return ADDRESS;
+        return open(row) ? WORKS : sendsOn(row) ? REDIRECTS : FAILED;
+    }
+
+    /** "3 pages need a real address." on a line of its own; "" for none. */
+    private static String line(Map<String, Integer> n, String group, String one, String more) {
+        int k = n.getOrDefault(group, 0);
+        return k == 0 ? "" : "\n" + (k == 1 ? "1 page " + one : k + " pages " + more) + ".";
+    }
+
     /** Null when the login was ended meanwhile (the app was stopped). */
     Result look(TestLogin login, BiConsumer<Integer, Integer> progress) throws InterruptedException {
         RealAddresses real;
@@ -112,13 +139,17 @@ record LoginCheck(String baseUrl, List<PolyglotEndpoint> endpoints, List<Map<Str
         if (lost) return new Result(TestLogin.LOST + ". The app asked for it again, so there is no result with the test account.", 0, 0, 0, null);
         long opened = out.stream().filter(LoginCheck::counts).filter(LoginCheck::open).count();
         long of = out.stream().filter(LoginCheck::counts).count();
-        long on = out.stream().filter(LoginCheck::counts).filter(LoginCheck::sendsOn).count();
-        long refused = out.stream().filter(r -> NOT_ALLOWED.equals(r.get("note"))).count();
-        long skipped = out.stream().filter(r -> r.containsKey("mayChange")).count();
-        String text = "Logged in with the test account: opened " + opened + " of " + of + " pages, " + (opened - before) + " more than before."
-                + (on == 0 ? "" : " " + on + (on == 1 ? " page only sends" : " pages only send") + " visitors on to another page.")
-                + (refused == 0 ? "" : " " + refused + (refused == 1 ? " page is" : " pages are") + " not for this account.")
-                + (skipped == 0 ? "" : " " + skipped + (skipped == 1 ? " page was" : " pages were") + " skipped: opening " + (skipped == 1 ? "it" : "them") + " may change something.");
+        Map<String, Integer> n = new HashMap<>();
+        for (Map<String, Object> r : out) {
+            r.put("group", group(r));
+            if ("GET".equals(r.get("method"))) n.merge(group(r), 1, Integer::sum);
+        }
+        String text = "Logged in with the test account.\n" + (opened == 1 ? "1 page works" : opened + " pages work") + " with this account, " + (opened - before) + " more than before."
+                + line(n, OTHERS, "is only for staff or other users", "are only for staff or other users")
+                + line(n, ADDRESS, "needs a real address", "need a real address")
+                + line(n, REDIRECTS, "only redirects", "only redirect")
+                + line(n, FAILED, "answered with an error or needs more input", "answered with an error or need more input")
+                + line(n, SAFETY, "was skipped for safety: opening it may change something", "were skipped for safety: opening them may change something");
         return new Result(text, (int) opened, (int) of, (int) (opened - before), out);
     }
 

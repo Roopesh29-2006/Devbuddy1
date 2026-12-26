@@ -34,6 +34,8 @@ public final class LoginApp implements AutoCloseable {
     public volatile String extra = "";
     /** As with Flask's debug toolbar: a redirect is held back, and the visitor gets 200 and a link. */
     public volatile boolean toolbar;
+    /** No page links to another one. */
+    public volatile boolean noLinks;
     /** After this many pages with a login, the app forgets every login. */
     public volatile int forgetsAfter = Integer.MAX_VALUE;
     private int opened;
@@ -80,7 +82,7 @@ public final class LoginApp implements AutoCloseable {
         if (path.equals("/accounts/login/")) {
             login(x, cookie);
         } else if (path.equals("/") || path.equals("/about")) {
-            send(x, 200, "<a href='/orders/A7/'>your last order</a>");
+            send(x, 200, noLinks ? "hello" : "<a href='/orders/A7/'>your last order</a>");
         } else if (path.equals("/reauth")) {
             send(x, 200, "<form method=post><input type=password name=again><button>Go on</button></form>");
         } else if (path.equals("/logout")) {
@@ -97,7 +99,7 @@ public final class LoginApp implements AutoCloseable {
             send(x, 302, "");
         } else {
             if (++opened >= forgetsAfter) sessions.clear();
-            send(x, path.startsWith("/orders/") && !path.equals("/orders/A7/") ? 404 : 200, "<h1>" + path + "</h1><a href='/orders/A7/'>one order</a>");
+            send(x, path.startsWith("/orders/") && !path.equals("/orders/A7/") ? 404 : 200, "<h1>" + path + "</h1>" + (noLinks ? "" : "<a href='/orders/A7/'>one order</a>"));
         }
     }
 

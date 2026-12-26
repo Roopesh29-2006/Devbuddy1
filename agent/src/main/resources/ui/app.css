@@ -762,6 +762,7 @@ a { color: var(--accent); }
   font-weight: 600;
   background: var(--bg);
 }
+.sweep-table .sweep-group { padding-top: 12px; color: var(--text-1, inherit); }
 .sweep-badge {
   display: inline-block;
   font-size: 13px;
@@ -783,4 +784,4 @@ a { color: var(--accent); }
 .login-box .repo-input { flex: 0 1 220px; min-width: 140px; }
 .login-safe { font-size: 13px; color: var(--text-2); }
 .login-tick { flex-basis: 100%; }
-.login-said { padding: var(--s2) var(--s3); border-bottom: 1px solid var(--border); }
+.login-said { white-space: pre-line; padding: var(--s2) var(--s3); border-bottom: 1px solid var(--border); }
