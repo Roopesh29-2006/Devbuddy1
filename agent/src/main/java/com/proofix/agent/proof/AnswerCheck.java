@@ -3,6 +3,7 @@ package com.proofix.agent.proof;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.proofix.runner.angio.LoginLostException;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -123,6 +124,11 @@ public final class AnswerCheck {
             return m;
         }
 
+        /** At least one answer wanted a login from the logged-in person. */
+        public boolean asks() {
+            return statuses.contains(ASKS);
+        }
+
         /** Every answer was a success or a redirect. */
         public boolean working() {
             return !statuses.isEmpty() && Set.of("2xx", "3xx").containsAll(statuses);
@@ -170,6 +176,17 @@ public final class AnswerCheck {
         }
     }
 
+    /** The status of an answer that wants a login from somebody who is logged in: never the same as the page itself. */
+    static final String ASKS = "asks for a login";
+
+    /** The logged-in person who opens the page. */
+    public interface Visit {
+        void apply(HttpRequest.Builder request, URI to);
+
+        /** Whether the page wants a login although the login still works. When it doesn't, nothing can be compared. */
+        boolean asks(int status, java.net.http.HttpHeaders headers, byte[] body) throws LoginLostException;
+    }
+
     public static Answers check(String baseUrl, String method, String path, byte[] body) {
         return check(baseUrl, method, path, body, ignoredFromEnv(System.getenv()));
     }
@@ -180,8 +197,18 @@ public final class AnswerCheck {
      * {@code maxWait}, until the page answers without an error and twice the same.
      */
     public static Answers settled(String baseUrl, String method, String path, byte[] body, Set<String> ignored, Duration maxWait) {
+        try {
+            return settled(baseUrl, method, path, body, ignored, maxWait, null);
+        } catch (LoginLostException e) {
+            throw new IllegalStateException(e); // nobody is logged in
+        }
+    }
+
+    /** {@code visit}: who opens the page; null: nobody. */
+    public static Answers settled(String baseUrl, String method, String path, byte[] body, Set<String> ignored, Duration maxWait, Visit visit)
+            throws LoginLostException {
         long until = System.nanoTime() + maxWait.toNanos();
-        Answers last = check(baseUrl, method, path, body, ignored);
+        Answers last = check(baseUrl, method, path, body, ignored, visit);
         while (System.nanoTime() < until) {
             try {
                 Thread.sleep(SETTLE_PAUSE.toMillis());
@@ -189,7 +216,8 @@ public final class AnswerCheck {
                 Thread.currentThread().interrupt();
                 return last;
             }
-            Answers next = check(baseUrl, method, path, body, ignored);
+            if (last.asks()) return last; // it doesn't wait for data
+            Answers next = check(baseUrl, method, path, body, ignored, visit);
             if (next.working() && compare(last, next).same()) return next;
             last = next;
         }
@@ -206,6 +234,14 @@ public final class AnswerCheck {
     }
 
     public static Answers check(String baseUrl, String method, String path, byte[] body, Set<String> ignored) {
+        try {
+            return check(baseUrl, method, path, body, ignored, null);
+        } catch (LoginLostException e) {
+            throw new IllegalStateException(e); // nobody is logged in
+        }
+    }
+
+    private static Answers check(String baseUrl, String method, String path, byte[] body, Set<String> ignored, Visit visit) throws LoginLostException {
         HttpClient http = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).connectTimeout(TIMEOUT).followRedirects(HttpClient.Redirect.NEVER).build();
         TreeSet<String> statuses = new TreeSet<>();
         TreeSet<String> fields = new TreeSet<>();
@@ -219,6 +255,7 @@ public final class AnswerCheck {
             } else {
                 b.method(method, HttpRequest.BodyPublishers.noBody());
             }
+            if (visit != null) visit.apply(b, URI.create(baseUrl.replaceAll("/+$", "") + path));
             try {
                 HttpResponse<InputStream> r = http.send(b.build(), HttpResponse.BodyHandlers.ofInputStream());
                 statuses.add((r.statusCode() / 100) + "xx");
@@ -227,6 +264,10 @@ public final class AnswerCheck {
                 try (InputStream in = r.body()) {
                     bytes = in.readNBytes(MAX_BODY);
                     rest = restOf(in);
+                }
+                if (visit != null && visit.asks(r.statusCode(), r.headers(), bytes)) {
+                    statuses.add(ASKS);
+                    continue;
                 }
                 if (bytes.length == 0) continue;
                 JsonNode tree = rest == null ? json(bytes) : null;
