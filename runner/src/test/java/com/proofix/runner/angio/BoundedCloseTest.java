@@ -13,6 +13,7 @@ import java.time.Duration;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
@@ -28,8 +29,8 @@ class BoundedCloseTest {
             CompletableFuture<?> never = client.sendAsync(HttpRequest.newBuilder(
                     URI.create("http://127.0.0.1:" + silent.getLocalPort() + "/")).build(), HttpResponse.BodyHandlers.discarding());
             silent.accept();
-            assertTimeoutPreemptively(Duration.ofSeconds(20), () -> new BoundedClose(client, pool, Duration.ofSeconds(3)).close()); // 0.3 s was too short on a busy computer
-            assertTrue(never.isDone());
+            assertTimeoutPreemptively(Duration.ofSeconds(5), () -> new BoundedClose(client, pool, Duration.ofMillis(300)).close());
+            assertTrue(never.handle((answer, error) -> error != null).get(5, TimeUnit.SECONDS), "ended by the close; another thread says so a moment later");
             assertTrue(client.isTerminated() && pool.isShutdown());
         }
     }
