@@ -192,6 +192,7 @@ public final class RateLoadGenerator {
     private final RequestAuth auth;
     private final Duration requestTimeout;
     private final Duration drain;
+    private final Visitor visitor;
 
     public RateLoadGenerator(RequestAuth auth) {
         this(auth, REQUEST_TIMEOUT, DRAIN);
@@ -199,9 +200,19 @@ public final class RateLoadGenerator {
 
     /** Tests shorten the timeouts. */
     public RateLoadGenerator(RequestAuth auth, Duration requestTimeout, Duration drain) {
+        this(auth, requestTimeout, drain, null);
+    }
+
+    private RateLoadGenerator(RequestAuth auth, Duration requestTimeout, Duration drain, Visitor visitor) {
         this.auth = auth == null ? RequestAuth.none() : auth;
         this.requestTimeout = requestTimeout;
         this.drain = drain;
+        this.visitor = visitor;
+    }
+
+    /** All requests come from this logged-in visitor; null: from nobody. A lost login ends {@link #run} with a {@link LoginLostException}. */
+    public static RateLoadGenerator as(Visitor visitor) {
+        return new RateLoadGenerator(null, REQUEST_TIMEOUT, DRAIN, visitor);
     }
 
     public static void check(List<Page> pages, LevelSpec spec, Caps caps) throws AngioException {
@@ -224,6 +235,7 @@ public final class RateLoadGenerator {
         long[] lag = new long[scheduled];
         AtomicInteger inFlight = new AtomicInteger();
         AtomicBoolean stop = new AtomicBoolean();
+        AtomicBoolean lost = new AtomicBoolean();
         Second[] seconds = new Second[(int) (spec.duration().toSeconds() + drain.toSeconds() + requestTimeout.toSeconds() + 5)];
         for (int i = 0; i < seconds.length; i++) seconds[i] = new Second();
         java.util.concurrent.atomic.AtomicReference<String> stopReason = new java.util.concurrent.atomic.AtomicReference<>();
@@ -294,7 +306,8 @@ public final class RateLoadGenerator {
                 senders.submit(() -> {
                     long start = System.nanoTime();
                     lag[idx] = start - intended;
-                    int st = send(client, page, to);
+                    Visitor.Answer[] answer = visitor == null ? null : new Visitor.Answer[1];
+                    int st = send(client, page, to, answer);
                     if (st == 401 && auth.onUnauthorized()) relogged.incrementAndGet();
                     long done = System.nanoTime();
                     status[idx] = st;
@@ -302,10 +315,15 @@ public final class RateLoadGenerator {
                     int sec = (int) Math.max(0, (done - t0) / 1_000_000_000L);
                     if (sec < seconds.length) seconds[sec].add(st);
                     inFlight.decrementAndGet();
+                    if (answer != null && answer[0] != null && !lost.get() && visitor.asked(answer[0].status(), answer[0].headers(), answer[0].body())) {
+                        lost.set(true);
+                        stop.set(true);
+                    }
                 });
             }
             long sendEnd = System.nanoTime();
             senders.shutdown();
+            if (lost.get()) senders.shutdownNow();
             boolean drained;
             try {
                 drained = senders.awaitTermination(drain.toMillis(), TimeUnit.MILLISECONDS);
@@ -314,6 +332,7 @@ public final class RateLoadGenerator {
                 drained = false;
             }
             if (!drained) senders.shutdownNow();
+            if (lost.get()) throw new LoginLostException();
             long elapsed = Math.max(1, System.nanoTime() - t0);
             ticker.shutdownNow();
             long cpu1 = os == null ? -1 : os.getProcessCpuTime();
@@ -343,12 +362,19 @@ public final class RateLoadGenerator {
         }
     }
 
-    private int send(HttpClient client, Page p, URI to) {
+    /** {@code answer}: null, or where to put the answer to a logged-in visitor. */
+    private int send(HttpClient client, Page p, URI to, Visitor.Answer[] answer) {
         HttpRequest.Builder b = HttpRequest.newBuilder(to).timeout(requestTimeout)
                 .method(p.method(), p.body() == null ? HttpRequest.BodyPublishers.noBody() : HttpRequest.BodyPublishers.ofByteArray(p.body()));
         if (p.body() != null) b.header("Content-Type", p.contentType() == null ? "application/json" : p.contentType());
         auth.apply(b);
+        if (visitor != null) visitor.apply(b, to);
         try {
+            if (answer != null) {
+                answer[0] = Visitor.send(client, b.build());
+                int st = answer[0].status();
+                return st == 503 && answer[0].headers().firstValue("Retry-After").isPresent() ? RATE_LIMITED_503 : st;
+            }
             HttpResponse<Void> r = client.send(b.build(), HttpResponse.BodyHandlers.discarding());
             int st = r.statusCode();
             return st == 503 && r.headers().firstValue("Retry-After").isPresent() ? RATE_LIMITED_503 : st;
