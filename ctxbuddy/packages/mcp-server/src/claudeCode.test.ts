@@ -234,7 +234,7 @@ test("the panel reads the packets this version writes", async () => {
   const { items, formattedPacket } = await new ContextCompiler().compile(dir, { task: "the price of an order in the Shop is wrong", focusSymbols: ["Shop"], tokenBudget: 1200 });
   // The same pattern as in claude-panel/hooks/packet.ts, which only Claude Code can load.
   const source = await fs.readFile(new URL("../claude-panel/hooks/packet.ts", import.meta.url), "utf-8");
-  const piece = new RegExp(/const PIECE = \/(.+)\/\n/.exec(source)![1]);
+  const piece = new RegExp(/const PIECE = \/(.+)\/\r?\n/.exec(source)![1]);
   const read = formattedPacket.split("\n").flatMap((l) => piece.exec(l) ?? []).length / 7;
   assert.equal(read, items.length);
   assert.ok(items.some((i) => i.isOutline) && items.every((i) => i.reason));
