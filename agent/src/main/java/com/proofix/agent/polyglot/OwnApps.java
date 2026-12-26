@@ -118,6 +118,16 @@ final class OwnApps {
         return found;
     }
 
+    /** The program files of the app that answer at {@code port}; all of the app's when the port's owner can't be told. */
+    static List<Path> programs(int port, ProcessHandle app) {
+        List<ProcessHandle> all = Stream.concat(Stream.of(app), app.descendants()).toList();
+        List<Long> owners = listeners(port);
+        List<ProcessHandle> answer = all.stream().filter(p -> owners.contains(p.pid())).toList();
+        List<Path> out = new ArrayList<>();
+        for (ProcessHandle p : answer.isEmpty() ? all : answer) p.info().command().map(Path::of).ifPresent(out::add);
+        return out;
+    }
+
     private static List<Long> listeners(int port) {
         boolean windows = System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT).startsWith("windows");
         List<Long> out = new ArrayList<>();
