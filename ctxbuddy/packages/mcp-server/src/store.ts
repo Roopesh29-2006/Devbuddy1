@@ -64,11 +64,11 @@ export interface UncountedSaving extends Omit<SavingEntry, "before" | "after"> {
   after: string;
 }
 
-/** Loading the tokenizer takes a third of a second, so a background process does the counting. */
+/** Loading the tokenizer takes a third of a second, so a background process does the counting; its job file is there until it is done. */
 export async function recordSavingLater(saving: UncountedSaving): Promise<void> {
   const job = await keep(JSON.stringify(saving), ".json");
   spawn(process.execPath, [fileURLToPath(new URL("./countSaving.js", import.meta.url)), job], {
-    cwd: storeDir(), // a process locks its folder on Windows
+    cwd: os.homedir(), // a process locks its folder on Windows, so not a project's and not the store
     detached: true,
     stdio: "ignore",
     windowsHide: true,
