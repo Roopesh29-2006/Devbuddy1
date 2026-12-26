@@ -118,6 +118,7 @@ public final class PrProofCard {
     public static Input fromProofMap(Map<?, ?> proveResult, int targetP95Ms) {
         if (proveResult == null) throw new IllegalArgumentException("proveResult must not be null");
         String title = str(proveResult.get("what"), "Proof run");
+        if (proveResult.containsKey("logins")) title += ". " + com.proofix.agent.polyglot.TestLogin.SHARED;
         String page = str(proveResult.get("page"), "Target endpoint");
         String verdict = str(proveResult.get("result"), ProofVerdict.Kind.NOT_COMPARED.label);
         Double beforeP95 = dblObj(proveResult.get("beforeP95Ms"));

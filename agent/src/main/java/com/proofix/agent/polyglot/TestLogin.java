@@ -1,5 +1,6 @@
 package com.proofix.agent.polyglot;
 
+import com.proofix.agent.proof.AnswerCheck;
 import com.proofix.runner.angio.AngioException;
 import com.proofix.runner.angio.LoginLostException;
 import com.proofix.runner.angio.LoopbackGuard;
@@ -77,6 +78,9 @@ public final class TestLogin {
     private final Map<String, String> instead = new java.util.concurrent.ConcurrentHashMap<>();
     private String form;
     private String proof;
+    private List<String> loginPages = List.of();
+    private List<String> asked = List.of();
+    private volatile boolean sent;
 
     public TestLogin(String baseUrl, String user, String password) throws AngioException {
         this.base = LoopbackGuard.check(baseUrl.replaceAll("/+$", "") + "/");
@@ -86,12 +90,44 @@ public final class TestLogin {
     }
 
     /**
+     * The same account, not logged in, for an app that was started again. It lives on when this one ends. Null when this one
+     * has ended.
+     */
+    public synchronized TestLogin again() {
+        if (password == null) return null;
+        try {
+            List<String> first = new ArrayList<>(asked);
+            if (proof != null && first.remove(proof)) first.add(0, proof);
+            return new TestLogin(baseUrl(), user, password).knows(loginPages, first);
+        } catch (AngioException e) {
+            throw new IllegalStateException(e); // the same address was allowed before
+        }
+    }
+
+    synchronized TestLogin knows(List<String> loginPages, List<String> asked) {
+        this.loginPages = List.copyOf(loginPages);
+        this.asked = List.copyOf(asked);
+        return this;
+    }
+
+    /** Whether the one login was sent. */
+    public boolean sent() {
+        return sent;
+    }
+
+    /** {@link #logIn(List, List)} with the pages known from the login before. */
+    public String logIn() throws InterruptedException {
+        return logIn(loginPages, asked);
+    }
+
+    /**
      * Logs in, once. {@code loginPages}: where the app sent visitors who must log in, all of them read until one has a login
      * form (a page that only asks a known person for the password again has none); {@code asked}: pages that asked for a
      * login before. Null when one of them opens now, else what to tell the person. The status of the login itself proves
      * nothing: after a wrong password many apps answer 200.
      */
     public String logIn(List<String> loginPages, List<String> asked) throws InterruptedException {
+        knows(loginPages, asked);
         try (HttpClient http = client()) {
             Page page = null;
             for (String address : loginPages) {
@@ -155,6 +191,7 @@ public final class TestLogin {
             word = password;
         }
         if (word == null) return null;
+        sent = true;
         try (HttpClient once = client()) {
             HttpResponse<InputStream> r = once.send(request(to, ONE_LOGIN).header("Content-Type", "application/x-www-form-urlencoded").header("Referer", here(from).toString())
                     .POST(HttpRequest.BodyPublishers.ofString(f.body(name, word), StandardCharsets.UTF_8)).build(), HttpResponse.BodyHandlers.ofInputStream());
@@ -258,6 +295,24 @@ public final class TestLogin {
             @Override
             public String toString() {
                 return "TestLogin";
+            }
+        };
+    }
+
+    /** This account, for comparing the answers of a page. */
+    public AnswerCheck.Visit visit(String path) {
+        Visitor me = visitor(path);
+        return new AnswerCheck.Visit() {
+            @Override
+            public void apply(HttpRequest.Builder request, URI to) {
+                me.apply(request, to);
+            }
+
+            @Override
+            public boolean asks(int status, HttpHeaders headers, byte[] body) throws LoginLostException {
+                if (!me.asked(status, headers, body)) return false;
+                check();
+                return true;
             }
         };
     }

@@ -13,6 +13,7 @@ import com.proofix.agent.proof.ProofVerdict;
 import com.proofix.agent.proof.ProveTool;
 import com.proofix.agent.proof.TestCommand;
 import com.proofix.runner.angio.AngioException;
+import com.proofix.runner.angio.LoginLostException;
 import com.proofix.runner.angio.LoopbackGuard;
 import com.proofix.runner.polyglot.PolyglotEndpoint;
 import com.proofix.runner.polyglot.RepoAnalysis;
@@ -44,6 +45,9 @@ public final class RepoProof {
     static final int MAX_ADDRESSES = 5;
     public static final int SECONDS = 10;
     static final int WARM_UP_SECONDS = 3;
+    /** Starts of the copies: before, after, after, before; after a doubt one more of each. */
+    static final int STARTS = 4;
+    static final int MOST_STARTS = 6;
     static final Duration TEST_LIMIT = Duration.ofMinutes(10);
     private static final Set<String> PYTHON_PACKAGES = Set.of("pyproject.toml", "pipfile", "pipfile.lock", "poetry.lock", "uv.lock",
             "setup.py", "setup.cfg", "environment.yml");
@@ -51,9 +55,17 @@ public final class RepoProof {
     /**
      * What the person asked for. {@code page}: a page of the page list ("/users/<int:id>"); {@code addresses}: the
      * addresses of that page to compare (empty: one with 1 for every variable part), the first one is load tested.
+     * {@code login}: the test account to log in with after every start of a copy, itself never logged in (null: nobody);
+     * {@code ownLogin}: the caller logs in once more, to the person's own app.
      */
     public record Request(String ref, String method, String page, List<String> addresses, List<Integer> levels, int secondsPerLevel,
-                          int targetP95Ms, String startCommand, String baseUrl, String healthPath, String testCommand) {
+                          int targetP95Ms, String startCommand, String baseUrl, String healthPath, String testCommand, TestLogin login, boolean ownLogin) {
+        /** Nobody is logged in. */
+        public Request(String ref, String method, String page, List<String> addresses, List<Integer> levels, int secondsPerLevel,
+                       int targetP95Ms, String startCommand, String baseUrl, String healthPath, String testCommand) {
+            this(ref, method, page, addresses, levels, secondsPerLevel, targetP95Ms, startCommand, baseUrl, healthPath, testCommand, null, false);
+        }
+
         public Request {
             addresses = List.copyOf(addresses);
             levels = List.copyOf(levels);
@@ -62,7 +74,7 @@ public final class RepoProof {
 
     /** The question: what will run, and which local files are copied. */
     public record Proposal(String what, String before, ChangeChecks.Change change, boolean tests, List<String> addresses, List<Integer> levels,
-                    int seconds, Duration estimate, List<String> files) implements Approver.Ask {
+                    int seconds, Duration estimate, List<String> files, boolean logsIn, boolean ownLogin) implements Approver.Ask {
         @Override
         public String question() {
             StringBuilder s = new StringBuilder("Prove ").append(what).append(" against your current code (").append(before).append(")? ")
@@ -77,6 +89,11 @@ public final class RepoProof {
             if (!files.isEmpty()) {
                 s.append(" These local files are not in git, so DevBuddy copies them into the two copies and deletes those copies afterwards: ")
                         .append(String.join(", ", files)).append('.');
+            }
+            if (logsIn) {
+                s.append(" DevBuddy logs in with your test account once after every start of a copy: at most ").append(STARTS).append(" times, or ")
+                        .append(MOST_STARTS).append(" when the first runs leave a doubt").append(ownLogin ? ", and once more when your own app starts again" : "")
+                        .append(". A login may change something small in your database, such as the time of the last login.");
             }
             if (tests) s.append(" Your tests run with your own settings: be sure they use a test database.");
             return s.append(" The copies use the same settings and database server as your app. Your folder is not changed. [y/n] ").toString();
@@ -186,7 +203,7 @@ public final class RepoProof {
 
         Duration estimate = Duration.ofSeconds(4L * (WARM_UP_SECONDS + (long) q.levels().size() * q.secondsPerLevel()));
         if (approver == null || !approver.approve(new Proposal(what, plan.beforeShort(), change, tests != null, addresses, q.levels(),
-                q.secondsPerLevel(), estimate, files))) {
+                q.secondsPerLevel(), estimate, files, q.login() != null, q.ownLogin()))) {
             throw new Refused("you said no to the proof");
         }
 
@@ -250,7 +267,7 @@ public final class RepoProof {
 
     private void measure(RepoAnalysis app, Request q, List<String> addresses, Copies.Plan plan, String what, Copies copies, Path appDir,
                          CommandWords.WithSettings given, List<String> tests, LinkedInstall linked, Path logs, String id, Map<String, Object> out)
-            throws Refused, AngioException {
+            throws Refused, AngioException, IOException {
         List<String> start = given.words();
         linked.check(copies.before(), copies.before().resolve(app.appPath()).normalize(), env);
         linked.check(copies.after(), copies.after().resolve(app.appPath()).normalize(), env);
@@ -281,19 +298,34 @@ public final class RepoProof {
             Path copy = fix ? copies.after() : copies.before();
             int run = (fix ? after : before).size() + 1;
             say.accept("Proof: starting " + name + " (run " + run + (run > 2 ? ", extra" : " of 2") + ")...");
-            RepoAnalysis there = in(app, copy, appDir, start);
-            AppStarter.Started s = AppStarter.start(service, there, AppStarter.line(java.util.stream.Stream.concat(given.prefix().stream(), there.startCommand().stream()).toList()), q.baseUrl(), q.healthPath(), false, x -> { }, approver,
-                    linked.roots().isEmpty() ? Map.of() : Map.of("PYTHONPATH", linked.first(copy)));
-            if (s.failure() != null) {
-                say.accept("Proof: " + name + " did not start: " + s.failure()); // with the app's last lines and paths: for the page only
-                String reason = s.failure().lines().findFirst().orElse("").strip().replaceAll("[.:]+$", "");
-                if (!fix) throw new Refused("your current code did not start from its copy (" + reason + "). A copy has only "
-                        + "what is in git, .env files and SQLite databases: does the app need another local file?");
-                afterProblem = "the app did not start from " + what + " (" + reason + ")";
-                break;
+            Side side;
+            TestLogin account;
+            try (OwnCode code = app.primaryLanguage().equals("python") ? new OwnCode(service.paths().root(), fix ? copies.afterRoot() : copies.beforeRoot(), copy.resolve(app.appPath()).normalize()) : null) {
+                RepoAnalysis there = in(app, copy, appDir, start);
+                AppStarter.Started s = AppStarter.start(service, there, AppStarter.line(java.util.stream.Stream.concat(given.prefix().stream(), there.startCommand().stream()).toList()), q.baseUrl(), q.healthPath(), false, x -> { }, approver,
+                        code == null ? Map.of() : code.env(linked.first(copy)));
+                if (s.failure() != null) {
+                    say.accept("Proof: " + name + " did not start: " + s.failure()); // with the app's last lines and paths: for the page only
+                    String reason = s.failure().lines().findFirst().orElse("").strip().replaceAll("[.:]+$", "");
+                    if (!fix) throw new Refused("your current code did not start from its copy (" + reason + "). A copy has only "
+                            + "what is in git, .env files and SQLite databases: does the app need another local file?");
+                    afterProblem = "the app did not start from " + what + " (" + reason + ")";
+                    break;
+                }
+                ownCode(code, OwnCode.STARTED, name);
+                account = logIn(q, name, out);
+                try {
+                    side = side(q, addresses, s, fix, !broke, account, () -> ownCode(code, OwnCode.OPENED, name));
+                } catch (LoginLostException e) {
+                    q.login().end(); // no more logins, not even to the person's own app
+                    out.put("lost", true);
+                    throw new Refused(TestLogin.LOST + " on " + name + ". The app asked for it again, so there is no verdict");
+                } finally {
+                    if (account != null) account.end();
+                }
             }
-            Side side = side(q, addresses, s, fix, !broke);
             service.stopApp();
+            if (account != null) service.awaitLogEnd();
             portFree(q.baseUrl());
             AnswerCheck.Diff diff = null;
             if (!before.isEmpty()) {
@@ -343,6 +375,7 @@ public final class RepoProof {
                     + ms(p95s(after, v.users())) + "." + (usedBefore.size() < before.size() || usedAfter.size() < after.size()
                     ? " The slowest run of a version without errors is left out." : ""));
         }
+        if (q.login() != null) lines.add(TestLogin.SHARED + " DevBuddy logged in " + out.get("logins") + " times, once after every start of a copy.");
         int times = clocks.stream().mapToInt(Set::size).sum();
         if (times > 0) lines.add("Not compared: " + times + (times == 1 ? " line that shows" : " lines that show") + " the current time (it changed for your current code too).");
         Double cb = calls(before);
@@ -402,28 +435,82 @@ public final class RepoProof {
         return s.levels().isEmpty() ? Double.MAX_VALUE : s.levels().get(s.levels().size() - 1).p95Ms();
     }
 
+    private interface Look {
+        void now() throws Refused;
+    }
+
+    /** No verdict when the running copy uses code of another folder; which one is for the page only: it holds paths. */
+    private void ownCode(OwnCode code, String question, String name) throws Refused {
+        if (code == null) return;
+        String why = code.ask(question, x -> say.accept("Proof: " + name + " loaded " + x.module() + " from " + x.file() + ", not from its copy."));
+        if (why != null) throw new Refused(why);
+    }
+
+    /** The one login after a start of a copy; null when nobody logs in. What the app prints is cleaned of it until its last line. */
+    private TestLogin logIn(Request q, String name, Map<String, Object> out) throws Refused {
+        if (q.login() == null) return null;
+        TestLogin account = q.login().again();
+        if (account == null) throw new Refused("the login was forgotten, so there is no verdict");
+        service.cleanLog(account::clean, account::forget);
+        String why = null;
+        try {
+            why = account.logIn();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            why = "it was stopped";
+        } finally {
+            service.goLog();
+            if (account.sent()) out.merge("logins", 1, (a, b) -> (Integer) a + (Integer) b);
+        }
+        if (why != null) {
+            account.end();
+            q.login().end();
+            throw new Refused("DevBuddy couldn't log in on " + name + " (" + why.replace(" Nothing was tested.", "").replaceAll("[.]+$", "") + "), so there is no verdict");
+        }
+        say.accept("Proof: logged in with the test account.");
+        return account;
+    }
+
     /** {@code load} false: the answers only. Answers first, then a short warm-up that isn't counted, then the load. */
-    private Side side(Request q, List<String> addresses, AppStarter.Started s, boolean fix, boolean load) throws Refused, AngioException {
+    private Side side(Request q, List<String> addresses, AppStarter.Started s, boolean fix, boolean load, TestLogin account, Look opened) throws Refused, AngioException {
+        String base = account == null ? q.baseUrl() : account.baseUrl();
         Set<String> ignored = AnswerCheck.ignoredFromEnv(env);
         List<AnswerCheck.Answers> answers = new ArrayList<>();
         for (String a : addresses) {
-            AnswerCheck.Answers got = AnswerCheck.settled(q.baseUrl(), "GET", a, null, ignored, answers.isEmpty() ? AnswerCheck.SETTLE : Duration.ofSeconds(5));
+            String closed = account == null ? null : opens(account, a);
+            if (!fix && closed != null) throw new Refused(a + " on your current code: " + closed);
+            AnswerCheck.Answers got = AnswerCheck.settled(base, "GET", a, null, ignored, answers.isEmpty() ? AnswerCheck.SETTLE : Duration.ofSeconds(5),
+                    account == null ? null : account.visit(a));
+            if (!fix && account == null && LoginGate.asksForLogin(base, a)) throw new Refused(LoginGate.ONE);
             if (!fix && !got.working()) {
                 throw new Refused(a + " answered " + String.join(", ", got.statuses()) + " on your current code, so there is nothing to compare. "
                         + "Check the address, the login and the data");
             }
             answers.add(got);
         }
-        if (!load) return new Side(List.of(), answers, null, s.notTraced() == null);
-        PolyglotRepoService.QuickCheckRequest warm = new PolyglotRepoService.QuickCheckRequest(q.baseUrl(), "GET", addresses.get(0), null,
-                List.of(q.levels().get(0)), WARM_UP_SECONDS);
+        opened.now(); // some code is loaded only when its page is opened
+        if (!load || answers.stream().anyMatch(AnswerCheck.Answers::asks)) return new Side(List.of(), answers, null, s.notTraced() == null);
+        PolyglotRepoService.QuickCheckRequest warm = new PolyglotRepoService.QuickCheckRequest(base, "GET", addresses.get(0), null,
+                List.of(q.levels().get(0)), WARM_UP_SECONDS).as(account);
         service.runQuickCheck(warm, null);
         InsideLook look = s.notTraced() != null ? InsideLook.off(s.notTraced()) : InsideLook.on(service.paths(), s.analysis(), s.checkBegins());
-        PolyglotRepoService.QuickCheckResult r = service.runQuickCheck(new PolyglotRepoService.QuickCheckRequest(q.baseUrl(), "GET", addresses.get(0),
-                null, q.levels(), q.secondsPerLevel()), null, look.open("GET", addresses.get(0)));
+        PolyglotRepoService.QuickCheckResult r = service.runQuickCheck(new PolyglotRepoService.QuickCheckRequest(base, "GET", addresses.get(0),
+                null, q.levels(), q.secondsPerLevel()).as(account), null, look.open("GET", addresses.get(0), null, account));
         say.accept("Proof: slowest 5% at " + r.levels().stream().map(l -> l.users() + (l.users() == 1 ? " user: " : " users: ") + Math.round(l.p95Ms()) + " ms")
                 .reduce((x, y) -> x + ", " + y).orElse("no level: nothing answered") + ".");
         return new Side(r.levels(), answers, look.dbCalls(), s.notTraced() == null);
+    }
+
+    /** Null when the account sees the page, else why not. */
+    private static String opens(TestLogin account, String address) throws LoginLostException {
+        try {
+            String why = account.open(address);
+            if (TestLogin.LOST.equals(why)) throw new LoginLostException();
+            return why;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new LoginLostException();
+        }
     }
 
     /** The tests get the start command's settings; the test command's own come on top. */

@@ -110,13 +110,13 @@ public final class AppStarter {
             if (output != null) output.accept(line);
         };
         Tracers.Setup tracing = tracing(service, analysis, req, approver, keep);
-        PolyglotRepoService.RunningApp app = service.startApp(tracing.on() ? withWords(withEnv(req, pathAfterBoot(tracing.env(), more, req.env())), tracing.words()) : req, keep);
+        PolyglotRepoService.RunningApp app = service.startApp(tracing.on() ? withWords(withEnv(req, pathAfterBoot(tracing.env(), req.env())), tracing.words()) : req, keep);
         String notTraced = Tracers.notTraced(tracing);
         RepoAnalysis said = analysis;
         if (python && !app.ready() && !req.env().containsKey(UTF8) && printed(printed).stream().anyMatch(StartFailure::notUtf8)) {
             printed(printed, true);
             req = withEnv(req, Map.of(UTF8, "1"));
-            app = service.startApp(tracing.on() ? withWords(withEnv(req, pathAfterBoot(tracing.env(), more, req.env())), tracing.words()) : req, keep);
+            app = service.startApp(tracing.on() ? withWords(withEnv(req, pathAfterBoot(tracing.env(), req.env())), tracing.words()) : req, keep);
             if (app.ready()) {
                 List<String> again = new ArrayList<>(List.of(UTF8 + "=1"));
                 again.addAll(asked.startCommand());
@@ -309,10 +309,10 @@ public final class AppStarter {
         return out;
     }
 
-    /** The tracing's own folder stays first, then what this start asked for. */
-    static Map<String, String> pathAfterBoot(Map<String, String> tracing, Map<String, String> more, Map<String, String> start) {
+    /** The tracing's own folder stays first, then what this start or its command asked for ("PYTHONPATH=src python ..."). */
+    static Map<String, String> pathAfterBoot(Map<String, String> tracing, Map<String, String> start) {
         String boot = tracing.get("PYTHONPATH");
-        if (boot == null || !more.containsKey("PYTHONPATH")) return tracing;
+        if (boot == null || !start.containsKey("PYTHONPATH")) return tracing;
         Map<String, String> out = new HashMap<>(tracing);
         out.put("PYTHONPATH", boot.split(java.util.regex.Pattern.quote(File.pathSeparator), 2)[0] + File.pathSeparator + start.get("PYTHONPATH"));
         return out;

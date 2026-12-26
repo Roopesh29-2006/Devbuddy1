@@ -5,6 +5,7 @@ app the way "flask routes" or "manage.py" does and writes one JSON file for DevB
 
   devbuddy_pages.py flask  <app or "">    <out.json> pages|rows
   devbuddy_pages.py django <manage.py>    <out.json> pages|rows
+  devbuddy_pages.py django-server <module> <out.json> pages|rows    (the module waitress or gunicorn loads)
 """
 import json
 import os
@@ -51,6 +52,13 @@ def django_setup(manage_py):
                 os.environ["DJANGO_SETTINGS_MODULE"] = m.group(1)
     import django
     django.setup()
+
+
+def django_server_setup(module):
+    import importlib
+    importlib.import_module(module)
+    import django
+    django.setup()  # does nothing when the module did it
 
 
 def django_pages():
@@ -217,7 +225,10 @@ def main():
         pages, left_out = flask_pages(app)
     else:
         app = None
-        django_setup(target)
+        if kind == "django-server":
+            django_server_setup(target)
+        else:
+            django_setup(target)
         pages, left_out = django_pages()
     result = {"pages": pages, "leftOut": left_out}
     if what == "rows":

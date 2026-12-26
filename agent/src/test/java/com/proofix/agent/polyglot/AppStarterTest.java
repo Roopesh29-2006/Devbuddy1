@@ -188,6 +188,69 @@ class AppStarterTest {
         assertEquals("", PageLister.flaskTarget(List.of("python", "-m", "flask", "run")));
     }
 
+    // --- found on django-oscar: with waitress DevBuddy knew 9 of its pages and no login ---
+
+    @Test
+    void theModuleAServerLoadsIsRead() {
+        assertEquals("shop.wsgi", PageLister.serverModule(List.of("waitress-serve", "--listen=127.0.0.1:8000", "shop.wsgi:application")));
+        assertEquals("wsgi", PageLister.serverModule(List.of("py", "-m", "waitress", "--listen", "localhost:8000", "wsgi:application")));
+        assertEquals("shop.wsgi", PageLister.serverModule(List.of("gunicorn", "-b", "127.0.0.1:8000", "-k", "gthread", "shop.wsgi", "--workers", "4")));
+        assertEquals("shop.asgi", PageLister.serverModule(List.of("uvicorn", "shop.asgi:application", "--port", "8000")));
+        assertEquals("shop.app", PageLister.serverModule(List.of("waitress-serve", "--call", "shop.app:make")));
+        assertNull(PageLister.serverModule(List.of("python", "manage.py", "runserver", "127.0.0.1:8000")));
+        assertNull(PageLister.serverModule(List.of("python", "serve.py")));
+        assertEquals("site", PageLister.serverFolder(List.of("gunicorn", "--chdir", "site", "wsgi")));
+        assertEquals("site", PageLister.serverFolder(List.of("uvicorn", "--app-dir=site", "asgi:application")));
+        assertEquals("", PageLister.serverFolder(List.of("gunicorn", "wsgi")));
+    }
+
+    /** A stand-in for the Django package: only what the page list needs. */
+    private Path djangoShop(String folder) throws Exception {
+        Path app = Files.createDirectories(dir.resolve("shop"));
+        Files.createDirectories(app.resolve("django"));
+        Files.createDirectories(app.resolve(folder));
+        Files.writeString(app.resolve("django/__init__.py"), "import os\ndef setup(): assert os.environ['DJANGO_SETTINGS_MODULE'] == 'shop_settings'\n");
+        Files.writeString(app.resolve("django/urls.py"), """
+                class P:
+                    def __init__(self, text): self.pattern, self.callback = text, lambda request: None
+                class Resolver: url_patterns = [P("orders/"), P("orders/<int:id>/")]
+                def get_resolver(): return Resolver
+                """);
+        Files.writeString(app.resolve(folder + "/wsgi.py"), "import os\nos.environ['DJANGO_SETTINGS_MODULE'] = 'shop_settings'\napplication = None\n");
+        Files.writeString(app.resolve(folder + "/manage.py"), "os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'shop_settings')\n");
+        return app;
+    }
+
+    private PageLister.Listing list(Path app, List<String> known, String... start) {
+        java.util.Map<String, String> env = new java.util.HashMap<>(System.getenv());
+        env.remove("DJANGO_SETTINGS_MODULE");
+        env.put("PYTHONPATH", app.toString());
+        return PageLister.list(List.of(start), python(), known, "django", app, env, false, dir.resolve("tools"), List.of());
+    }
+
+    @Test
+    void aServerCommandGivesTheWholePageList() throws Exception {
+        needFlask(); // any Python will do
+        Path app = djangoShop("sandbox");
+        List<String> all = List.of("GET /orders/", "GET /orders/<int:id>/");
+        List<String> manage = List.of("python", "sandbox/manage.py", "runserver");
+        for (List<String> start : List.of(manage, List.of("waitress-serve", "sandbox.wsgi:application"),
+                List.of("gunicorn", "--chdir", "sandbox", "wsgi"), List.of("python", "serve.py"))) {
+            PageLister.Listing l = list(app, manage, start.toArray(String[]::new));
+            assertNull(l.why(), start + ": " + l.why());
+            assertEquals(all, l.pages().stream().map(PolyglotEndpoint::display).toList(), start.toString());
+        }
+    }
+
+    /** Found on django-oscar: the copies of a proof ran the old code, because "PYTHONPATH=src" was lost. */
+    @Test
+    void theCommandsOwnPythonPathIsKeptWithTracingOn() {
+        String sep = java.io.File.pathSeparator;
+        java.util.Map<String, String> tracing = java.util.Map.of("PYTHONPATH", "boot" + sep + "system");
+        assertEquals("boot" + sep + "src", AppStarter.pathAfterBoot(tracing, java.util.Map.of("PYTHONPATH", "src")).get("PYTHONPATH"));
+        assertEquals("boot" + sep + "system", AppStarter.pathAfterBoot(tracing, java.util.Map.of("A", "1")).get("PYTHONPATH"));
+    }
+
     // --- a real Flask app (skipped where Flask is not installed) ---
 
     private static String python() {

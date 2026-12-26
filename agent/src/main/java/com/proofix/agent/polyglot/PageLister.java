@@ -16,6 +16,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import java.util.stream.Stream;
 
 /**
  * Asks a Flask or Django app for its own page list. A small script in DevBuddy's folder loads the app the way
@@ -42,12 +45,15 @@ final class PageLister {
     /**
      * @param start    the start command that was confirmed
      * @param python   the Python to use when the command does not name one
+     * @param known    DevBuddy's own start command for this app: it says where manage.py is when the confirmed one doesn't
      * @param fromCode the pages found in the code: file and line are taken over from them
      */
-    static Listing list(List<String> start, String python, String framework, Path appDir, Map<String, String> env,
+    static Listing list(List<String> start, String python, List<String> known, String framework, Path appDir, Map<String, String> env,
                         boolean countRows, Path toolsDir, List<PolyglotEndpoint> fromCode) {
-        String exe = SafeStart.program(start).startsWith("python") || SafeStart.program(start).equals("py") ? start.get(0) : python;
-        String target = framework.equals("django") ? managePy(start) : flaskTarget(start);
+        String exe = SafeStart.program(start).startsWith("python") || SafeStart.program(start).equals("py") ? start.get(0) : beside(start.get(0), python);
+        String module = framework.equals("django") ? serverModule(start) : null;
+        String target = framework.equals("django") ? managePy(start, known) : flaskTarget(start);
+        Path dir = appDir.resolve(module == null ? "" : serverFolder(start)).normalize();
         Path out = toolsDir.resolve("pages-" + UUID.randomUUID() + ".json");
         Path log = toolsDir.resolve("pages.log");
         try {
@@ -58,9 +64,9 @@ final class PageLister {
                 Files.copy(in, script, StandardCopyOption.REPLACE_EXISTING);
             }
             // -B: no __pycache__ in the app's folder
-            ProcessBuilder pb = new ProcessBuilder(exe, "-B", script.toString(), framework, target, out.toString(),
-                    countRows ? "rows" : "pages");
-            pb.directory(appDir.toFile());
+            ProcessBuilder pb = new ProcessBuilder(exe, "-B", script.toString(), module == null ? framework : "django-server",
+                    module == null ? target : module, out.toString(), countRows ? "rows" : "pages");
+            pb.directory(dir.toFile());
             pb.environment().clear();
             pb.environment().putAll(env);
             pb.environment().put("PYTHONDONTWRITEBYTECODE", "1");
@@ -109,8 +115,43 @@ final class PageLister {
         return new Listing(pages, json.path("leftOut").asInt(), rows, null);
     }
 
-    private static String managePy(List<String> start) {
-        return start.stream().filter(w -> w.endsWith("manage.py")).findFirst().orElse("manage.py");
+    /** The Python of the environment a program such as waitress-serve is installed in. */
+    private static String beside(String program, String python) {
+        Path folder = Path.of(program).getParent();
+        if (folder == null) return python;
+        return Stream.of("python.exe", "python").map(folder::resolve).filter(Files::isRegularFile).map(Path::toString).findFirst().orElse(python);
+    }
+
+    private static String managePy(List<String> start, List<String> known) {
+        return Stream.concat(start.stream(), known.stream()).filter(w -> w.endsWith("manage.py")).findFirst().orElse("manage.py");
+    }
+
+    private static final Pattern SERVER_APP = Pattern.compile("([A-Za-z_]\\w*(?:\\.\\w+)*):[A-Za-z_]\\w*(?:\\.\\w+)*(?:\\(.*\\))?");
+    private static final Pattern SERVER_MODULE = Pattern.compile("(?:[A-Za-z_]\\w*\\.)*\\w*[aw]sgi\\w*");
+
+    /**
+     * The module a server such as waitress or gunicorn loads ("shop.wsgi" of "waitress-serve shop.wsgi:application"); null for
+     * a manage.py command. Loading it sets the app up exactly as that server does, and starts no server.
+     */
+    static String serverModule(List<String> start) {
+        if (start.stream().anyMatch(w -> w.endsWith("manage.py"))) return null;
+        for (String w : start) {
+            Matcher m = SERVER_APP.matcher(w);
+            if (m.matches()) return m.group(1);
+        }
+        for (int i = start.size() - 1; i > 0; i--) if (!start.get(i - 1).equals("-m") && SERVER_MODULE.matcher(start.get(i)).matches()) return start.get(i);
+        return null;
+    }
+
+    /** The folder the server goes to first (gunicorn's --chdir, uvicorn's --app-dir); "" for none. */
+    static String serverFolder(List<String> start) {
+        for (int i = 0; i < start.size(); i++) {
+            for (String option : List.of("--chdir", "--app-dir")) {
+                if (start.get(i).startsWith(option + "=")) return start.get(i).substring(option.length() + 1);
+                if (start.get(i).equals(option) && i + 1 < start.size()) return start.get(i + 1);
+            }
+        }
+        return "";
     }
 
     /** The app named by "--app x", "-A x", or the file of "python x.py"; "" lets Flask look for it. */
