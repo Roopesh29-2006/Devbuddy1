@@ -246,6 +246,7 @@ def main():
                 git(repos[shop], "switch", "-q", "main")
             low = sum(r["battery"] for r in rows)
             about["Power"] = f"battery for {low} of {len(rows)} runs" if low else "mains"
+            about["Full speed"] = ", ".join(sorted({r["answer"]["fullSpeed"] for r in rows if "fullSpeed" in r["answer"]})) or "not known"
             about["Minutes"] = round((time.time() - began) / 60)
             about["Shop folders left unchanged"] = "yes" if all(r["folderUnchanged"] for r in rows) else "NO"
             (a.out / "results.json").write_text(json.dumps({"about": about, "rows": rows}, indent=1), encoding="utf-8")

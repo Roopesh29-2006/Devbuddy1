@@ -50,6 +50,16 @@ class MovedTest {
         assertNull(Moved.follow(base, "/plain").why());
     }
 
+    /** "/x/delete" to "/x/delete/" is the page the person said yes to; any other page that acts stays closed. */
+    @Test
+    void anAllowedPageMayGetItsSlashButLeadNowhereElse() {
+        to.put("/x/delete", "/x/delete/");
+        assertEquals("/x/delete/", Moved.follow(base, "/x/delete").path());
+        to.put("/x/delete", "/y/delete/");
+        assertTrue(Moved.follow(base, "/x/delete").why().contains("may change something"));
+        assertFalse(asked.contains("/y/delete/"), asked.toString());
+    }
+
     @Test
     void itStaysInTheAppAndNeverDoesAnything() {
         to.put("/out", "https://example.com/x");

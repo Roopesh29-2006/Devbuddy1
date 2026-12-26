@@ -147,6 +147,10 @@ public final class TracedCheck implements PolyglotRepoService.LevelRun {
      * trace doesn't say, or names more than one.
      */
     static PolyglotEndpoint answering(AngioPaths paths, List<PolyglotEndpoint> fit, String baseUrl, String address, Path checkBegins) {
+        return answering(paths, fit, baseUrl, address, checkBegins, null);
+    }
+
+    static PolyglotEndpoint answering(AngioPaths paths, List<PolyglotEndpoint> fit, String baseUrl, String address, Path checkBegins, TestLogin login) {
         try (HttpClient http = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1)
                 .followRedirects(HttpClient.Redirect.NEVER).proxy(HttpClient.Builder.NO_PROXY).build()) {
             LoopbackGuard.check(baseUrl);
@@ -154,8 +158,10 @@ public final class TracedCheck implements PolyglotRepoService.LevelRun {
             long from = Files.isRegularFile(live) ? Files.size(live) : 0;
             Files.writeString(checkBegins, "which page\n");
             Thread.sleep(150);
-            http.send(HttpRequest.newBuilder(URI.create(baseUrl.replaceAll("/+$", "") + address)).timeout(Duration.ofSeconds(10))
-                    .GET().build(), HttpResponse.BodyHandlers.discarding());
+            URI at = URI.create(baseUrl.replaceAll("/+$", "") + address);
+            HttpRequest.Builder q = HttpRequest.newBuilder(at).timeout(Duration.ofSeconds(10)).GET();
+            if (login != null) login.apply(q, at);
+            http.send(q.build(), HttpResponse.BodyHandlers.discarding());
             long until = System.nanoTime() + ONE_TRACE.toNanos();
             while (System.nanoTime() < until) {
                 Thread.sleep(200);

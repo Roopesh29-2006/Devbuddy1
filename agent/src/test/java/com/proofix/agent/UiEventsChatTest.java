@@ -131,7 +131,9 @@ class UiEventsChatTest {
                     if (row.get("evidence") != null) assertTrue(rendered.contains("[evidence: " + row.get("evidence") + "]"));
                 }
             }
-            assertEquals(List.of("problem", "rootCause", "evidence", "fix", "proof", "limits"), kinds);
+            assertEquals(List.of("problem", "rootCause", "evidence", "fix", "proof", "limits", "measured"), kinds);
+            assertTrue(rendered.endsWith(com.proofix.agent.app.FullSpeed.line() + "\n"), rendered);
+            assertEquals(com.proofix.agent.app.FullSpeed.status(), report.get("fullSpeed"));
             assertTrue(report.toString().contains("Not yet tested - no before/after run of a fix."), "the code-written Proof line");
             assertEquals("The report is above.", page.next("agent").get("text"));
             page.exitChat();

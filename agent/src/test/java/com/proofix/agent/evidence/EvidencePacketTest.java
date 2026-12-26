@@ -35,6 +35,7 @@ class EvidencePacketTest {
         Map<String, Object> p = EvidencePacket.fromProof(r, "POST /checkout", 500, "c1-proof-1", Instant.parse("2026-12-18T02:00:00Z"));
         assertEquals("1", p.get("schemaVersion"));
         assertEquals("proof", p.get("kind"));
+        assertEquals(com.proofix.agent.app.FullSpeed.status(), p.get("fullSpeed"), "times with and without it can't be compared");
         assertEquals(Map.of("method", "POST", "path", "/checkout"), p.get("endpoint"));
         assertEquals("BROKE SOMETHING", ((Map<?, ?>) p.get("verdict")).get("result"));
         assertEquals(List.of("lines [2] -> [4]"), ((Map<?, ?>) p.get("correctness")).get("rowCountChanged"));
@@ -53,7 +54,7 @@ class EvidencePacketTest {
         assertTrue(Files.exists(schema), "contract/evidence-packet.v1.schema.json is missing");
         Map<?, ?> s = new ObjectMapper().readValue(Files.readString(schema), Map.class);
         Map<?, ?> props = (Map<?, ?>) s.get("properties");
-        for (String k : List.of("schemaVersion", "kind", "runId", "createdAt", "endpoint", "verdict", "correctness")) {
+        for (String k : List.of("schemaVersion", "kind", "runId", "createdAt", "endpoint", "verdict", "correctness", "fullSpeed")) {
             assertTrue(props.containsKey(k), k);
         }
     }

@@ -762,6 +762,7 @@ a { color: var(--accent); }
   font-weight: 600;
   background: var(--bg);
 }
+.sweep-table .sweep-group { padding-top: 12px; color: var(--text); }
 .sweep-badge {
   display: inline-block;
   font-size: 13px;
@@ -775,4 +776,12 @@ a { color: var(--accent); }
 .sweep-badge.auth { background: var(--panel); border-color: var(--border); color: var(--text-2); }
 .sweep-badge.err { background: var(--bad-bg); border-color: var(--bad); color: var(--bad); }
 
-
+/* Log in with a test account */
+.login-box { display: flex; flex-wrap: wrap; gap: var(--s2); padding: var(--s3); border-bottom: 1px solid var(--border); }
+.login-box[hidden], .login-said[hidden] { display: none; }
+.login-box > * { align-self: center; }
+.login-ask { flex-basis: 100%; font-weight: 600; }
+.login-box .repo-input { flex: 0 1 220px; min-width: 140px; }
+.login-safe { font-size: 13px; color: var(--text-2); }
+.login-tick { flex-basis: 100%; }
+.login-said { white-space: pre-line; padding: var(--s2) var(--s3); border-bottom: 1px solid var(--border); }

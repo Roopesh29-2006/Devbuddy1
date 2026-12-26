@@ -470,7 +470,8 @@ public final class ChatSession {
             experimentLines.addAll(validator.experimentLines(page));
             proofLines.addAll(validator.proofLines(page));
         }
-        String text = com.proofix.agent.report.ReportRenderer.fallback(verdicts, experimentLines, proofLines);
+        String text = com.proofix.agent.report.ReportRenderer.fallback(verdicts, experimentLines, proofLines)
+                + com.proofix.agent.app.FullSpeed.line() + "\n";
         if (ui == null) {
             out.println();
             out.print(text);
@@ -479,7 +480,7 @@ public final class ChatSession {
         save("fallback", map("pages", new ArrayList<>(testedPages), "rendered", text));
         Map<String, Object> e = map("page", testedPages.iterator().next(), "fallback", true, "rendered", text);
         e.putAll(com.proofix.agent.report.ReportRenderer.fallbackStructure(testedPages.iterator().next(), verdicts, experimentLines,
-                proofLines).toJson());
+                proofLines).with(com.proofix.agent.app.FullSpeed.line()).toJson());
         emit("report", e);
         return true;
     }

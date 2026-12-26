@@ -47,6 +47,7 @@ public final class PolyglotRepoService implements AutoCloseable {
     static final int DEFAULT_READY_TIMEOUT_S = 180;
     private static final Duration STILL_STARTING_EVERY = Duration.ofSeconds(30);
     /** An app may open a second port first; it gets this long to answer at the address it was asked for. */
+    private static final Duration NOTE_EVERY = Duration.ofSeconds(3);
     private static final Duration OTHER_PORT_AFTER = Duration.ofSeconds(8);
 
     public record RepoHandle(
@@ -125,7 +126,18 @@ public final class PolyglotRepoService implements AutoCloseable {
             String path,
             String body,
             List<Integer> levels,
-            int secondsPerLevel) {
+            int secondsPerLevel,
+            TestLogin login) {
+
+        /** Nobody is logged in. */
+        public QuickCheckRequest(String baseUrl, String method, String path, String body, List<Integer> levels, int secondsPerLevel) {
+            this(baseUrl, method, path, body, levels, secondsPerLevel, null);
+        }
+
+        /** The same check by a test account that opened the page before (see {@link TestLogin#open}). */
+        public QuickCheckRequest as(TestLogin account) {
+            return new QuickCheckRequest(baseUrl, method, path, body, levels, secondsPerLevel, account);
+        }
 
         public QuickCheckRequest {
             baseUrl = baseUrl == null ? "" : baseUrl.trim();
@@ -225,6 +237,13 @@ public final class PolyglotRepoService implements AutoCloseable {
     private Process managedProcess;
     private RunningApp currentApp;
     private final Thread shutdownHook;
+    private String managedId;
+    private volatile AppLog appLog;
+    private volatile Thread appLogThread;
+
+    private Path notes() {
+        return workspaceRoot.resolve("running");
+    }
 
     public PolyglotRepoService() {
         this(defaultWorkspaceRoot(), defaultPaths());
@@ -296,6 +315,10 @@ public final class PolyglotRepoService implements AutoCloseable {
                     "No start command detected. Provide a start command or attach to an already-running URL.", elapsedMs(t0));
         }
 
+        int left = OwnApps.stopLeftovers(notes());
+        if (left > 0 && logListener != null) {
+            logListener.accept("DevBuddy: stopped " + (left == 1 ? "an app" : left + " apps") + " that an earlier DevBuddy had started and left running.");
+        }
         if (ReadyCheck.portBusy(baseUrl)) {
             return new RunningApp(id, baseUrl, healthPath, false, -1, null, cmdDisplay, false,
                     "Port for " + baseUrl + " is already in use. Attach to the running URL or stop the existing process.", elapsedMs(t0));
@@ -320,7 +343,10 @@ public final class PolyglotRepoService implements AutoCloseable {
                 pb.environment().putAll(env);
                 pb.redirectErrorStream(true);
                 proc = pb.start();
+                com.proofix.agent.app.FullSpeed.keep(proc);
                 managedProcess = proc;
+                managedId = id;
+                OwnApps.note(notes(), id, proc.toHandle());
             } catch (IOException | RuntimeException e) {
                 return new RunningApp(id, baseUrl, healthPath, true, -1, null, cmdDisplay, false,
                         "Failed to launch start command: " + e.getMessage(), elapsedMs(t0));
@@ -333,7 +359,9 @@ public final class PolyglotRepoService implements AutoCloseable {
             if (saidPort.get() < 0) saidPort.set(StartFailure.saysPort(line));
             if (logListener != null) logListener.accept(line);
         }));
+        appLogThread = logs;
         long otherPortSince = 0;
+        long nextNote = System.nanoTime() + NOTE_EVERY.toNanos();
 
         String readyUrl = baseUrl + healthPath;
         long deadline = System.nanoTime() + Duration.ofSeconds(request.readyTimeoutSeconds()).toNanos();
@@ -344,6 +372,10 @@ public final class PolyglotRepoService implements AutoCloseable {
                 logListener.accept("DevBuddy: still starting after " + Math.round(elapsedMs(t0) / 1000.0) + " s; it waits up to "
                         + request.readyTimeoutSeconds() + " s.");
             }
+            if (System.nanoTime() >= nextNote) {
+                nextNote = System.nanoTime() + NOTE_EVERY.toNanos();
+                OwnApps.note(notes(), id, proc.toHandle());
+            }
             if (!proc.isAlive()) {
                 awaitLog(logs);
                 RunningApp failed = new RunningApp(id, baseUrl, healthPath, true, proc.pid(), logFile, cmdDisplay, false,
@@ -352,6 +384,13 @@ public final class PolyglotRepoService implements AutoCloseable {
                 return failed;
             }
             if (ReadyCheck.answers(readyUrl) || ReadyCheck.answers(baseUrl + "/")) {
+                String stranger = proc.isAlive() ? OwnApps.stranger(URI.create(baseUrl).getPort(), proc.toHandle()) : null;
+                if (stranger != null) {
+                    stopApp();
+                    return new RunningApp(id, baseUrl, healthPath, true, -1, null, cmdDisplay, false, "Another program answers at " + baseUrl + ": " + stranger
+                            + ". It isn't the app DevBuddy just started, so nothing was tested. Stop that program, or use another port, and start again.", elapsedMs(t0));
+                }
+                OwnApps.note(notes(), id, proc.toHandle());
                 RunningApp ok = new RunningApp(id, baseUrl, healthPath, true, proc.pid(), logFile, cmdDisplay, true,
                         "App is running and responding at " + baseUrl, elapsedMs(t0));
                 synchronized (appLock) {
@@ -437,8 +476,10 @@ public final class PolyglotRepoService implements AutoCloseable {
     /** Stops the currently managed app process tree if one is running. */
     public boolean stopApp() {
         Process toStop;
+        String id;
         synchronized (appLock) {
             toStop = managedProcess;
+            id = managedId;
             managedProcess = null;
             if (currentApp != null && currentApp.managed()) {
                 currentApp = null;
@@ -446,13 +487,20 @@ public final class PolyglotRepoService implements AutoCloseable {
         }
         if (toStop == null) return true;
         try {
-            toStop.descendants().forEach(ProcessHandle::destroy);
+            java.util.Set<ProcessHandle> started = new java.util.LinkedHashSet<>(toStop.descendants().toList());
+            started.forEach(ProcessHandle::destroy);
+            toStop.descendants().forEach(p -> { // started meanwhile
+                started.add(p);
+                p.destroy();
+            });
             toStop.destroy();
             if (!toStop.waitFor(3, TimeUnit.SECONDS)) {
                 toStop.descendants().forEach(ProcessHandle::destroyForcibly);
                 toStop.destroyForcibly();
                 toStop.waitFor(2, TimeUnit.SECONDS);
             }
+            started.stream().filter(ProcessHandle::isAlive).forEach(ProcessHandle::destroyForcibly);
+            if (!toStop.isAlive()) OwnApps.forget(notes(), id);
             return !toStop.isAlive();
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
@@ -474,6 +522,10 @@ public final class PolyglotRepoService implements AutoCloseable {
 
     /** Runs a single HTTP health probe against any loopback app. */
     public HealthCheckResult runHealthCheck(String rawBaseUrl, String rawPath) {
+        return runHealthCheck(rawBaseUrl, rawPath, null);
+    }
+
+    private HealthCheckResult runHealthCheck(String rawBaseUrl, String rawPath, TestLogin login) {
         String baseUrl = normalizeBaseUrl(rawBaseUrl);
         String path = sanitizePathParams(rawPath);
         String fullUrl = baseUrl + path;
@@ -489,11 +541,11 @@ public final class PolyglotRepoService implements AutoCloseable {
                 .followRedirects(HttpClient.Redirect.NEVER)
                 .proxy(HttpClient.Builder.NO_PROXY)
                 .build()) {
-            HttpRequest req = HttpRequest.newBuilder(URI.create(fullUrl))
+            HttpRequest.Builder req = HttpRequest.newBuilder(URI.create(fullUrl))
                     .timeout(HEALTH_TIMEOUT)
-                    .GET()
-                    .build();
-            HttpResponse<Void> resp = client.send(req, HttpResponse.BodyHandlers.discarding());
+                    .GET();
+            if (login != null) login.apply(req, URI.create(fullUrl));
+            HttpResponse<Void> resp = client.send(req.build(), HttpResponse.BodyHandlers.discarding());
             double ms = (System.nanoTime() - t0) / 1e6;
             int code = resp.statusCode();
             return new HealthCheckResult(fullUrl, code >= 200 && code < 400, code, round2(ms), null);
@@ -522,7 +574,7 @@ public final class PolyglotRepoService implements AutoCloseable {
         LoopbackGuard.check(baseUrl);
         StepUp.checkLevels(request.levels());
 
-        HealthCheckResult health = runHealthCheck(baseUrl, effectivePath);
+        HealthCheckResult health = runHealthCheck(baseUrl, effectivePath, request.login());
         if (health.statusCode() == 0 && !health.ok()) {
             return new QuickCheckResult(
                     baseUrl, request.method(), effectivePath, health, List.of(),
@@ -552,7 +604,8 @@ public final class PolyglotRepoService implements AutoCloseable {
                     levelIdx + 1, totalLevels, users, 0, 0, 0, 0, 0, 0, 0, 0, 0, "running"));
 
             LoadGenerator.Spec spec = new LoadGenerator.Spec(
-                    baseUrl, request.method(), effectivePath, bodyBytes, users, perLevel, Duration.ZERO);
+                    baseUrl, request.method(), effectivePath, bodyBytes, users, perLevel, Duration.ZERO,
+                    request.login() == null ? null : request.login().visitor(effectivePath));
             LoadGenerator.Result res = levelRun.run(spec, snap -> {
                 double sec = Math.max(0.1, snap.elapsedMillis() / 1000.0);
                 emitProgress(progressListener, new QuickCheckProgress(
@@ -561,6 +614,7 @@ public final class PolyglotRepoService implements AutoCloseable {
                         round2(snap.avgMs()), round2(snap.p50Ms()), round2(snap.p95Ms()), round2(snap.p99Ms()), round2(snap.requests() / sec), "running"));
             });
 
+            if (request.login() != null) request.login().check();
             StepUp.Level level = new StepUp.Level(users, res, levelRun.trace());
             rawLevels.add(level);
 
@@ -595,6 +649,8 @@ public final class PolyglotRepoService implements AutoCloseable {
         StepUp.EarlyStop es = StepUp.earlyStop(rawLevels, request.levels());
         String summaryText = StepUp.text(effectivePath, perLevel, rawLevels, bp, es);
         if (levelRun.notCounted() != null) summaryText = summaryText.replace("(no traces were recorded)", "(" + levelRun.notCounted() + ")");
+
+        if (request.login() != null) summaryText += "\n" + TestLogin.SHARED;
 
         long totalReqs = summaries.stream().mapToLong(LevelSummary::requests).sum();
         long totalErrs = summaries.stream().mapToLong(LevelSummary::errors).sum();
@@ -645,15 +701,39 @@ public final class PolyglotRepoService implements AutoCloseable {
         }
     }
 
-    private static void streamProcessLogs(Process proc, Path logFile, Consumer<String> listener) {
+    /**
+     * From now on {@code by} cleans every line of the started app before it is saved or shown; the lines wait until
+     * {@link #goLog}. {@code atEnd} runs after the app's last line. False when no started app is writing a log.
+     */
+    public boolean cleanLog(java.util.function.UnaryOperator<String> by, Runnable atEnd) {
+        AppLog log = appLog;
+        if (log == null || !log.clean(by, atEnd)) return false;
+        log.hold();
+        return true;
+    }
+
+    public void goLog() {
+        AppLog log = appLog;
+        if (log != null) log.go();
+    }
+
+    /** After a stop: until the app's last lines are written. */
+    public void awaitLogEnd() {
+        Thread t = appLogThread;
+        if (t != null) awaitLog(t);
+    }
+
+    private void streamProcessLogs(Process proc, Path logFile, Consumer<String> listener) {
         try (BufferedReader reader = new BufferedReader(new InputStreamReader(proc.getInputStream(), StandardCharsets.UTF_8));
              BufferedWriter writer = Files.newBufferedWriter(logFile, StandardCharsets.UTF_8,
                      StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING)) {
-            String line;
-            while ((line = reader.readLine()) != null) {
-                writer.write(line);
-                writer.newLine();
-                if (!reader.ready()) writer.flush(); // not after every line: an app that prints a lot would wait for the disk
+            AppLog log = new AppLog(line -> {
+                try {
+                    writer.write(line);
+                    writer.newLine();
+                } catch (IOException e) {
+                    throw new java.io.UncheckedIOException(e);
+                }
                 if (listener != null) {
                     try {
                         listener.accept(line);
@@ -661,8 +741,24 @@ public final class PolyglotRepoService implements AutoCloseable {
                         // listener must not disrupt logging
                     }
                 }
+            }, () -> {
+                try {
+                    writer.flush();
+                } catch (IOException e) {
+                    throw new java.io.UncheckedIOException(e);
+                }
+            });
+            appLog = log;
+            try {
+                String line;
+                while ((line = reader.readLine()) != null) {
+                    log.line(line);
+                    if (!reader.ready()) writer.flush(); // not after every line: an app that prints a lot would wait for the disk
+                }
+            } finally {
+                log.end();
             }
-        } catch (IOException ignored) {
+        } catch (IOException | java.io.UncheckedIOException ignored) {
             // stream closed on process exit
         }
     }

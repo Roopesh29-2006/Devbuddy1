@@ -24,7 +24,17 @@ public final class Moved {
         static final To NOWHERE = new To(null, null);
     }
 
+    /** The same page with or without the "/" at its end. */
+    static boolean samePage(String a, String b) {
+        return a.replaceAll("/+$", "").equals(b.replaceAll("/+$", ""));
+    }
+
     public static To follow(String baseUrl, String path) {
+        return follow(baseUrl, path, null);
+    }
+
+    /** {@code login}: the test account that opens the page; null: nobody. */
+    public static To follow(String baseUrl, String path, TestLogin login) {
         String first = PolyglotRepoService.sanitizePathParams(path);
         String at = first;
         try (HttpClient http = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).connectTimeout(Duration.ofSeconds(3))
@@ -33,7 +43,10 @@ public final class Moved {
             URI root = URI.create(baseUrl.replaceAll("/+$", "") + "/");
             for (int hop = 0; hop <= HOPS; hop++) {
                 URI here = root.resolve(at);
-                HttpResponse<Void> r = http.send(HttpRequest.newBuilder(here).timeout(Duration.ofSeconds(10)).GET().build(), HttpResponse.BodyHandlers.discarding());
+                HttpRequest.Builder q = HttpRequest.newBuilder(here).timeout(Duration.ofSeconds(10)).GET();
+                if (login != null) login.apply(q, here);
+                HttpResponse<Void> r = http.send(q.build(), HttpResponse.BodyHandlers.discarding());
+                if (login != null) login.learn(here, r.headers());
                 String location = r.headers().firstValue("Location").orElse(null);
                 if (r.statusCode() < 300 || r.statusCode() >= 400 || location == null) return at.equals(first) ? To.NOWHERE : new To(at, null);
                 if (LoginGate.asksForLogin(r.statusCode(), location)) return new To(null, LoginGate.ONE);
@@ -41,7 +54,7 @@ public final class Moved {
                 String host = next.getHost() == null ? "" : next.getHost();
                 if (!sameApp(root, next)) return new To(null, "This page only sends visitors to another address (" + host + "), so there is nothing to test here.");
                 String to = next.getRawPath() == null || next.getRawPath().isEmpty() ? "/" : next.getRawPath();
-                if (RealAddresses.acts(to)) return new To(null, "This page sends visitors to " + to + ", which may change something, so DevBuddy doesn't go there.");
+                if (RealAddresses.acts(to) && !samePage(to, first)) return new To(null, "This page sends visitors to " + to + ", which may change something, so DevBuddy doesn't go there.");
                 if (to.equals(at)) return To.NOWHERE; // only the query differs: the address as it is
                 at = to;
             }

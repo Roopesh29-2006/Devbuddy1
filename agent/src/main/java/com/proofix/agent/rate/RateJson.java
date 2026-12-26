@@ -81,6 +81,7 @@ public final class RateJson {
         List<Map<String, Object>> skipped = new ArrayList<>();
         for (PagePlan.Skipped s : r.inputs().plan().skipped()) skipped.add(Map.of("page", s.page(), "why", s.reason()));
         out.put("pagesSkipped", skipped);
+        out.put(com.proofix.agent.app.FullSpeed.FIELD, com.proofix.agent.app.FullSpeed.status());
         out.put("auth", r.inputs().auth().describe());
         out.put("mode", r.inputs().config().target().mode().name().toLowerCase(java.util.Locale.ROOT));
         return out;

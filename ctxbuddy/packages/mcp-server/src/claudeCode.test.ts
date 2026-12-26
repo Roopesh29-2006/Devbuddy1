@@ -11,6 +11,7 @@ import { loadPrices, requestCost } from "./prices.js";
 import { claudeLogDir, formatReport, formatWindows, readReport, readWindows } from "./report.js";
 import { isWrappable } from "./runCommand.js";
 import { runSetup } from "./setup.js";
+import { removeWhenCounted } from "./testFolder.js";
 import { wrapCommand } from "./wrapScript.js";
 
 let tmp: string;
@@ -20,7 +21,7 @@ before(async () => {
   tmp = await fs.mkdtemp(path.join(os.tmpdir(), "ctx-claude-"));
   process.env.CTX_COMPILE_HOME = path.join(tmp, "home");
 });
-after(() => fs.rm(tmp, { recursive: true, force: true }));
+after(() => removeWhenCounted(tmp));
 
 async function folder(name: string, files: Record<string, string> = {}): Promise<string> {
   const dir = path.join(tmp, name);
@@ -124,11 +125,15 @@ test("PostToolUse shortens stdout only, keeps the full text on disk, and records
   assert.equal(await after("cat a.txt", stdout), undefined);
 });
 
-test("the prompt hint is silent in an empty project and names code once indexed", async () => {
-  const empty = await folder("empty");
+test("the prompt hint is silent until the project is indexed, then names code", async () => {
+  const fresh = await folder("fresh", { "a.js": "function a() {}\n" });
   const ask = (cwd: string, prompt = "why is the orders endpoint so slow") =>
     handleHook({ hook_event_name: "UserPromptSubmit", prompt, cwd });
-  assert.equal(await ask(empty), null);
+  assert.equal(await ask(fresh), null);
+  // That prompt started the first index in the background. Wait for it: it works in this test's folder.
+  const { hasDiskIndex } = await import("@ctx-compile/compiler");
+  for (let i = 0; i < 1200 && !(await hasDiskIndex(fresh)); i++) await new Promise((r) => setTimeout(r, 25));
+  assert.ok(await hasDiskIndex(fresh), "the background index was never saved");
 
   const shop = await folder("shop", {
     "server.js": 'app.get("/api/orders", async (req, res) => {\n  res.json(await listOrders());\n});\n',

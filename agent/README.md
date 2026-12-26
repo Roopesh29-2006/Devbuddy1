@@ -41,6 +41,13 @@ to stderr. Every message is passed through `Redact`, so the key and absolute pat
   are unavailable. `--app-ready-path` (default `/`), `--app-ready-log "<text>"` and
   `--app-ready-timeout-s` (5-600, default 120) say when the app counts as ready.
 
+**Full speed on Windows.** Windows runs programs without a window in an energy saving mode, which can
+make a tested app several times slower. DevBuddy asks Windows not to do that to itself and to the
+programs it starts (builds, tests, apps). Set `DEVBUDDY_FULL_SPEED=off` before starting DevBuddy to
+turn it off; it is on by default. Every report says which it was, and saved results have a `fullSpeed`
+field: `on`, `off`, `refused` (Windows said no) or `not Windows`. An app you started yourself is never
+touched. Compare only times measured with the same setting; results without the field are older.
+
 ## Fresh tests only (2B-2b-2)
 
 Every chat runs its own step-up of a page before any verdict or report about that page. Runs from

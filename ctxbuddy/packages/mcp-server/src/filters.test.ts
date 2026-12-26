@@ -12,11 +12,12 @@ import { handleHook } from "./hookLogic.js";
 import { readReport } from "./report.js";
 import { isWrappable } from "./runCommand.js";
 import { runSetup } from "./setup.js";
+import { removeWhenCounted } from "./testFolder.js";
 import { wrapCommand } from "./wrapScript.js";
 
 const dist = path.dirname(fileURLToPath(import.meta.url));
 const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "ctx-filters-"));
-after(() => fs.rm(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }));
+after(() => removeWhenCounted(tmp));
 
 /** A repository with the given filter files, and a home folder of its own. */
 async function setUp(name: string, files: { project?: string; user?: string }) {

@@ -42,7 +42,7 @@ public final class RealAddresses {
     private static final int TRIES = 3;
 
     /** Words in an address that say opening it may change something. */
-    private static final Set<String> ACTS = Set.of("logout", "signout", "logoff", "delete", "remove", "destroy", "purge", "clear", "empty", "reset",
+    private static final Set<String> ACTS = Set.of("logout", "signout", "logoff", "signoff", "delete", "remove", "destroy", "purge", "clear", "empty", "reset",
             "cancel", "confirm", "activate", "activation", "deactivate", "enable", "disable", "toggle", "accept", "reject", "approve", "decline",
             "withdraw", "discard", "send", "resend", "subscribe", "unsubscribe", "publish", "unpublish", "release", "lock", "unlock", "join", "leave",
             "start", "stop", "restart", "run", "sync", "import", "refresh", "vote", "like", "star", "unstar", "follow", "unfollow", "buy", "pay",
@@ -85,18 +85,45 @@ public final class RealAddresses {
         return VARIABLE.matcher(page).find();
     }
 
-    static boolean acts(String address) {
+    /** "log-out" and "sign_out": two words that do something only together. */
+    private static final Pattern OUT = Pattern.compile("(?<![a-z])(?:log|sign)[^a-z]+(?:out|off)(?![a-z])");
+
+    /** What a person reads about a page that DevBuddy never opens. */
+    public static final String MAY_CHANGE = "Skipped: opening it may change something";
+
+    /** Whether a page of the page list says it does something; the names of its variable parts say nothing. */
+    public static boolean pageActs(String page) {
+        return acts(VARIABLE.matcher(page).replaceAll("1"));
+    }
+
+    private static final Set<String> LEAVES = Set.of("logout", "signout", "logoff", "signoff");
+
+    /** Whether a page ends the login: never opened, not even on purpose. */
+    public static boolean logsOut(String page) {
+        String a = VARIABLE.matcher(page).replaceAll("1").split("[?#]", 2)[0].toLowerCase(Locale.ROOT);
+        if (OUT.matcher(a).find()) return true;
+        for (String word : a.split("[^a-z]+")) if (LEAVES.contains(word)) return true;
+        return false;
+    }
+
+    public static boolean acts(String address) {
+        if (OUT.matcher(address.toLowerCase(Locale.ROOT)).find()) return true;
         for (String word : address.toLowerCase(Locale.ROOT).split("[^a-z]+")) if (ACTS.contains(word) || word.startsWith("check")) return true;
         return false;
     }
 
     public static RealAddresses find(String baseUrl, List<PolyglotEndpoint> pages) throws AngioException {
+        return find(baseUrl, pages, null);
+    }
+
+    /** {@code login}: the test account that opens the pages; null: nobody. */
+    public static RealAddresses find(String baseUrl, List<PolyglotEndpoint> pages, TestLogin login) throws AngioException {
         LoopbackGuard.check(baseUrl);
         List<PolyglotEndpoint> reading = pages.stream().filter(p -> p.method().equalsIgnoreCase("GET")).toList();
         Set<String> open = new HashSet<>();
         for (PolyglotEndpoint p : reading) if (needsOne(p.path())) open.add(p.path());
         if (open.isEmpty()) return NONE;
-        Search s = new Search(baseUrl.replaceAll("/+$", ""), reading);
+        Search s = new Search(baseUrl.replaceAll("/+$", ""), reading, login);
         s.run();
         Map<String, String> out = new LinkedHashMap<>();
         for (String page : open) {
@@ -120,7 +147,10 @@ public final class RealAddresses {
         /** A variable part's name and a real value: "event" and "democon". */
         private final Map<String, String> names = new HashMap<>();
 
-        Search(String base, List<PolyglotEndpoint> pages) {
+        private final TestLogin login;
+
+        Search(String base, List<PolyglotEndpoint> pages, TestLogin login) {
+            this.login = login;
             this.base = base;
             this.root = URI.create(base + "/");
             this.pages = pages;
@@ -157,8 +187,11 @@ public final class RealAddresses {
             byte[] body;
             String type;
             try {
-                HttpResponse<InputStream> r = http.send(HttpRequest.newBuilder(URI.create(base + address)).timeout(ONE_PAGE).GET().build(),
-                        HttpResponse.BodyHandlers.ofInputStream());
+                URI to = URI.create(base + address);
+                HttpRequest.Builder q = HttpRequest.newBuilder(to).timeout(ONE_PAGE).GET();
+                if (login != null) login.apply(q, to);
+                HttpResponse<InputStream> r = http.send(q.build(), HttpResponse.BodyHandlers.ofInputStream());
+                if (login != null) login.learn(to, r.headers());
                 try (InputStream in = r.body()) {
                     int code = r.statusCode();
                     if (code >= 300 && code < 400) {

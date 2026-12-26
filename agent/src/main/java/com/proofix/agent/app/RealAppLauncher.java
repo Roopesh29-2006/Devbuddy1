@@ -28,6 +28,7 @@ public final class RealAppLauncher implements AppProcess.Launcher {
         b.redirectErrorStream(true);
         b.redirectOutput(ProcessBuilder.Redirect.appendTo(log.toFile()));
         Process p = b.start();
+        FullSpeed.keep(p);
         p.getOutputStream().close();
         return new Child(p);
     }

@@ -122,6 +122,13 @@ public final class ReportRenderer {
             sections = List.copyOf(sections);
         }
 
+        /** With one more line at the end: how the times were measured. */
+        public Structured with(String line) {
+            List<Section> all = new java.util.ArrayList<>(sections);
+            all.add(new Section("measured", null, List.of(new Row("", line, null, "note"))));
+            return new Structured(heading, page, verdictLine, unverified, all);
+        }
+
         public java.util.Map<String, Object> toJson() {
             java.util.Map<String, Object> m = new java.util.LinkedHashMap<>();
             m.put("heading", heading);

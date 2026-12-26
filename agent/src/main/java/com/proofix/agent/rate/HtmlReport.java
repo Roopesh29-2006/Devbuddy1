@@ -214,6 +214,7 @@ public final class HtmlReport {
         kv(h, "Test duration", o.took().toSeconds() + " s (" + o.levels().size() + " levels of " + r.plan().perLevel().toSeconds()
                 + " s, plus a " + r.plan().warmup().toSeconds() + " s warm-up not counted)");
         kv(h, "Added to the app's start", safety.flagsAdded().isEmpty() ? "nothing" : esc(String.join("; ", safety.flagsAdded())));
+        kv(h, "Speed", esc(com.proofix.agent.app.FullSpeed.line()));
         kv(h, "Login", esc(safety.auth()) + " (values from environment variables; never written here)");
         kv(h, "Pages that change data", safety.writePages().isEmpty() ? "none (GET only)" : esc(String.join(", ", safety.writePages()))
                 + " &mdash; run only against a test database");

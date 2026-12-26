@@ -335,6 +335,7 @@ public final class TestCommand {
                         + ": " + r.outcome().headroom().text() + ".");
             }
             sout.println(cov.bottleneck().advice());
+            sout.println(com.proofix.agent.app.FullSpeed.line());
             sout.println("Report: " + env.cwd().relativize(htmlFile.toAbsolutePath()).toString().replace('\\', '/'));
             return OK;
         } catch (IOException e) {

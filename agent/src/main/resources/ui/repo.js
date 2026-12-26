@@ -9,6 +9,7 @@ const DBRepo = (() => {
   let currentAnalysis = null;
   let currentApp = null;
   let sweepRows = new Map();
+  let loggedIn = false;
 
   function setStatus(text, tone) {
     const s = $("repo-status");
@@ -26,7 +27,8 @@ const DBRepo = (() => {
       if (n) n.disabled = dis;
     }
     const stopBtn = $("repo-stop-btn");
-    if (stopBtn) stopBtn.disabled = ended || busy || !currentApp || !currentApp.managed;
+    if (stopBtn) stopBtn.disabled = ended || (busy && !loggedIn) || !currentApp || (!currentApp.managed && !loggedIn);
+    setLogin();
   }
 
   function applyAnalysis(analysis) {
@@ -199,14 +201,60 @@ const DBRepo = (() => {
     }
   }
 
+  /** The login button works only with the box ticked. */
+  function setLogin() {
+    const send = $("login-send");
+    if (send) send.disabled = DB.isEnded() || busy || !$("login-test-account").checked;
+  }
+
+  function closeLogin() {
+    const form = $("login-form");
+    if (!form) return;
+    form.hidden = true;
+    form.reset();
+    setLogin();
+  }
+
+  function sayLogin(text) {
+    const said = $("login-said");
+    if (!said) return;
+    said.textContent = text || "";
+    said.hidden = !text;
+  }
+
+  async function logIn() {
+    const box = $("login-password");
+    const body = { user: $("login-user").value, password: box.value, testAccount: $("login-test-account").checked };
+    box.value = "";
+    if (busy || DB.isEnded() || !body.testAccount) return;
+    busy = true;
+    setControls();
+    sayLogin("Logging in...");
+    try {
+      const sent = DB.post("/repo/login", body);
+      body.password = "";
+      const r = await sent;
+      if (r.status === 202) return; // login_done says how it went
+      sayLogin((r.json && r.json.why) || "Could not log in.");
+    } catch (err) {
+      sayLogin("The login request failed.");
+    }
+    busy = false;
+    setControls();
+  }
+
   async function stopApp() {
-    if (busy || DB.isEnded()) return;
+    if ((busy && !loggedIn) || DB.isEnded()) return;
     busy = true;
     setControls();
     try {
       const r = await DB.post("/repo/stop", {});
       if (r.json && r.json.why) {
         setStatus(r.json.why, "bad");
+        return;
+      }
+      if (r.json && r.json.forgot) {
+        setStatus("DevBuddy forgot the test account. Your app still runs.", "");
         return;
       }
       applyApp(null);
@@ -295,7 +343,20 @@ const DBRepo = (() => {
     table.appendChild(thead);
 
     const tbody = document.createElement("tbody");
+    const many = {};
+    for (const r of rows) if (r.group) many[r.group] = (many[r.group] || 0) + 1;
+    let group = "";
     for (const r of rows) {
+      if (r.group && r.group !== group) {
+        group = r.group;
+        const line = document.createElement("tr");
+        const th = document.createElement("th");
+        th.colSpan = 6;
+        th.className = "sweep-group";
+        th.textContent = group + " (" + many[group] + ")";
+        line.appendChild(th);
+        tbody.appendChild(line);
+      }
       const tr = document.createElement("tr");
       const tdEp = document.createElement("td");
       tdEp.className = "mono";
@@ -308,7 +369,8 @@ const DBRepo = (() => {
       badge.textContent = r.status || "ERROR";
       if (r.note) badge.title = r.note;
       tdSt.appendChild(badge);
-      if (r.status === "SKIPPED") tdSt.appendChild(document.createTextNode(" would change data"));
+      if (r.mayChange) tdSt.appendChild(document.createTextNode(" " + r.note));
+      else if (r.status === "SKIPPED") tdSt.appendChild(document.createTextNode(" would change data"));
       tr.appendChild(tdSt);
 
       const tdHttp = document.createElement("td");
@@ -388,15 +450,20 @@ const DBRepo = (() => {
 
   DB.on("repo_app", e => {
     applyApp(e.app || null);
+    if (!e.app) closeLogin();
   });
 
   DB.on("quick_check_done", e => {
     busy = false;
     setControls();
     if (e.error) {
-      setStatus("Quick Check failed: " + e.error, "bad");
+      setStatus("lost" in e ? e.error : "Quick Check failed: " + e.error, "bad");
     } else {
       const verdict = e.verdict || "complete";
+      if (e.sustain) {
+        setStatus(verdict, verdict.startsWith("CAN SUSTAIN") ? "good" : verdict.startsWith("CAN'T") ? "bad" : "");
+        return;
+      }
       const tone = verdict === "HEALTHY" ? "good" : verdict.startsWith("FAST ENOUGH") ? "" : "bad";
       setStatus("Quick Check done: " + verdict + " (peak " + Math.round(e.peakRps || 0) + " req/s)", tone);
     }
@@ -407,6 +474,8 @@ const DBRepo = (() => {
     const panel = $("sweep-panel");
     if (panel) panel.hidden = false;
     const note = $("sweep-note");
+    closeLogin();
+    sayLogin("");
     if (note) note.textContent = "Probing 0 / " + (e.total || 0) + " endpoints...";
     renderSweepTable([]);
   });
@@ -415,7 +484,7 @@ const DBRepo = (() => {
     if (e.row && e.row.endpoint) sweepRows.set(e.row.endpoint, e.row);
     const note = $("sweep-note");
     if (note) {
-      const verb = e.phase === "loading" ? "Load-testing top GETs" : "Probing";
+      const verb = e.phase === "login" ? "Looking again with the test account" : e.phase === "loading" ? "Load-testing top GETs" : "Probing";
       note.textContent = verb + ": " + (e.done || 0) + " / " + (e.total || 0);
     }
     renderSweepTable(Array.from(sweepRows.values()));
@@ -430,9 +499,39 @@ const DBRepo = (() => {
     const schemaPart = (e.schemaRequired || 0) > 0 ? ", " + e.schemaRequired + " SCHEMA" : "";
     const summary = "Done: " + (e.passed || 0) + " PASS, " + (e.degraded || 0) + " DEGRADED"
       + schemaPart + ", " + (e.authRequired || 0) + " AUTH, " + (e.skipped || 0) + " SKIPPED (would change data), "
+      + ((e.mayChange || 0) > 0 ? e.mayChange + " skipped (opening it may change something), " : "")
       + ((e.noAddress || 0) > 0 ? e.noAddress + " not tested (no real address found), " : "") + (e.errors || 0) + " ERROR";
-    if (note) note.textContent = (e.loginNote ? e.loginNote + " " : "") + summary;
-    setStatus(e.loginNote || "All Endpoints Sweep -> " + summary, (e.errors || 0) > 0 || (e.degraded || 0) > 0 ? "bad" : "good");
+    if (note) note.textContent = summary;
+    setStatus("All Endpoints Sweep -> " + summary + (e.loginNote ? ". " + e.loginNote : ""), (e.errors || 0) > 0 || (e.degraded || 0) > 0 ? "bad" : "good");
+    if (e.canLogIn && $("login-form")) {
+      $("login-ask").textContent = e.loginNote;
+      $("login-form").hidden = false;
+      setLogin();
+    } else {
+      sayLogin(loggedIn ? "" : e.loginNote);
+    }
+  });
+
+  DB.on("login_state", e => {
+    if (loggedIn && !e.loggedIn) {
+      closeLogin();
+      sayLogin("DevBuddy forgot the test account.");
+    }
+    loggedIn = !!e.loggedIn; // after a wrong password the box stays, for another try by the person
+    setControls();
+  });
+
+  DB.on("login_done", e => {
+    busy = false;
+    sayLogin(e.text);
+    if (e.ok) {
+      closeLogin();
+      renderSweepTable(e.rows || []);
+      const note = $("sweep-note");
+      if (note) note.textContent = e.opened + (e.opened === 1 ? " page works" : " pages work") + " with this account, " + e.more + " more than before";
+    }
+    setStatus(e.text, e.ok ? "good" : "bad");
+    setControls();
   });
 
   DB.on("config", e => {
@@ -473,6 +572,12 @@ const DBRepo = (() => {
     if (checkBtn) checkBtn.addEventListener("click", () => runQuickCheck());
     const checkAllBtn = $("repo-check-all-btn");
     if (checkAllBtn) checkAllBtn.addEventListener("click", () => runCheckAll());
+    const loginForm = $("login-form");
+    if (loginForm) {
+      loginForm.addEventListener("submit", ev => { ev.preventDefault(); logIn(); });
+      $("login-test-account").addEventListener("change", () => setLogin());
+      $("login-skip").addEventListener("click", () => closeLogin());
+    }
     const epSel = $("repo-endpoint");
     if (epSel) epSel.addEventListener("change", () => syncHeaderAndPrompt());
     const urlIn = $("repo-base-url");

@@ -186,6 +186,26 @@ export function diagnoseArgs(jar: string, input: DiagnoseInput, reportDir: strin
   return ["-jar", jar, "test", "--config", cfg, "--report-dir", reportDir];
 }
 
+export interface SustainInput {
+  repoPath: string;
+  configPath: string;
+  page: string;
+  users: number;
+  targetP95Ms?: number;
+}
+
+/** DevBuddy starts the app itself, warms it up and sends what `users` people would send. */
+export function sustainArgs(jar: string, input: SustainInput): string[] {
+  const args = [
+    "-jar", jar, "sustain",
+    "--config", path.resolve(input.repoPath, input.configPath),
+    "--page", normalizePage(input.page),
+    "--users", String(input.users),
+  ];
+  if (input.targetP95Ms !== undefined) args.push("--target-p95-ms", String(Math.round(input.targetP95Ms)));
+  return args;
+}
+
 export function proveArgs(jar: string, input: ProveInput): string[] {
   if (!isSafeRef(input.ref)) throw new Error("ref must be a branch or commit name, like fix/batch-query");
   const args = [
@@ -207,7 +227,7 @@ export function proveArgs(jar: string, input: ProveInput): string[] {
 
 // ---------- jobs ----------
 
-export type JobKind = "diagnose" | "prove_fix";
+export type JobKind = "diagnose" | "prove_fix" | "sustain";
 export type JobState = "running" | "done" | "failed";
 
 export interface Job {
@@ -369,7 +389,7 @@ export function devbuddyEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 }
 
 /**
- * DevBuddy's exit codes: `test` 0 = the test ran (whatever the answer); `chat --prove` 0 = PROVEN,
+ * DevBuddy's exit codes: `test` and `sustain` 0 = the test ran (whatever the answer); `chat --prove` 0 = PROVEN,
  * 7 = ran but not PROVEN (that is still a finished proof, with a packet). Anything else = failed.
  */
 export function finishedState(kind: JobKind, code: number | null): JobState {

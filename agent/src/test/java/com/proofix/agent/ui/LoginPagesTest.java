@@ -78,7 +78,8 @@ class LoginPagesTest {
     void theSweepSaysThatMostPagesNeedLogin() throws Exception {
         flask();
         Map<String, Object> done = run("sweep_done", wb -> wb.startCheckAll(new ObjectMapper().valueToTree(body()), null));
-        assertEquals(LoginGate.MOST, done.get("loginNote"));
+        assertEquals("2 pages need a login. Use a test account?", done.get("loginNote"));
+        assertEquals(true, done.get("canLogIn"));
         assertEquals(2, done.get("authRequired"));
         assertEquals(2, redirects.get(), "one look at each, no load");
         for (Map<String, Object> r : (List<Map<String, Object>>) done.get("rows")) {
@@ -101,7 +102,7 @@ class LoginPagesTest {
         Path c = Files.createDirectories(dir.resolve("src/main/java/x")).resolve("A.java");
         Files.writeString(c, "package x;\npublic class A {\n@GetMapping(\"/a\")\npublic String a() { return \"\"; }\n}\n");
         Map<String, Object> done = run("sweep_done", wb -> wb.startCheckAll(new ObjectMapper().valueToTree(body()), null));
-        assertEquals(LoginGate.MOST, done.get("loginNote"));
+        assertEquals("1 page needs a login. Use a test account?", done.get("loginNote"));
         assertEquals(1, done.get("authRequired"));
         assertEquals(1, redirects.get(), "one look, no load");
     }

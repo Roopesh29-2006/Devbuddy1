@@ -20,7 +20,7 @@ const MAX_HINT_SYMBOLS = 6;
 /** The user names a tool, or pastes a command: there is nothing left to route. */
 const DIRECT_ORDER = new RegExp(
   [
-    String.raw`\b(?:compile_context|expand_symbols|file_outline|find_references|find_symbol|edit_symbol|rename_symbol|route_step|diagnose tool|prove_fix|job_status|read_evidence)\b`,
+    String.raw`\b(?:compile_context|expand_symbols|file_outline|find_references|find_symbol|edit_symbol|rename_symbol|route_step|diagnose tool|sustain tool|prove_fix|job_status|read_evidence)\b`,
     String.raw`^\s*(?:run|execute)?:?\s*[\x60$>]?\s*(?:node|npm|npx|pnpm|yarn|git|docker|python3?|pip|java|mvnw?|curl|cd|ls)\s+(?:-|"|\S*[./\\]\S|(?:run|test|start|build|install|ci|status|log|diff|add|commit|push|pull|checkout|clone|compose|ps)\b)`,
   ].join("|"),
   "i"

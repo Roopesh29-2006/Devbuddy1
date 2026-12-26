@@ -54,7 +54,7 @@ public final class AppStarter {
     }
 
     /** {@code more}: environment variables for this one start; its PYTHONPATH goes before the app's own. */
-    static Started start(PolyglotRepoService service, RepoAnalysis analysis, String command, String baseUrl, String healthPath,
+    public static Started start(PolyglotRepoService service, RepoAnalysis analysis, String command, String baseUrl, String healthPath,
                          boolean countRows, Consumer<String> output, Approver approver, Map<String, String> more) {
         PolyglotRepoService.StartAppRequest asked = PolyglotRepoService.StartAppRequest.custom(
                 analysis.repoPath(), command == null || command.isBlank() ? analysis.startCommandDisplay() : command, baseUrl, healthPath);
@@ -110,13 +110,13 @@ public final class AppStarter {
             if (output != null) output.accept(line);
         };
         Tracers.Setup tracing = tracing(service, analysis, req, approver, keep);
-        PolyglotRepoService.RunningApp app = service.startApp(tracing.on() ? withEnv(req, pathAfterBoot(tracing.env(), more, req.env())) : req, keep);
+        PolyglotRepoService.RunningApp app = service.startApp(tracing.on() ? withWords(withEnv(req, pathAfterBoot(tracing.env(), more, req.env())), tracing.words()) : req, keep);
         String notTraced = Tracers.notTraced(tracing);
         RepoAnalysis said = analysis;
         if (python && !app.ready() && !req.env().containsKey(UTF8) && printed(printed).stream().anyMatch(StartFailure::notUtf8)) {
             printed(printed, true);
             req = withEnv(req, Map.of(UTF8, "1"));
-            app = service.startApp(tracing.on() ? withEnv(req, pathAfterBoot(tracing.env(), more, req.env())) : req, keep);
+            app = service.startApp(tracing.on() ? withWords(withEnv(req, pathAfterBoot(tracing.env(), more, req.env())), tracing.words()) : req, keep);
             if (app.ready()) {
                 List<String> again = new ArrayList<>(List.of(UTF8 + "=1"));
                 again.addAll(asked.startCommand());
@@ -209,7 +209,7 @@ public final class AppStarter {
     }
 
     /** The words as one line that {@link CommandWords#split} reads back. */
-    static String line(List<String> words) {
+    public static String line(List<String> words) {
         return String.join(" ", words.stream().map(w -> w.isEmpty() || w.chars().anyMatch(Character::isWhitespace) ? "\"" + w + "\"" : w).toList());
     }
 
@@ -286,6 +286,13 @@ public final class AppStarter {
                 ? CommandWords.resolveIn(analysis.startCommand(), req.repoPath()).get(0) : "python";
         return new Tracers(service.paths()).prepare(python ? Tracers.PYTHON : Tracers.NODE, req.startCommand(), own, System.getenv(),
                 approver, say);
+    }
+
+    private static PolyglotRepoService.StartAppRequest withWords(PolyglotRepoService.StartAppRequest r, List<String> more) {
+        if (more.isEmpty()) return r;
+        List<String> words = new ArrayList<>(r.startCommand());
+        words.addAll(1, more); // before the tasks: what follows them may belong to the app
+        return new PolyglotRepoService.StartAppRequest(r.repoPath(), words, r.baseUrl(), r.healthPath(), r.readyTimeoutSeconds(), r.env());
     }
 
     private static Map<String, String> with(Map<String, String> env, Map<String, String> more) {

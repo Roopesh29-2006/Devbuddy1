@@ -40,9 +40,34 @@ public final class LoadGenerator {
     static final int MAX_BODY_BYTES = 64 * 1024;
     static final Set<String> METHODS = Set.of("GET", "POST", "PUT", "PATCH", "DELETE");
 
-    /** What to send. {@code path} starts with "/"; {@code body} may be null (no body). */
+    /** What to send. {@code path} starts with "/"; {@code body} may be null (no body); {@code visitor}: who is logged in, null: nobody. */
     public record Spec(String baseUrl, String method, String path, byte[] body, int users, Duration duration,
-                       Duration rampUp) {}
+                       Duration rampUp, Visitor visitor) {
+        public Spec(String baseUrl, String method, String path, byte[] body, int users, Duration duration, Duration rampUp) {
+            this(baseUrl, method, path, body, users, duration, rampUp, null);
+        }
+    }
+
+    /** Judges the answers to a logged-in visitor; the first that asks for the login stops all users. */
+    private static final class Login {
+        final Visitor visitor;
+        final ExecutorService users;
+        volatile boolean lost;
+
+        Login(Visitor visitor, ExecutorService users) {
+            this.visitor = visitor;
+            this.users = users;
+        }
+
+        /** True when the run is over. */
+        boolean over(Visitor.Answer a) {
+            if (!lost && visitor.asked(a.status(), a.headers(), a.body())) {
+                lost = true;
+                users.shutdownNow();
+            }
+            return lost;
+        }
+    }
 
     /**
      * One run's outcome. {@code requests} counts every answer (successes + errors + rateLimited).
@@ -223,6 +248,7 @@ public final class LoadGenerator {
                 ? HttpRequest.BodyPublishers.noBody() : HttpRequest.BodyPublishers.ofByteArray(s.body());
         HttpRequest.Builder rb = HttpRequest.newBuilder(target).timeout(requestTimeout).method(method, publisher);
         if (s.body() != null) rb.header("Content-Type", "application/json");
+        if (s.visitor() != null) s.visitor().apply(rb, target);
         HttpRequest request = rb.build();
 
         AtomicLong recorded = new AtomicLong();
@@ -247,6 +273,7 @@ public final class LoadGenerator {
             }, PROGRESS_EVERY.toMillis(), PROGRESS_EVERY.toMillis(), java.util.concurrent.TimeUnit.MILLISECONDS);
         }
         long elapsed;
+        Login login = null;
         ExecutorService pool = Executors.newVirtualThreadPerTaskExecutor();
         HttpClient client = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1)
                 .followRedirects(HttpClient.Redirect.NEVER)
@@ -256,11 +283,19 @@ public final class LoadGenerator {
                 .build();
         try (BoundedClose closing = new BoundedClose(client, pool)) {
             ExecutorService userThreads = Executors.newVirtualThreadPerTaskExecutor();
+            Login known = s.visitor() == null ? null : new Login(s.visitor(), userThreads);
+            login = known;
             for (int i = 0; i < users.length; i++) {
                 User u = new User(live);
                 users[i] = u;
                 long startAt = t0 + (users.length == 1 ? 0 : ramp.toNanos() * i / users.length);
-                userThreads.submit(() -> u.loop(client, request, startAt, deadline, recorded, maxRequests));
+                try {
+                    userThreads.submit(() -> u.loop(client, request, startAt, deadline, recorded, maxRequests, known));
+                } catch (java.util.concurrent.RejectedExecutionException e) {
+                    if (known == null || !known.lost) throw e;
+                    users[i] = null;
+                    break; // the login was lost before the last user began
+                }
             }
             finish(userThreads, deadline);
             elapsed = System.nanoTime() - t0; // before the connections are closed, which is not part of the test
@@ -268,6 +303,7 @@ public final class LoadGenerator {
             if (ticker != null) ticker.shutdownNow();
         }
 
+        if (login != null && login.lost) throw new LoginLostException();
         long total = 0;
         for (User u : users) total += u.n;
         long[] latencies = new long[(int) total];
@@ -337,7 +373,7 @@ public final class LoadGenerator {
             this.live = live;
         }
 
-        void loop(HttpClient client, HttpRequest request, long startAt, long deadline, AtomicLong recorded, long max) {
+        void loop(HttpClient client, HttpRequest request, long startAt, long deadline, AtomicLong recorded, long max, Login login) {
             try {
                 long wait = startAt - System.nanoTime();
                 if (wait > 0) Thread.sleep(Duration.ofNanos(wait));
@@ -353,6 +389,13 @@ public final class LoadGenerator {
                 long begin = System.nanoTime();
                 int st;
                 try {
+                    if (login != null) {
+                        Visitor.Answer a = Visitor.send(client, request);
+                        long took = System.nanoTime() - begin; // judging the answer is not part of the test
+                        if (login.over(a)) return;
+                        add(took, classify(a.status(), a.headers().firstValue("Retry-After").isPresent()));
+                        continue;
+                    }
                     HttpResponse<Void> r = client.send(request, HttpResponse.BodyHandlers.discarding());
                     st = classify(r.statusCode(), r.headers().firstValue("Retry-After").isPresent());
                 } catch (HttpTimeoutException e) {

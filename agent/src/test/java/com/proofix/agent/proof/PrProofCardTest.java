@@ -60,6 +60,7 @@ class PrProofCardTest {
         assertEquals(null, card.improvementPct());
         assertTrue(card.markdown().contains("no fix compared"), card.markdown());
         assertTrue(card.markdown().contains("Nothing was compared"), card.markdown());
+        assertTrue(card.markdown().contains(com.proofix.agent.app.FullSpeed.line()) && card.svg().contains(com.proofix.agent.app.FullSpeed.line()), card.markdown());
     }
 
     @Test

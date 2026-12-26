@@ -91,6 +91,8 @@ class RateReportTest {
         assertTrue(html.contains("&#x2796; not checked"));
         assertTrue(html.contains("<svg"));
         assertFalse(html.contains("Limited by the test machine"));
+        assertTrue(html.contains("<th>Speed</th><td>" + com.proofix.agent.app.FullSpeed.line() + "</td>"), "whether Windows was asked not to slow the app down");
+        assertEquals(com.proofix.agent.app.FullSpeed.status(), RateJson.of(r).get("fullSpeed"));
     }
 
     @Test

@@ -11,6 +11,7 @@
     "runId": { "type": "string", "minLength": 1 },
     "createdAt": { "type": "string", "format": "date-time" },
     "producer": { "type": "string" },
+    "fullSpeed": { "type": "string", "description": "Whether Windows was asked not to slow the programs down: on, off, refused or not Windows. Compare only times measured the same way." },
     "repo": {
       "type": "object",
       "properties": {

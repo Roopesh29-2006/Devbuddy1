@@ -212,11 +212,48 @@ describe("read_evidence", () => {
 });
 
 describe("perf MCP tools", () => {
-  it("registers diagnose, prove_fix, job_status and read_evidence", () => {
+  it("registers sustain, diagnose, prove_fix, job_status and read_evidence", () => {
     const server = new McpServer({ name: "t", version: "0" });
     registerPerfTools(server, new JobManager(fakeSpawn(0, []).fn), () => "/j.jar");
     const names = Object.keys((server as any)._registeredTools);
-    for (const n of ["diagnose", "prove_fix", "job_status", "read_evidence"]) assert.ok(names.includes(n), n);
+    for (const n of ["sustain", "diagnose", "prove_fix", "job_status", "read_evidence"]) assert.ok(names.includes(n), n);
+  });
+
+  it("sustain asks DevBuddy about one real GET page, only with an approval, and returns its answer", async () => {
+    await withTempDir(async (dir) => {
+      const evidence = {
+        schemaVersion: "1",
+        kind: "diagnosis",
+        runId: "sustain-1",
+        createdAt: "2026-12-26T10:00:00Z",
+        endpoint: { method: "GET", path: "/orders/7" },
+        levels: [{ ratePerSecond: 1000, p95Ms: 4, answeredPerSecond: 1000, failedPercent: 0, wentWell: true }],
+        sustain: { users: 10000, answer: "CAN", headline: "CAN SUSTAIN 10,000 users", reason: "measured twice", sustainedUsers: 10000 },
+      };
+      const java = fakeSpawn(0, ["CAN SUSTAIN 10,000 users"], async (env) => {
+        await fs.writeFile(path.join(String(env.DEVBUDDY_EVIDENCE_DIR), "s.json"), JSON.stringify(evidence));
+      });
+      const server = new McpServer({ name: "t", version: "0" });
+      registerPerfTools(server, new JobManager(java.fn), () => "/j.jar");
+      const tools = (server as any)._registeredTools;
+      const ask = (endpoint: string) => tools.sustain.handler({ repoPath: dir, endpoint, users: 10000, configPath: "devbuddy.yml" }, {});
+
+      assert.match((await ask("POST /orders")).content[0].text, /only GET pages/);
+      assert.match((await ask("GET /orders/{id}")).content[0].text, /real address/);
+      assert.match((await ask("GET /orders/:id")).content[0].text, /real address/);
+      assert.match((await ask("/orders/7")).content[0].text, /No approval/);
+      await writeApproval(dir, ["GET /orders/*"], 1);
+      assert.match((await ask("/orders/7")).content[0].text, /does not exist/);
+      await fs.writeFile(path.join(dir, "devbuddy.yml"), "target: {port: 3000}\nstart: {command: node app.js}\n");
+      assert.match((await ask("/other")).content[0].text, /not in the approved/);
+      assert.equal(java.calls.length, 0, "nothing was started so far");
+
+      const { jobId } = JSON.parse((await ask("/orders/7")).content[0].text);
+      const done = JSON.parse((await tools.job_status.handler({ jobId }, {})).content[0].text);
+      assert.deepEqual(java.calls[0].slice(1), ["-jar", "/j.jar", "sustain", "--config", path.join(dir, "devbuddy.yml"), "--page", "GET /orders/7", "--users", "10000"]);
+      assert.equal(done.state, "done");
+      assert.equal(done.packets[0].sustain.answer, "CAN");
+    });
   });
 
   it("prove_fix refuses without approval and refuses non-loopback URLs", async () => {

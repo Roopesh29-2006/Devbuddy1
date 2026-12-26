@@ -112,6 +112,7 @@ public final class TestCommand {
             b.redirectErrorStream(true);
             b.redirectOutput(ProcessBuilder.Redirect.appendTo(log.toFile()));
             p = b.start();
+            com.proofix.agent.app.FullSpeed.keep(p);
             p.getOutputStream().close();
         } catch (IOException | RuntimeException e) {
             return new Result(false, false, null, null, Duration.between(t0, clock.instant()),

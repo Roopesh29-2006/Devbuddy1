@@ -183,7 +183,7 @@ public final class ReportTool extends AgentTool {
         boolean verified = r.problems().isEmpty();
         ReportRenderer.Structured structured = ReportRenderer.structure(shown, new ReportRenderer.Context(validator.verdictLine(shown.page()),
                 validator.targetMissed(shown.page()), r.problems(), r.downgraded(), validator.experimentLines(shown.page()), fixNote,
-                validator.proofLines(shown.page())));
+                validator.proofLines(shown.page()))).with(com.proofix.agent.app.FullSpeed.line());
         String text = ReportRenderer.render(structured);
         out.println();
         out.print(text);
