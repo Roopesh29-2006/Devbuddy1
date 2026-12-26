@@ -295,7 +295,7 @@ public final class PrProofCard {
         md.append("| **Verdict** | - | **").append(in.verdict()).append("** | ")
                 .append(verdictNote(in.verdict())).append(" |\n\n");
 
-        md.append(note).append("\n");
+        md.append(note).append("\n\n").append(com.proofix.agent.app.FullSpeed.line()).append("\n");
 
         if (!in.broke().isEmpty()) {
             md.append("\n> **What broke:**\n");
@@ -382,6 +382,8 @@ public final class PrProofCard {
         svg.append("  <text x=\"44\" y=\"228\" fill=\"#94a3b8\" font-family=\"system-ui,-apple-system,Segoe UI,sans-serif\" font-size=\"11\" font-weight=\"600\" letter-spacing=\"0.6\">WHAT THIS MEANS</text>\n");
         svg.append("  <text x=\"44\" y=\"254\" fill=\"#e2e8f0\" font-family=\"system-ui,-apple-system,Segoe UI,sans-serif\" font-size=\"14\" font-weight=\"600\">")
                 .append(escXml(truncate(note, 88))).append("</text>\n");
+        svg.append("  <text x=\"44\" y=\"292\" fill=\"#94a3b8\" font-family=\"system-ui,-apple-system,Segoe UI,sans-serif\" font-size=\"10\">")
+                .append(escXml(com.proofix.agent.app.FullSpeed.line())).append("</text>\n");
         svg.append("</svg>");
         return svg.toString();
     }

@@ -330,6 +330,7 @@ public final class PolyglotRepoService implements AutoCloseable {
                 pb.environment().putAll(env);
                 pb.redirectErrorStream(true);
                 proc = pb.start();
+                com.proofix.agent.app.FullSpeed.keep(proc);
                 managedProcess = proc;
                 managedId = id;
                 OwnApps.note(notes(), id, proc.toHandle());

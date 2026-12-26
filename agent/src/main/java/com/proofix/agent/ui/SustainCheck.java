@@ -34,7 +34,8 @@ final class SustainCheck {
             text.append(seen.text().isEmpty() || seen.text().startsWith("Timing only") ? "\nDevBuddy couldn't look for a cause inside the requests."
                     : "\nDevBuddy's rules found no known cause inside the requests.");
         }
-        String details = r.steps().isEmpty() ? "" : flow.details(r) + (seen.text().isEmpty() ? "" : "\n" + seen.text());
+        String details = r.steps().isEmpty() ? "" : flow.details(r) + (seen.text().isEmpty() ? "" : "\n" + seen.text())
+                + "\n" + com.proofix.agent.app.FullSpeed.line();
         return new Outcome(r, flow, seen, text.toString(), details);
     }
 

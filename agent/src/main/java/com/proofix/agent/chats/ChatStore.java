@@ -123,9 +123,13 @@ public final class ChatStore {
             if (clean instanceof Map<?, ?> m) {
                 for (Map.Entry<?, ?> x : m.entrySet()) e.put((String) x.getKey(), x.getValue());
             }
+            if (RESULTS.contains(type)) e.put(com.proofix.agent.app.FullSpeed.FIELD, com.proofix.agent.app.FullSpeed.status());
             entries().add(e);
             save();
         }
+
+        /** Entries that hold measured times. */
+        private static final java.util.Set<String> RESULTS = java.util.Set.of("tool_result", "report", "fallback");
 
         public void save() throws StoreException {
             try {

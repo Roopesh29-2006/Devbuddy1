@@ -33,8 +33,8 @@ class PowerTest {
     @Test
     void theNoteIsAddedAndTheVerdictStays() {
         Map<String, Object> r = Map.of("result", "HELPED", "lines", List.of("a"));
-        assertEquals(r, UiWorkbench.withPower(r, null));
-        assertEquals(Map.of("result", "HELPED", "lines", List.of("a", Power.ON_BATTERY)), UiWorkbench.withPower(r, Power.ON_BATTERY));
+        assertEquals(r, UiWorkbench.withLine(r, null));
+        assertEquals(Map.of("result", "HELPED", "lines", List.of("a", Power.ON_BATTERY)), UiWorkbench.withLine(r, Power.ON_BATTERY));
     }
 
     @Test

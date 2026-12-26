@@ -136,6 +136,7 @@ public final class LocalApp {
             b.environment().clear();
             b.environment().putAll(env);
             Process p = b.start();
+            FullSpeed.keep(p);
             p.getOutputStream().close();
             if (!p.waitFor(timeout.toMillis(), TimeUnit.MILLISECONDS)) {
                 RealAppLauncher.of(p).stop(Duration.ofSeconds(5));

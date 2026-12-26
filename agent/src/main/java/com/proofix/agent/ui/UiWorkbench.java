@@ -305,7 +305,8 @@ public final class UiWorkbench implements AutoCloseable {
                 }
                 before[0] = Power.now();
             });
-            if (events != null) events.emit(event, before[0] == null ? result : withPower(result, Power.note(before[0], Power.now())));
+            if (events != null) events.emit(event, before[0] == null ? result
+                    : withLine(withLine(result, Power.note(before[0], Power.now())), com.proofix.agent.app.FullSpeed.line()));
         } catch (RuntimeException e) {
             if (events != null) events.emit("error", Map.of("text", "The test failed: " + e.getClass().getSimpleName()));
         } finally {
@@ -319,8 +320,8 @@ public final class UiWorkbench implements AutoCloseable {
         }
     }
 
-    /** The result with the battery note as its last line; the verdict stays as computed. */
-    static Map<String, Object> withPower(Map<String, Object> result, String note) {
+    /** The result with one more line, such as the battery note; the verdict stays as computed. */
+    static Map<String, Object> withLine(Map<String, Object> result, String note) {
         if (note == null) return result;
         Map<String, Object> out = new LinkedHashMap<>(result);
         List<Object> lines = new ArrayList<>();
@@ -776,7 +777,7 @@ public final class UiWorkbench implements AutoCloseable {
                         "line", summaryLine));
                 if (fromChat || !rows.isEmpty()) {
                     events.emit("agent", Map.of("text", (mostNeedLogin ? LoginGate.MOST + "\n" : "") + formatSweepSummary(rows, passed, degraded, schemaRequired, authRequired, skippedWrites, noAddress, errors, loadLimit, baseUrl, targetMs)
-                            + (power == null ? "" : "\n" + power)));
+                            + (power == null ? "" : "\n" + power) + "\n" + com.proofix.agent.app.FullSpeed.line()));
                 }
             }
         } catch (RuntimeException e) {
@@ -1214,10 +1215,11 @@ public final class UiWorkbench implements AutoCloseable {
                 if (fromChat) {
                     String capacity = wanted > 0 ? Capacity.answer(wanted, result, targetMs, com.proofix.agent.polyglot.DevMode.instead(startedWith())) : null;
                     events.emit("agent", Map.of("text", (capacity == null ? "" : capacity + "\n\n") + formatChatSummary(result, req, targetMs)
-                            + (seen.text().isEmpty() ? "" : "\n" + seen.text()) + (power == null ? "" : "\n" + power)));
+                            + (seen.text().isEmpty() ? "" : "\n" + seen.text()) + (power == null ? "" : "\n" + power) + "\n" + com.proofix.agent.app.FullSpeed.line()));
                 } else {
                     if (!seen.text().isEmpty()) events.emit("notice", Map.of("text", pageLabel + ": " + seen.text()));
                     if (power != null) events.emit("notice", Map.of("text", power));
+                    events.emit("notice", Map.of("text", com.proofix.agent.app.FullSpeed.line()));
                 }
             }
         } catch (AngioException | RuntimeException e) {

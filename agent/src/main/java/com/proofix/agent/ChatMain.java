@@ -118,6 +118,7 @@ public final class ChatMain {
         // ADK only uses the OpenTelemetry API; make sure nothing is ever exported (no network but the model API).
         System.setProperty("otel.sdk.disabled", "true");
         System.setProperty("otel.java.global-autoconfigure.enabled", "false");
+        com.proofix.agent.app.FullSpeed.own();
         // Plain ASCII on the console (a PowerShell 5.1 console shows other characters as "?").
         PrintStream out = new AsciiPrintStream(new java.io.FileOutputStream(java.io.FileDescriptor.out));
         PrintStream err = new AsciiPrintStream(new java.io.FileOutputStream(java.io.FileDescriptor.err));
@@ -498,7 +499,7 @@ public final class ChatMain {
                 out.println("chat: warning: " + x.getMessage());
             }
             out.println();
-            String section = proofSection(r, options.proveRef());
+            String section = proofSection(r, options.proveRef()) + com.proofix.agent.app.FullSpeed.line() + "\n";
             out.print(section);
             save(chat, out, "fallback", java.util.Map.of("pages", List.of(options.provePage()), "rendered", section));
             out.println("Saved: " + chat.id() + " (see chat --list)");

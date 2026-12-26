@@ -146,10 +146,13 @@ class ReportFallbackChatTest {
         assertTrue(rest.startsWith(ReportRenderer.NO_CHECKED_REPORT + "\n" + ReportRenderer.VERDICT_HEADING + "\n  Does not meet the target "
                 + "(slowest 5% under 500 ms) at any level tested; at 25 users: 1137 ms.\n" + ReportRenderer.EXPERIMENT
                 + "\n  database connection pool size = 50 (was 10): QUEUE_MOVED\n"), rest);
-        assertTrue(rest.contains(ReportRenderer.NOT_SHOWN + "\n\n" + ChatSession.NOT_CHECKED + "\nDevBuddy> Here is my complete "
+        assertTrue(rest.contains(ReportRenderer.NOT_SHOWN + "\n" + com.proofix.agent.app.FullSpeed.line() + "\n\n" + ChatSession.NOT_CHECKED + "\nDevBuddy> Here is my complete "
                 + "performance report: the pool is too small.\n\nStill no structured report."), rest);
         assertFalse(output.contains("Root cause ("), "no root cause from the model: " + output);
         assertEquals(1, entries().stream().filter(e -> "fallback".equals(e.get("type"))).count());
+        for (var e : entries()) {
+            if (List.of("fallback", "tool_result").contains(e.get("type"))) assertEquals(com.proofix.agent.app.FullSpeed.status(), e.get("fullSpeed"), "saved: " + e.get("type"));
+        }
     }
 
     @Test

@@ -83,6 +83,9 @@ test("a rate report becomes one diagnosis packet per page", () => {
   assert.equal(ps[0].endpoint.path, "/checkout");
   assert.equal(worstP95(ps[0]), 1082);
   assert.equal(ps[1].levels?.length, 1);
+  assert.equal(ps[0].fullSpeed, undefined); // an older report does not say
+  const [now] = packetsFromRateReport({ ...report, fullSpeed: "off" }, { runId: "r2", createdAt: "2026-12-18T02:00:00Z" });
+  assert.equal(now.fullSpeed, "off");
   assert.match(taskFromPacket(ps[0]), /1082 ms at 40 requests\/s/);
 });
 

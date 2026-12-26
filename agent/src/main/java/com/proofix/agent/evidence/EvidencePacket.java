@@ -78,6 +78,7 @@ public final class EvidencePacket {
         p.put("runId", runId);
         p.put("createdAt", now.toString());
         p.put("producer", producer);
+        p.put(com.proofix.agent.app.FullSpeed.FIELD, com.proofix.agent.app.FullSpeed.status());
         int sp = page.indexOf(' ');
         p.put("endpoint", Map.of("method", sp > 0 ? page.substring(0, sp) : "GET", "path", sp > 0 ? page.substring(sp + 1) : page));
         return p;

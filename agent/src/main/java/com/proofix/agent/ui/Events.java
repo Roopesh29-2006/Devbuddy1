@@ -17,6 +17,9 @@ public final class Events implements UiEvents {
     /** Status lines stop here, so that they never take the place of a result. */
     static final int MAX_STATUS_LINES = MAX_EVENTS / 2;
 
+    /** Events that hold measured times. */
+    private static final java.util.Set<String> RESULTS = java.util.Set.of("quick_check_done", "sweep_done", "proof", "setting_test", "report");
+
     private final List<Map<String, Object>> log = new ArrayList<>();
     private boolean ended;
     private final List<java.util.function.BiConsumer<String, Map<String, Object>>> watchers = new ArrayList<>();
@@ -33,6 +36,7 @@ public final class Events implements UiEvents {
         e.put("seq", (long) log.size() + 1);
         e.put("type", type);
         if (fields != null) for (Map.Entry<String, Object> f : fields.entrySet()) if (!f.getKey().equals("seq")) e.put(f.getKey(), f.getValue());
+        if (RESULTS.contains(type) && !e.containsKey("error")) e.put(com.proofix.agent.app.FullSpeed.FIELD, com.proofix.agent.app.FullSpeed.status());
         Map<String, Object> logged = java.util.Collections.unmodifiableMap(e);
         log.add(logged);
         notifyAll();

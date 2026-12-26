@@ -148,6 +148,7 @@ public final class StepUpRun {
         j.put("schemaVersion", 1);
         j.put("endpoint", aim.method() + " " + aim.path());
         j.put("baseUrl", r.baseUrl());
+        j.put("fullSpeed", Measurement.fullSpeed.get());
         j.put("levelsPlanned", levels);
         j.put("durationSecondsPerLevel", r.perLevel().toMillis() / 1000.0);
         j.put("rampUpSeconds", r.rampUp().toMillis() / 1000.0);

@@ -288,6 +288,7 @@ class AngioCliTest {
         JsonNode one = om.readTree(parent.resolve("users-003").resolve("load-summary.json").toFile());
         assertEquals(j.get("levels").get(1).get("requests").asLong(), one.get("requests").asLong());
         assertEquals(3, one.get("users").asInt());
+        assertEquals("off off", j.get("fullSpeed").asText() + " " + one.get("fullSpeed").asText(), "the runner alone never asks Windows for full speed");
 
         String text = out.toString(StandardCharsets.UTF_8).trim();
         assertTrue(text.startsWith("Step-up test on checkout (400 ms per level):\n  1 user: avg "), text);

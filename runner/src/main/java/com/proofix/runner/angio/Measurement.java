@@ -40,6 +40,9 @@ public final class Measurement {
     private static final SecureRandom RANDOM = new SecureRandom();
     private static final DateTimeFormatter RUN_ID = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss").withZone(ZoneId.systemDefault());
 
+    /** Whether Windows was asked not to slow the programs down, for the saved runs; DevBuddy says so, the runner alone never asks. */
+    public static volatile java.util.function.Supplier<String> fullSpeed = () -> "off";
+
     /** Creates the folder a measured level is saved in, once its start time is known. */
     public interface LevelDir {
         Path create(long startedAtEpochMillis) throws IOException;
@@ -206,6 +209,7 @@ public final class Measurement {
         app.put("poolSizeSource", rt.poolSizeSource());
         j.put("app", app);
         j.put("agentVersion", OtelAgent.VERSION);
+        j.put("fullSpeed", fullSpeed.get());
         j.put("summary", summary);
         return j;
     }
