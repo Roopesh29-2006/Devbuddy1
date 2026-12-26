@@ -437,6 +437,7 @@ const DBRepo = (() => {
 
   DB.on("repo_app", e => {
     applyApp(e.app || null);
+    if (!e.app) closeLogin();
   });
 
   DB.on("quick_check_done", e => {
@@ -499,9 +500,11 @@ const DBRepo = (() => {
   });
 
   DB.on("login_state", e => {
-    if (loggedIn && !e.loggedIn) sayLogin("DevBuddy forgot the test account.");
-    loggedIn = !!e.loggedIn;
-    if (!loggedIn) closeLogin();
+    if (loggedIn && !e.loggedIn) {
+      closeLogin();
+      sayLogin("DevBuddy forgot the test account.");
+    }
+    loggedIn = !!e.loggedIn; // after a wrong password the box stays, for another try by the person
     setControls();
   });
 
