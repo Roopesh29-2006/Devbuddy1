@@ -58,12 +58,17 @@ public final class InsideLook {
 
     /** {@code baseUrl}: where the app runs, to ask it which of several pages an address belongs to; null: don't ask. */
     public synchronized PolyglotRepoService.LevelRun open(String method, String path, String baseUrl) {
+        return open(method, path, baseUrl, null);
+    }
+
+    /** {@code login}: the test account that opens the page; null: nobody. */
+    public synchronized PolyglotRepoService.LevelRun open(String method, String path, String baseUrl, TestLogin login) {
         check = null;
         why = off;
         if (off == null) {
             List<PolyglotEndpoint> fit = TracedCheck.fitting(analysis.endpoints(), method, path);
             PolyglotEndpoint page = fit.size() == 1 ? fit.get(0) : fit.isEmpty() || baseUrl == null || checkBegins == null || !method.equals("GET") ? null
-                    : TracedCheck.answering(paths, fit, baseUrl, path, checkBegins);
+                    : TracedCheck.answering(paths, fit, baseUrl, path, checkBegins, login);
             if (page == null || page.path().contains(" ")) {
                 why = "this address doesn't match exactly one page of the page list";
             } else {

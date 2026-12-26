@@ -102,6 +102,11 @@ final class LoginForm {
                 && a.name(Kind.NAME).equals(b.name(Kind.NAME)) && a.name(Kind.PASSWORD).equals(b.name(Kind.PASSWORD));
     }
 
+    /** Where it goes and how its two boxes are called: the same form again has the same. */
+    String shape() {
+        return action.getPath() + " " + name(Kind.NAME) + " " + name(Kind.PASSWORD);
+    }
+
     private String name(Kind kind) {
         return fields.stream().filter(f -> f.kind() == kind).map(Field::name).findFirst().orElse("");
     }

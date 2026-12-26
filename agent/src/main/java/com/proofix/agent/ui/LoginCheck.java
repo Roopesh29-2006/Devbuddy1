@@ -24,7 +24,7 @@ import java.util.function.BiConsumer;
 record LoginCheck(String baseUrl, List<PolyglotEndpoint> endpoints, List<Map<String, Object>> rows, int targetMs,
                   List<String> loginPages, List<String> asked, int needLogin) {
 
-    static final String NOT_ALLOWED = "This test account may not open this page.";
+    static final String NOT_ALLOWED = LoginGate.NOT_ALLOWED;
 
     static final String WORKS = "Work with this account";
     static final String OTHERS = "Only for staff or other users";

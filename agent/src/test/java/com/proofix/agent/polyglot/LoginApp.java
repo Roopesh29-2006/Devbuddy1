@@ -34,11 +34,13 @@ public final class LoginApp implements AutoCloseable {
     public volatile String extra = "";
     /** As with Flask's debug toolbar: a redirect is held back, and the visitor gets 200 and a link. */
     public volatile boolean toolbar;
+    /** Shows its login form with status 200 in place of the page, and sends nobody anywhere. */
+    public volatile boolean inPlace;
     /** No page links to another one. */
     public volatile boolean noLinks;
     /** After this many pages with a login, the app forgets every login. */
     public volatile int forgetsAfter = Integer.MAX_VALUE;
-    private int opened;
+    public final java.util.concurrent.atomic.AtomicInteger opened = new java.util.concurrent.atomic.AtomicInteger();
 
     /** Prints what it gets and gives, in every way of writing it, as a careless app does. */
     private boolean prints;
@@ -79,7 +81,7 @@ public final class LoginApp implements AutoCloseable {
         seen.add(x.getRequestMethod() + " " + path + (cookie == null ? "" : " +cookie"));
         String session = cookie == null ? "" : cookie.replaceFirst("^.*?\\bsid=([^;]*).*$", "$1");
         boolean in = sessions.contains(session);
-        if (path.equals("/accounts/login/")) {
+        if (path.equals("/accounts/login/") || inPlace && x.getRequestMethod().equals("POST")) {
             login(x, cookie);
         } else if (path.equals("/") || path.equals("/about")) {
             send(x, 200, noLinks ? "hello" : "<a href='/orders/A7/'>your last order</a>");
@@ -92,13 +94,15 @@ public final class LoginApp implements AutoCloseable {
             send(x, 200, "<title>Redirect intercepted</title><a href=\"/about\">go on</a>");
         } else if (path.equals("/staff") && in) {
             send(x, 403, "not for you");
+        } else if (!in && inPlace) {
+            login(x, cookie);
         } else if (!in && toolbar) {
             send(x, 200, "<title>Redirect intercepted</title><a href=\"" + loginAddress + "?next=" + path + "\">go on</a>");
         } else if (!in) {
             x.getResponseHeaders().add("Location", loginAddress + (loginAddress.contains("?") ? "&" : "?") + "next=" + path);
             send(x, 302, "");
         } else {
-            if (++opened >= forgetsAfter) sessions.clear();
+            if (opened.incrementAndGet() >= forgetsAfter) sessions.clear();
             send(x, path.startsWith("/orders/") && !path.equals("/orders/A7/") ? 404 : 200, "<h1>" + path + "</h1>" + (noLinks ? "" : "<a href='/orders/A7/'>one order</a>"));
         }
     }
@@ -109,7 +113,7 @@ public final class LoginApp implements AutoCloseable {
             cookiesGiven.add(csrf);
             print(csrf);
             x.getResponseHeaders().add("Set-Cookie", "csrftoken=" + csrf + "; Path=/; SameSite=Lax");
-            send(x, 200, page(csrf, ""));
+            send(x, 200, "<title>Shop - Sign in</title>" + page(csrf, ""));
             return;
         }
         Map<String, String> f = new LinkedHashMap<>();

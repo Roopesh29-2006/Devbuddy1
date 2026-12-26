@@ -1,7 +1,9 @@
 package com.proofix.agent.polyglot;
 
 import com.proofix.runner.angio.AngioException;
+import com.proofix.runner.angio.LoginLostException;
 import com.proofix.runner.angio.LoopbackGuard;
+import com.proofix.runner.angio.Visitor;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -37,6 +39,8 @@ public final class TestLogin {
     public static final String OTHER_SITE = "This app logs in through another site. DevBuddy can't do that yet.";
     public static final String CAPTCHA = LoginForm.CAPTCHA;
     public static final String LOST = "The login was lost";
+    /** For every result measured with a login. */
+    public static final String SHARED = "All users shared one test account.";
 
     private static final int HOPS = 4;
     private static final int MOST_BYTES = 2 * 1024 * 1024;
@@ -66,7 +70,11 @@ public final class TestLogin {
     private String password;
     private final Map<String, Cookie> cookies = new LinkedHashMap<>();
     private final List<String> oldCookies = new ArrayList<>();
+    private final java.util.Set<String> names = new java.util.TreeSet<>();
     private Pattern secrets;
+    private Pattern named;
+    /** The login form a page shows to nobody in particular, by its path; only where the logged-in person doesn't see it. */
+    private final Map<String, String> instead = new java.util.concurrent.ConcurrentHashMap<>();
     private String form;
     private String proof;
 
@@ -167,26 +175,126 @@ public final class TestLogin {
     }
 
     private Look look(HttpClient http, String path, boolean loggedIn) throws InterruptedException {
+        return see(http, path, loggedIn).look();
+    }
+
+    /** The app's own address, as the person gave it. */
+    public String baseUrl() {
+        return base.getScheme() + "://" + base.getRawAuthority();
+    }
+
+    /**
+     * Before a test: null when this account sees the page, else why there is nothing to test ({@link #LOST} when the login
+     * itself is gone). Also looks at the page as a stranger, to know a login form the app may show in its place.
+     */
+    public String open(String path) throws InterruptedException {
+        try (HttpClient http = client()) {
+            Seen me = see(http, path, true);
+            if (me.look().asks() && !LoginGate.loginPage(path)) return refused();
+            if (me.look().status() / 100 == 3) return "This page only sends visitors on to another page, so there is nothing to test here.";
+            String stranger = see(http, path, false).form();
+            if (stranger != null && !stranger.equals(me.form())) instead.put(path, stranger);
+            else instead.remove(path);
+            return null;
+        }
+    }
+
+    /** Why a page that asked for the login did so. */
+    public String refused() throws InterruptedException {
+        return lost() ? LOST : LoginGate.NOT_ALLOWED;
+    }
+
+    /** Whether the page that proved the login asks for it again. An app that doesn't answer has not lost it. */
+    public boolean lost() throws InterruptedException {
+        String page = proof;
+        if (page == null) return false;
+        try (HttpClient http = client()) {
+            for (int i = 0; i < 3; i++) {
+                Look l = look(http, page, true);
+                if (l.asks()) return true;
+                if (l.opens()) return false;
+                Thread.sleep(500);
+            }
+        }
+        return false;
+    }
+
+    /** Ends a test whose login is gone; between two loads, so it costs the measurement nothing. */
+    public void check() throws LoginLostException {
+        try {
+            if (ended() || lost()) throw new LoginLostException();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new LoginLostException();
+        }
+    }
+
+    private static final Pattern PASSWORD_BOX = Pattern.compile("(?i)type\\s*=\\s*[\"']?password");
+
+    /** This account as all users of a load test of one page. The cookies stay the same for the whole test. */
+    public Visitor visitor(String path) {
+        URI at = base.resolve(path);
+        boolean itself = LoginGate.loginPage(path);
+        String stranger = instead.get(path);
+        java.util.concurrent.atomic.AtomicLong next = new java.util.concurrent.atomic.AtomicLong(Long.MIN_VALUE);
+        return new Visitor() {
+            @Override
+            public void apply(HttpRequest.Builder request, URI to) {
+                TestLogin.this.apply(request, to);
+            }
+
+            @Override
+            public boolean asked(int status, HttpHeaders headers, byte[] body) {
+                if (ended()) return true;
+                if (status == 403) return goneNow(next); // or only this page is refused: that is an error of the page
+                if (status != 200) return LoginGate.asksForLogin(status, headers.firstValue("Location").orElse(null));
+                String text = new String(body, StandardCharsets.UTF_8);
+                if (LoginGate.asksForLogin(200, null, LoginGate.first(text))) return true;
+                if (itself || !PASSWORD_BOX.matcher(text).find()) return false;
+                LoginForm f = LoginForm.find(text, at).form();
+                return f != null && (f.shape().equals(stranger) || f.action().getPath().equals(form)) || LoginGate.instead(text, at);
+            }
+
+            @Override
+            public String toString() {
+                return "TestLogin";
+            }
+        };
+    }
+
+    /** At most once a second: many users may be refused at once. */
+    private boolean goneNow(java.util.concurrent.atomic.AtomicLong next) {
+        long now = System.nanoTime();
+        long due = next.get();
+        if (due != Long.MIN_VALUE && now - due < 0 || !next.compareAndSet(due, now + 1_000_000_000L)) return false;
+        try {
+            return lost();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return false;
+        }
+    }
+
+    /** {@code form}: the shape of the login form on it, or null. */
+    private record Seen(Look look, String form) {}
+
+    private Seen see(HttpClient http, String path, boolean loggedIn) throws InterruptedException {
         try {
             URI to = base.resolve(path);
-            if (!mine(to)) return new Look(0, false, 0);
+            if (!mine(to)) return new Seen(new Look(0, false, 0), null);
             HttpRequest q = loggedIn ? request(to, ONE_PAGE).GET().build() : HttpRequest.newBuilder(here(to)).timeout(ONE_PAGE).GET().build();
             long t0 = System.nanoTime();
             HttpResponse<InputStream> r = http.send(q, HttpResponse.BodyHandlers.ofInputStream());
             String text = text(r);
             double ms = Math.round((System.nanoTime() - t0) / 1e5) / 10.0;
             if (loggedIn) learn(to, r.headers());
-            boolean asks = LoginGate.asksForLogin(r.statusCode(), r.headers().firstValue("Location").orElse(null), text);
-            return new Look(LoginGate.heldBack(r.statusCode(), text) ? 302 : r.statusCode(), asks || r.statusCode() == 200 && text.contains("<form") && showsLogin(text, to), ms);
+            boolean asks = LoginGate.asksForLogin(r.statusCode(), r.headers().firstValue("Location").orElse(null), text, to);
+            LoginForm f = r.statusCode() == 200 && PASSWORD_BOX.matcher(text).find() ? LoginForm.find(text, to).form() : null;
+            return new Seen(new Look(LoginGate.heldBack(r.statusCode(), text) ? 302 : r.statusCode(), asks || f != null && f.action().getPath().equals(form), ms),
+                    f == null ? null : f.shape());
         } catch (IOException | IllegalArgumentException e) {
-            return new Look(0, false, 0);
+            return new Seen(new Look(0, false, 0), null);
         }
-    }
-
-    /** The app shows its login form instead of the page, with status 200. */
-    private boolean showsLogin(String html, URI at) {
-        LoginForm f = LoginForm.find(html, at).form();
-        return f != null && form != null && form.equals(f.action().getPath());
     }
 
     static HttpClient client() {
@@ -282,15 +390,19 @@ public final class TestLogin {
         for (Cookie c : cookies.values()) if (c.value().length() >= SECRET_COOKIE) all.add(c.value());
         for (String old : oldCookies) if (old.length() >= SECRET_COOKIE) all.add(old);
         secrets = BlankOut.of(all);
+        cookies.values().forEach(c -> names.add(c.name()));
+        named = BlankOut.named(names);
     }
 
     /** The text without the password and the cookies. */
     public String clean(String text) {
         Pattern p;
+        Pattern n;
         synchronized (this) {
             p = secrets;
+            n = named;
         }
-        return BlankOut.clean(p, text);
+        return BlankOut.cleanNamed(n, BlankOut.clean(p, text));
     }
 
     /** The login can't be used any more. What must not reach the app's log stays known until {@link #forget}. */
@@ -305,6 +417,8 @@ public final class TestLogin {
     public synchronized void forget() {
         end();
         secrets = null;
+        named = null;
+        names.clear();
     }
 
     /** Whether an address the app sent its visitors to belongs to the app itself. */

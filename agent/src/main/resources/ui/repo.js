@@ -457,7 +457,7 @@ const DBRepo = (() => {
     busy = false;
     setControls();
     if (e.error) {
-      setStatus("Quick Check failed: " + e.error, "bad");
+      setStatus("lost" in e ? e.error : "Quick Check failed: " + e.error, "bad");
     } else {
       const verdict = e.verdict || "complete";
       if (e.sustain) {

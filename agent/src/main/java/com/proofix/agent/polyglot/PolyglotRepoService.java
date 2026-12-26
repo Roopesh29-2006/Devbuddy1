@@ -126,7 +126,18 @@ public final class PolyglotRepoService implements AutoCloseable {
             String path,
             String body,
             List<Integer> levels,
-            int secondsPerLevel) {
+            int secondsPerLevel,
+            TestLogin login) {
+
+        /** Nobody is logged in. */
+        public QuickCheckRequest(String baseUrl, String method, String path, String body, List<Integer> levels, int secondsPerLevel) {
+            this(baseUrl, method, path, body, levels, secondsPerLevel, null);
+        }
+
+        /** The same check by a test account that opened the page before (see {@link TestLogin#open}). */
+        public QuickCheckRequest as(TestLogin account) {
+            return new QuickCheckRequest(baseUrl, method, path, body, levels, secondsPerLevel, account);
+        }
 
         public QuickCheckRequest {
             baseUrl = baseUrl == null ? "" : baseUrl.trim();
@@ -511,6 +522,10 @@ public final class PolyglotRepoService implements AutoCloseable {
 
     /** Runs a single HTTP health probe against any loopback app. */
     public HealthCheckResult runHealthCheck(String rawBaseUrl, String rawPath) {
+        return runHealthCheck(rawBaseUrl, rawPath, null);
+    }
+
+    private HealthCheckResult runHealthCheck(String rawBaseUrl, String rawPath, TestLogin login) {
         String baseUrl = normalizeBaseUrl(rawBaseUrl);
         String path = sanitizePathParams(rawPath);
         String fullUrl = baseUrl + path;
@@ -526,11 +541,11 @@ public final class PolyglotRepoService implements AutoCloseable {
                 .followRedirects(HttpClient.Redirect.NEVER)
                 .proxy(HttpClient.Builder.NO_PROXY)
                 .build()) {
-            HttpRequest req = HttpRequest.newBuilder(URI.create(fullUrl))
+            HttpRequest.Builder req = HttpRequest.newBuilder(URI.create(fullUrl))
                     .timeout(HEALTH_TIMEOUT)
-                    .GET()
-                    .build();
-            HttpResponse<Void> resp = client.send(req, HttpResponse.BodyHandlers.discarding());
+                    .GET();
+            if (login != null) login.apply(req, URI.create(fullUrl));
+            HttpResponse<Void> resp = client.send(req.build(), HttpResponse.BodyHandlers.discarding());
             double ms = (System.nanoTime() - t0) / 1e6;
             int code = resp.statusCode();
             return new HealthCheckResult(fullUrl, code >= 200 && code < 400, code, round2(ms), null);
@@ -559,7 +574,7 @@ public final class PolyglotRepoService implements AutoCloseable {
         LoopbackGuard.check(baseUrl);
         StepUp.checkLevels(request.levels());
 
-        HealthCheckResult health = runHealthCheck(baseUrl, effectivePath);
+        HealthCheckResult health = runHealthCheck(baseUrl, effectivePath, request.login());
         if (health.statusCode() == 0 && !health.ok()) {
             return new QuickCheckResult(
                     baseUrl, request.method(), effectivePath, health, List.of(),
@@ -589,7 +604,8 @@ public final class PolyglotRepoService implements AutoCloseable {
                     levelIdx + 1, totalLevels, users, 0, 0, 0, 0, 0, 0, 0, 0, 0, "running"));
 
             LoadGenerator.Spec spec = new LoadGenerator.Spec(
-                    baseUrl, request.method(), effectivePath, bodyBytes, users, perLevel, Duration.ZERO);
+                    baseUrl, request.method(), effectivePath, bodyBytes, users, perLevel, Duration.ZERO,
+                    request.login() == null ? null : request.login().visitor(effectivePath));
             LoadGenerator.Result res = levelRun.run(spec, snap -> {
                 double sec = Math.max(0.1, snap.elapsedMillis() / 1000.0);
                 emitProgress(progressListener, new QuickCheckProgress(
@@ -598,6 +614,7 @@ public final class PolyglotRepoService implements AutoCloseable {
                         round2(snap.avgMs()), round2(snap.p50Ms()), round2(snap.p95Ms()), round2(snap.p99Ms()), round2(snap.requests() / sec), "running"));
             });
 
+            if (request.login() != null) request.login().check();
             StepUp.Level level = new StepUp.Level(users, res, levelRun.trace());
             rawLevels.add(level);
 
@@ -632,6 +649,8 @@ public final class PolyglotRepoService implements AutoCloseable {
         StepUp.EarlyStop es = StepUp.earlyStop(rawLevels, request.levels());
         String summaryText = StepUp.text(effectivePath, perLevel, rawLevels, bp, es);
         if (levelRun.notCounted() != null) summaryText = summaryText.replace("(no traces were recorded)", "(" + levelRun.notCounted() + ")");
+
+        if (request.login() != null) summaryText += "\n" + TestLogin.SHARED;
 
         long totalReqs = summaries.stream().mapToLong(LevelSummary::requests).sum();
         long totalErrs = summaries.stream().mapToLong(LevelSummary::errors).sum();

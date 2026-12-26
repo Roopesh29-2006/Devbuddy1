@@ -1,5 +1,6 @@
 package com.proofix.agent.ui;
 
+import com.proofix.agent.polyglot.TestLogin;
 import com.proofix.agent.findings.Finding;
 import com.proofix.agent.polyglot.InsideLook;
 import com.proofix.agent.polyglot.PolyglotRepoService;
@@ -16,14 +17,14 @@ final class SustainCheck {
 
     /** {@code inside}: null when the requests can't be looked into; {@code beforeLook}: told when that begins. */
     static Outcome run(PolyglotRepoService service, InsideLook inside, String baseUrl, String path, long users, int targetMs, String instead,
-                       SustainLoad.Watch watch, Runnable beforeLook) throws AngioException {
-        Sustain flow = new Sustain(new SustainLoad(baseUrl, PolyglotRepoService.sanitizePathParams(path), watch), targetMs);
+                       TestLogin login, SustainLoad.Watch watch, Runnable beforeLook) throws AngioException {
+        Sustain flow = new Sustain(new SustainLoad(baseUrl, PolyglotRepoService.sanitizePathParams(path), login, watch), targetMs);
         Sustain.Result r = flow.run(users, instead);
         InsideLook.Seen seen = InsideLook.NOTHING;
         if (inside != null && !r.steps().isEmpty()) {
             beforeLook.run();
-            PolyglotRepoService.LevelRun looked = inside.open("GET", path, baseUrl);
-            service.runQuickCheck(new PolyglotRepoService.QuickCheckRequest(baseUrl, "GET", path, null, List.of(5, 50), 5), null, looked);
+            PolyglotRepoService.LevelRun looked = inside.open("GET", path, baseUrl, login);
+            service.runQuickCheck(new PolyglotRepoService.QuickCheckRequest(baseUrl, "GET", path, null, List.of(5, 50), 5, login), null, looked);
             seen = inside.seen();
         }
         StringBuilder text = new StringBuilder(r.headline()).append("\n").append(r.reason());
@@ -34,6 +35,7 @@ final class SustainCheck {
             text.append(seen.text().isEmpty() || seen.text().startsWith("Timing only") ? "\nDevBuddy couldn't look for a cause inside the requests."
                     : "\nDevBuddy's rules found no known cause inside the requests.");
         }
+        if (login != null) text.append("\n").append(TestLogin.SHARED);
         String details = r.steps().isEmpty() ? "" : flow.details(r) + (seen.text().isEmpty() ? "" : "\n" + seen.text())
                 + "\n" + com.proofix.agent.app.FullSpeed.line();
         return new Outcome(r, flow, seen, text.toString(), details);

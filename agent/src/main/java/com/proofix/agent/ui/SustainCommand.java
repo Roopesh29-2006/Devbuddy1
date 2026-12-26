@@ -115,7 +115,7 @@ public final class SustainCommand {
             InsideLook inside = s.notTraced() != null ? InsideLook.off(s.notTraced()) : InsideLook.on(service.paths(), s.analysis(), s.checkBegins());
             out.println("Testing whether " + page + " sustains " + Sustain.number(users) + " users: " + Sustain.number(Sustain.rateFor(users))
                     + " requests per second. The app is warmed up first; this takes one to three minutes.");
-            SustainCheck.Outcome o = SustainCheck.run(service, inside, s.app().baseUrl(), path, users, target, DevMode.instead(command), (rate, seconds, answered, errors, p95) -> {
+            SustainCheck.Outcome o = SustainCheck.run(service, inside, s.app().baseUrl(), path, users, target, DevMode.instead(command), null, (rate, seconds, answered, errors, p95) -> {
                 if (seconds % 5 == 0) out.println("  " + Sustain.number(rate) + " requests per second, " + seconds + " s: " + answered + " answered, " + errors + " failed");
             }, () -> out.println("Looking inside the requests for a cause..."));
             out.println();
