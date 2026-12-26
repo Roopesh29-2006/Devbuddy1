@@ -242,6 +242,15 @@ class AppStarterTest {
         }
     }
 
+    /** Found on django-oscar: the copies of a proof ran the old code, because "PYTHONPATH=src" was lost. */
+    @Test
+    void theCommandsOwnPythonPathIsKeptWithTracingOn() {
+        String sep = java.io.File.pathSeparator;
+        java.util.Map<String, String> tracing = java.util.Map.of("PYTHONPATH", "boot" + sep + "system");
+        assertEquals("boot" + sep + "src", AppStarter.pathAfterBoot(tracing, java.util.Map.of("PYTHONPATH", "src")).get("PYTHONPATH"));
+        assertEquals("boot" + sep + "system", AppStarter.pathAfterBoot(tracing, java.util.Map.of("A", "1")).get("PYTHONPATH"));
+    }
+
     // --- a real Flask app (skipped where Flask is not installed) ---
 
     private static String python() {
