@@ -196,10 +196,11 @@ Opus 5.5 high | context 84k (42%) | chat $1.23 | 5h $8.40, 61% used, full about 
 Costs from Claude Code's logs use API list prices, like `report`; a `+` means that a model has no price. Each run reads only what was added to the logs since the run before, and `setup` reads the older ones ahead. A narrow window gets shorter parts first, then fewer. To choose and order the parts, add `--show model,context,today` to its command in `.claude/settings.local.json` (`setup` keeps it); `NO_COLOR` turns colours off. Claude Code documents the status line for its terminal app; the desktop app may not show it, but the dashboard has the same numbers.
 
 #### Performance tools
-`diagnose` and `prove_fix` run [DevBuddy](PRODUCT_CONTEXT.md) on this machine; its jars must be built in a `devbuddy` folder next to this one. Both send load to the app, so a person must allow it first: `node packages/mcp-server/dist/cli.js approve --repo <project folder> --endpoint "*" --hours 2`.
+`sustain`, `diagnose` and `prove_fix` run [DevBuddy](PRODUCT_CONTEXT.md) on this machine; its jars must be built in a `devbuddy` folder next to this one. They send load to the app, so a person must allow it first: `node packages/mcp-server/dist/cli.js approve --repo <project folder> --endpoint "*" --hours 2`.
 
 | Tool | What it does |
 |---|---|
+| `sustain` | "Can this page handle 10,000 users?" Builds and starts the app, warms it up, sends that traffic twice and answers CAN, CANNOT or NOT KNOWN, with the likely cause. GET pages only. |
 | `diagnose` | Loads the pages in `devbuddy.yml` and reports p95 per level. On Node, and on Python 3.12+ with Flask, Starlette or FastAPI, it then repeats a few requests with timing on and names the slow function and line. For other stacks it reads the code and says the cause was not measured. |
 | `prove_fix` | Needs only the project, the endpoint and the branch with the fix, all committed. It starts both versions in separate copies, compares load results, answers and tests, and code gives the verdict: `PROVEN`, `IMPROVED`, `NO REAL CHANGE`, `WORSE` or `BROKE SOMETHING`. |
 | `job_status` | Waits for a run and returns the result. |

@@ -18,6 +18,7 @@ const CLAUDE_MD_BLOCK = `${START}
 - Before reading or searching code, call \`compile_context\` with the task. Need one more symbol: \`expand_symbols\`. Need a file's shape: \`file_outline\`. Where it is: \`find_symbol\`. Who uses it: \`find_references\`. In an empty project there is nothing to compile, so just write.
 - When you compile again, pass symbols already shown in this chat in \`exclude\`.
 - Change a whole function or class with \`edit_symbol\` instead of quoting the old code; rename with \`rename_symbol\`.
+- "Can it handle N users?": \`sustain\` with the page and the number; repeat its answer as it is.
 - Speed work: \`diagnose\` names the slow function, then fix it on a branch, commit, and \`prove_fix\` with the endpoint and the branch.
 - Give each step to the subagent named in the CTXbuddy hint; without one, or if this chat already runs that model, stay here. For a later step, or when a step fails, call \`route_step\` (with the number of \`failures\`) and use the subagent it returns.
 - Answer briefly. Do not repeat code you just wrote.

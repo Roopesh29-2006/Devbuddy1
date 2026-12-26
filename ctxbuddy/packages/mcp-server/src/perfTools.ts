@@ -21,6 +21,7 @@ import {
   proveArgs,
   readEvidence,
   scanArgs,
+  sustainArgs,
   writeDiagnosisPackets,
   type Job,
 } from "./devbuddy.js";
@@ -81,13 +82,42 @@ export function uncommitted(repoPath: string): string | null {
   );
 }
 
-/** diagnose, prove_fix, job_status, read_evidence. Long runs are background jobs so editors don't time out. */
+/** sustain, diagnose, prove_fix, job_status, read_evidence. Long runs are background jobs so editors don't time out. */
 export function registerPerfTools(
   server: McpServer,
   jobs = new JobManager(undefined, undefined, undefined, waitForQuiet),
   jarFinder = () => locateJar(),
   compiler = new ContextCompiler()
 ): JobManager {
+  server.tool(
+    "sustain",
+    "Can one page sustain N users? Use it for questions like \"can the orders page handle 10000 users?\". DevBuddy builds and starts the app from devbuddy.yml on this machine, warms it up, sends the requests that many people make (one click every 10 seconds each) at a fixed rate, measures twice, and answers CAN, CANNOT or NOT KNOWN with the likely cause. Measured by code, no AI: report its answer and reason as they are, and never turn NOT KNOWN into a yes or no. GET pages only, never pages that call a real payment or e-mail service. Background job of 2 to 5 minutes; poll job_status. Needs an approval covering the page.",
+    {
+      repoPath: z.string().describe("Absolute path to the app's repository"),
+      endpoint: z.string().describe('The page with a real address, like "GET /orders/7"'),
+      users: z.number().int().min(1).max(1_000_000_000).describe("How many people use the app at the same time"),
+      targetP95Ms: z.number().positive().max(60_000).optional().describe("The slowest 5% must answer within this; default: from the config"),
+      configPath: z.string().default("devbuddy.yml").describe("DevBuddy config, relative to repoPath"),
+    },
+    async ({ repoPath, endpoint, users, targetP95Ms, configPath }) => {
+      const jar = jarFinder();
+      if (!jar) return text(NO_JAR, true);
+      const page = normalizePage(endpoint);
+      if (!page.startsWith("GET ")) return text(`${page} may create or change data on every request, so only GET pages can be tested this way.`, true);
+      if (/[{}<>]|\/:/.test(page)) return text(`Give a real address instead of ${page}, for example with an id that exists.`, true);
+      const refusal = await checkApproval(repoPath, [page]);
+      if (refusal) return text(refusal, true);
+      try {
+        readAppConfig(path.resolve(repoPath, configPath)); // a missing file is said at once, not by the job
+      } catch (e) {
+        return text((e as Error).message, true);
+      }
+      const args = sustainArgs(jar, { repoPath, configPath, page, users, targetP95Ms });
+      const job = jobs.start("sustain", repoPath, `${page} with ${users} users`, args);
+      return text(JSON.stringify({ jobId: job.id, state: job.state, poll: "job_status" }));
+    }
+  );
+
   server.tool(
     "diagnose",
     "Run DevBuddy's deterministic load test (no AI) on the app described by devbuddy.yml, on this machine only. Set `users` to choose how many simulated users it steps up to. Starts a background job and returns its jobId; poll job_status. Writes one evidence packet per endpoint to .perf/evidence, with the likely cause: on Node and Python (3.12+, Flask or FastAPI) it traces a few requests and names the function that ran too often or too long. Needs an approval in .perf/approval.json.",
@@ -213,7 +243,7 @@ export function registerPerfTools(
 
   server.tool(
     "job_status",
-    "Progress of a diagnose / prove_fix job. Waits up to `wait` seconds for it to end, so call it again rather than sleeping. When done, includes the evidence. Without jobId, lists recent jobs.",
+    "Progress of a sustain / diagnose / prove_fix job. Waits up to `wait` seconds for it to end, so call it again rather than sleeping. When done, includes the evidence. Without jobId, lists recent jobs.",
     {
       jobId: z.string().optional(),
       tail: z.number().int().min(0).max(200).optional().describe("How many last output lines to include (default: 3 while running, 12 at the end)"),
