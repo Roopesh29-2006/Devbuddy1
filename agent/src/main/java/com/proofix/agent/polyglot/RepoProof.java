@@ -267,7 +267,7 @@ public final class RepoProof {
 
     private void measure(RepoAnalysis app, Request q, List<String> addresses, Copies.Plan plan, String what, Copies copies, Path appDir,
                          CommandWords.WithSettings given, List<String> tests, LinkedInstall linked, Path logs, String id, Map<String, Object> out)
-            throws Refused, AngioException {
+            throws Refused, AngioException, IOException {
         List<String> start = given.words();
         linked.check(copies.before(), copies.before().resolve(app.appPath()).normalize(), env);
         linked.check(copies.after(), copies.after().resolve(app.appPath()).normalize(), env);
@@ -298,27 +298,31 @@ public final class RepoProof {
             Path copy = fix ? copies.after() : copies.before();
             int run = (fix ? after : before).size() + 1;
             say.accept("Proof: starting " + name + " (run " + run + (run > 2 ? ", extra" : " of 2") + ")...");
-            RepoAnalysis there = in(app, copy, appDir, start);
-            AppStarter.Started s = AppStarter.start(service, there, AppStarter.line(java.util.stream.Stream.concat(given.prefix().stream(), there.startCommand().stream()).toList()), q.baseUrl(), q.healthPath(), false, x -> { }, approver,
-                    linked.roots().isEmpty() ? Map.of() : Map.of("PYTHONPATH", linked.first(copy)));
-            if (s.failure() != null) {
-                say.accept("Proof: " + name + " did not start: " + s.failure()); // with the app's last lines and paths: for the page only
-                String reason = s.failure().lines().findFirst().orElse("").strip().replaceAll("[.:]+$", "");
-                if (!fix) throw new Refused("your current code did not start from its copy (" + reason + "). A copy has only "
-                        + "what is in git, .env files and SQLite databases: does the app need another local file?");
-                afterProblem = "the app did not start from " + what + " (" + reason + ")";
-                break;
-            }
             Side side;
-            TestLogin account = logIn(q, name, out);
-            try {
-                side = side(q, addresses, s, fix, !broke, account);
-            } catch (LoginLostException e) {
-                q.login().end(); // no more logins, not even to the person's own app
-                out.put("lost", true);
-                throw new Refused(TestLogin.LOST + " on " + name + ". The app asked for it again, so there is no verdict");
-            } finally {
-                if (account != null) account.end();
+            TestLogin account;
+            try (OwnCode code = app.primaryLanguage().equals("python") ? new OwnCode(service.paths().root(), fix ? copies.afterRoot() : copies.beforeRoot(), copy.resolve(app.appPath()).normalize()) : null) {
+                RepoAnalysis there = in(app, copy, appDir, start);
+                AppStarter.Started s = AppStarter.start(service, there, AppStarter.line(java.util.stream.Stream.concat(given.prefix().stream(), there.startCommand().stream()).toList()), q.baseUrl(), q.healthPath(), false, x -> { }, approver,
+                        code == null ? Map.of() : code.env(linked.first(copy)));
+                if (s.failure() != null) {
+                    say.accept("Proof: " + name + " did not start: " + s.failure()); // with the app's last lines and paths: for the page only
+                    String reason = s.failure().lines().findFirst().orElse("").strip().replaceAll("[.:]+$", "");
+                    if (!fix) throw new Refused("your current code did not start from its copy (" + reason + "). A copy has only "
+                            + "what is in git, .env files and SQLite databases: does the app need another local file?");
+                    afterProblem = "the app did not start from " + what + " (" + reason + ")";
+                    break;
+                }
+                ownCode(code, OwnCode.STARTED, name);
+                account = logIn(q, name, out);
+                try {
+                    side = side(q, addresses, s, fix, !broke, account, () -> ownCode(code, OwnCode.OPENED, name));
+                } catch (LoginLostException e) {
+                    q.login().end(); // no more logins, not even to the person's own app
+                    out.put("lost", true);
+                    throw new Refused(TestLogin.LOST + " on " + name + ". The app asked for it again, so there is no verdict");
+                } finally {
+                    if (account != null) account.end();
+                }
             }
             service.stopApp();
             if (account != null) service.awaitLogEnd();
@@ -431,6 +435,17 @@ public final class RepoProof {
         return s.levels().isEmpty() ? Double.MAX_VALUE : s.levels().get(s.levels().size() - 1).p95Ms();
     }
 
+    private interface Look {
+        void now() throws Refused;
+    }
+
+    /** No verdict when the running copy uses code of another folder; which one is for the page only: it holds paths. */
+    private void ownCode(OwnCode code, String question, String name) throws Refused {
+        if (code == null) return;
+        String why = code.ask(question, x -> say.accept("Proof: " + name + " loaded " + x.module() + " from " + x.file() + ", not from its copy."));
+        if (why != null) throw new Refused(why);
+    }
+
     /** The one login after a start of a copy; null when nobody logs in. What the app prints is cleaned of it until its last line. */
     private TestLogin logIn(Request q, String name, Map<String, Object> out) throws Refused {
         if (q.login() == null) return null;
@@ -457,7 +472,7 @@ public final class RepoProof {
     }
 
     /** {@code load} false: the answers only. Answers first, then a short warm-up that isn't counted, then the load. */
-    private Side side(Request q, List<String> addresses, AppStarter.Started s, boolean fix, boolean load, TestLogin account) throws Refused, AngioException {
+    private Side side(Request q, List<String> addresses, AppStarter.Started s, boolean fix, boolean load, TestLogin account, Look opened) throws Refused, AngioException {
         String base = account == null ? q.baseUrl() : account.baseUrl();
         Set<String> ignored = AnswerCheck.ignoredFromEnv(env);
         List<AnswerCheck.Answers> answers = new ArrayList<>();
@@ -473,6 +488,7 @@ public final class RepoProof {
             }
             answers.add(got);
         }
+        opened.now(); // some code is loaded only when its page is opened
         if (!load || answers.stream().anyMatch(AnswerCheck.Answers::asks)) return new Side(List.of(), answers, null, s.notTraced() == null);
         PolyglotRepoService.QuickCheckRequest warm = new PolyglotRepoService.QuickCheckRequest(base, "GET", addresses.get(0), null,
                 List.of(q.levels().get(0)), WARM_UP_SECONDS).as(account);
