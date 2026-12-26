@@ -54,7 +54,7 @@ public final class AppStarter {
     }
 
     /** {@code more}: environment variables for this one start; its PYTHONPATH goes before the app's own. */
-    static Started start(PolyglotRepoService service, RepoAnalysis analysis, String command, String baseUrl, String healthPath,
+    public static Started start(PolyglotRepoService service, RepoAnalysis analysis, String command, String baseUrl, String healthPath,
                          boolean countRows, Consumer<String> output, Approver approver, Map<String, String> more) {
         PolyglotRepoService.StartAppRequest asked = PolyglotRepoService.StartAppRequest.custom(
                 analysis.repoPath(), command == null || command.isBlank() ? analysis.startCommandDisplay() : command, baseUrl, healthPath);
@@ -209,7 +209,7 @@ public final class AppStarter {
     }
 
     /** The words as one line that {@link CommandWords#split} reads back. */
-    static String line(List<String> words) {
+    public static String line(List<String> words) {
         return String.join(" ", words.stream().map(w -> w.isEmpty() || w.chars().anyMatch(Character::isWhitespace) ? "\"" + w + "\"" : w).toList());
     }
 

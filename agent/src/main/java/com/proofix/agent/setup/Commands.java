@@ -15,6 +15,7 @@ public final class Commands {
                    devbuddy doctor [--config devbuddy.yml]
                    devbuddy verify-host <https-url>
                    devbuddy test --config devbuddy.yml [--i-own-this-host]
+                   devbuddy sustain --page "GET /path" --users <n> [--config devbuddy.yml]
                    devbuddy chat ...   (see chat --help)""";
 
     static TestCommand.Env defaultEnv(Path cwd) throws com.proofix.runner.angio.AngioException {
@@ -27,6 +28,7 @@ public final class Commands {
         Path cwd = Path.of("").toAbsolutePath();
         return switch (args[0]) {
             case "ui" -> com.proofix.agent.ui.UiCommand.run(args, out, err);
+            case "sustain" -> com.proofix.agent.ui.SustainCommand.run(args, cwd, out, err);
             case "init" -> InitCommand.run(args, cwd, out, err);
             case "doctor" -> {
                 try {

@@ -121,11 +121,15 @@ public final class LocalApp {
 
     /** Runs {@code start.build} once in the app's folder; its output goes to {@code log}. No build set: ok. */
     public static Built build(DevBuddyConfig c, Path appDir, Path log, Map<String, String> env, Duration timeout) {
-        if (c.start().build() == null) return new Built(true, null, Duration.ZERO);
+        return c.start().build() == null ? new Built(true, null, Duration.ZERO) : build(c.start().build(), appDir, log, env, timeout);
+    }
+
+    /** The same for one given command. */
+    public static Built build(String command, Path appDir, Path log, Map<String, String> env, Duration timeout) {
         long t0 = System.nanoTime();
         try {
-            List<String> words = new ArrayList<>(CommandWords.split(c.start().build()));
-            words = windowsScript(words, appDir);
+            List<String> words = new ArrayList<>(CommandWords.split(command));
+            words = CommandWords.resolveIn(windowsScript(words, appDir), appDir); // npm is npm.cmd on Windows
             Files.createDirectories(log.toAbsolutePath().getParent());
             ProcessBuilder b = new ProcessBuilder(words).directory(appDir.toFile()).redirectErrorStream(true)
                     .redirectOutput(ProcessBuilder.Redirect.appendTo(log.toFile()));

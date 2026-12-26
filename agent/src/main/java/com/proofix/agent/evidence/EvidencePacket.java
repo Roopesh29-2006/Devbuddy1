@@ -29,7 +29,7 @@ public final class EvidencePacket {
      * {@code page} is "METHOD /path"; {@code runId} names the packet.
      */
     public static Map<String, Object> fromProof(Map<String, Object> result, String page, int targetP95Ms, String runId, Instant now) {
-        Map<String, Object> p = header("proof", runId, now, page);
+        Map<String, Object> p = header("proof", runId, now, page, "devbuddy prove_fix");
         p.put("targetP95Ms", targetP95Ms);
         Map<String, Object> repo = new LinkedHashMap<>();
         if (result.get("after") instanceof String s) repo.put("commit", s);
@@ -70,13 +70,14 @@ public final class EvidencePacket {
         return p;
     }
 
-    private static Map<String, Object> header(String kind, String runId, Instant now, String page) {
+    /** The fields every packet has; {@code producer}: the command that wrote it. */
+    public static Map<String, Object> header(String kind, String runId, Instant now, String page, String producer) {
         Map<String, Object> p = new LinkedHashMap<>();
         p.put("schemaVersion", SCHEMA_VERSION);
         p.put("kind", kind);
         p.put("runId", runId);
         p.put("createdAt", now.toString());
-        p.put("producer", "devbuddy prove_fix");
+        p.put("producer", producer);
         int sp = page.indexOf(' ');
         p.put("endpoint", Map.of("method", sp > 0 ? page.substring(0, sp) : "GET", "path", sp > 0 ? page.substring(sp + 1) : page));
         return p;

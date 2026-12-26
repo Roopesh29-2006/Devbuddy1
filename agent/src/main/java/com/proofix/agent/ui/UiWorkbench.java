@@ -1247,43 +1247,25 @@ public final class UiWorkbench implements AutoCloseable {
         int first = (int) Math.min(Integer.MAX_VALUE, wanted);
         events.emit("progress", Map.of("tag", "stepup", "state", "warmup", "page", pageLabel, "users", first));
         try {
-            SustainLoad traffic = new SustainLoad(req.baseUrl(), PolyglotRepoService.sanitizePathParams(req.path()), (rate, seconds, answered, errors, p95) -> {
+            SustainCheck.Outcome o = SustainCheck.run(repoService, inside, req.baseUrl(), req.path(), wanted, targetMs, com.proofix.agent.polyglot.DevMode.instead(startedWith()), (rate, seconds, answered, errors, p95) -> {
                 int users = (int) Sustain.usersFor(rate);
                 double per = seconds > 0 ? (double) answered / seconds : 0;
                 telemetry.updateLiveLoad(pageLabel, users, per, p95, p95, p95, p95, answered > 0 ? errors * 100.0 / answered : 0, answered, errors, "running");
                 events.emit("busy", Map.of("busy", true, "text", "Sending " + Sustain.number(rate) + " requests per second, like " + Sustain.number(users) + " users (" + seconds + " s)..."));
-            });
-            Sustain flow = new Sustain(traffic, targetMs);
-            Sustain.Result r = flow.run(wanted, com.proofix.agent.polyglot.DevMode.instead(startedWith()));
+            }, () -> events.emit("busy", Map.of("busy", true, "text", "Looking inside the requests for a cause...")));
+            Sustain.Result r = o.result();
             for (Sustain.Step s : r.steps()) {
                 int users = (int) Sustain.usersFor(s.rate());
                 double errors = s.errorShare() * 100;
                 telemetry.recordLevelPoint(new TelemetryCollector.LevelPoint(users, s.answered(), s.p95Ms(), s.p95Ms(), s.p95Ms(), errors));
                 events.emit("level", Map.of("tag", "stepup", "session", sessionId, "page", pageLabel, "users", users, "p95Ms", s.p95Ms(), "errors", Math.round(s.errorShare() * s.rate()),
-                        "requests", Math.round(s.answered()), "meetsTarget", flow.went(s)));
+                        "requests", Math.round(s.answered()), "meetsTarget", o.flow().went(s)));
             }
-            InsideLook.Seen seen = InsideLook.NOTHING;
-            if (inside != null && !r.steps().isEmpty()) {
-                events.emit("busy", Map.of("busy", true, "text", "Looking inside the requests for a cause..."));
-                PolyglotRepoService.LevelRun looked = inside.open(req.method(), req.path(), req.baseUrl());
-                repoService.runQuickCheck(new PolyglotRepoService.QuickCheckRequest(req.baseUrl(), "GET", req.path(), null, List.of(5, 50), 5), null, looked);
-                seen = inside.seen();
-            }
-            StringBuilder text = new StringBuilder(r.headline()).append("\n").append(r.reason());
-            if (!r.steps().isEmpty()) {
-                if (!seen.findings().isEmpty()) {
-                    text.append(r.answer() == Sustain.Answer.CAN ? "\nWorth fixing anyway: " : "\nPossible cause: ").append(seen.findings().get(0).text());
-                } else if (r.answer() != Sustain.Answer.CAN) {
-                    text.append(seen.problem() || seen.text().isEmpty() || seen.text().startsWith("Timing only") ? "\nDevBuddy couldn't look for a cause inside the requests."
-                            : "\nDevBuddy's rules found no known cause inside the requests.");
-                }
-            }
-            String details = r.steps().isEmpty() ? "" : flow.details(r) + (seen.text().isEmpty() ? "" : "\n" + seen.text());
-            events.emit("agent", Map.of("text", text.toString(), "details", details));
+            events.emit("agent", Map.of("text", o.text(), "details", o.details()));
             double most = r.steps().stream().mapToDouble(Sustain.Step::answered).max().orElse(0);
             events.emit("verdict", Map.of("page", pageLabel, "missed", r.answer() != Sustain.Answer.CAN, "line", r.headline()));
-            events.emit("quick_check_done", Map.of("page", pageLabel, "sustain", true, "verdict", r.headline(), "peakRps", most, "summary", text.toString(), "inside", seen.text(),
-                    "findings", com.proofix.agent.findings.Finding.json(seen.findings())));
+            events.emit("quick_check_done", Map.of("page", pageLabel, "sustain", true, "verdict", r.headline(), "peakRps", most, "summary", o.text(), "inside", o.seen().text(),
+                    "findings", com.proofix.agent.findings.Finding.json(o.seen().findings())));
         } catch (AngioException | RuntimeException e) {
             String msg = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
             events.emit("quick_check_done", Map.of("page", pageLabel, "error", msg));
