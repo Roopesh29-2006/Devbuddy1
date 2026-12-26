@@ -25,6 +25,17 @@ final class BlankOut {
         return secrets == null || text == null ? text : secrets.matcher(text).replaceAll(java.util.regex.Matcher.quoteReplacement(INSTEAD));
     }
 
+    /** Cookies by their names, for a value the app has just made up. Null when there is no name. */
+    static Pattern named(Collection<String> cookies) {
+        if (cookies.isEmpty()) return null;
+        String all = cookies.stream().distinct().sorted((a, b) -> b.length() - a.length()).map(Pattern::quote).collect(Collectors.joining("|"));
+        return Pattern.compile("(?<![\\w.-])((?:" + all + ")(?:\\\\*[\"'])?\\s*[=:]\\s*(?:\\\\*[\"'])?)[^\\s;,\"'}&\\\\]{8,}");
+    }
+
+    static String cleanNamed(Pattern names, String text) {
+        return names == null || text == null ? text : names.matcher(text).replaceAll("$1" + java.util.regex.Matcher.quoteReplacement(INSTEAD));
+    }
+
     private static String anyForm(int c) {
         String self = Character.toString(c);
         StringBuilder address = new StringBuilder();

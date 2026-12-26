@@ -22,6 +22,15 @@ class BlankOutTest {
         assertEquals("a *** b", BlankOut.clean(BlankOut.of(List.of(PASSWORD)), "a " + written + " b"), written);
     }
 
+    /** A session cookie that the app changes on its own is known by its name only. */
+    @Test
+    void aNewValueOfAKnownCookieIsBlankedToo() {
+        Pattern p = BlankOut.named(List.of("sid", "csrftoken"));
+        assertEquals("Set-Cookie: sid=***; Path=/", BlankOut.cleanNamed(p, "Set-Cookie: sid=abcdef1234567; Path=/"));
+        assertEquals("{'csrftoken': '***', \"sid\": \"***\"}", BlankOut.cleanNamed(p, "{'csrftoken': 'abcdef1234567', \"sid\": \"abc.def-1234567\"}"));
+        assertEquals("inside=abcdef1234567 sid=en", BlankOut.cleanNamed(p, "inside=abcdef1234567 sid=en"));
+    }
+
     @Test
     void everyWayOfWritingIt() throws Exception {
         String form = URLEncoder.encode(PASSWORD, StandardCharsets.UTF_8);
