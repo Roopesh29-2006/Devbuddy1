@@ -86,6 +86,8 @@ public final class LoginApp implements AutoCloseable {
         } else if (path.equals("/logout")) {
             sessions.clear();
             send(x, 200, "bye");
+        } else if (path.equals("/staff") && in && toolbar) {
+            send(x, 200, "<title>Redirect intercepted</title><a href=\"/about\">go on</a>");
         } else if (path.equals("/staff") && in) {
             send(x, 403, "not for you");
         } else if (!in && toolbar) {

@@ -119,6 +119,16 @@ class TestAccountTest {
         assertTrue(app.seen.stream().noneMatch(s -> s.contains("+cookie")), "nothing of the login is left: " + app.seen);
     }
 
+    /** A debug toolbar answers 200 to a page the account may not see: that page was not opened. */
+    @Test
+    void aRedirectThatAToolbarHoldsBackIsNoOpenedPage() throws Exception {
+        app.toolbar = true;
+        attached();
+        assertEquals("4 pages need a login. Use a test account?", checkAll(app.base).get("loginNote"));
+        assertEquals("Logged in with the test account: opened 5 of 6 pages, 3 more than before. 1 page only sends visitors on to another page. "
+                + "1 page was skipped: opening it may change something.", logIn(LoginApp.PASSWORD).get("text"));
+    }
+
     @Test
     void aWrongPasswordTestsNothing() throws Exception {
         attached();

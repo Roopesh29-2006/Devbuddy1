@@ -177,7 +177,7 @@ public final class TestLogin {
             double ms = Math.round((System.nanoTime() - t0) / 1e5) / 10.0;
             if (loggedIn) learn(to, r.headers());
             boolean asks = LoginGate.asksForLogin(r.statusCode(), r.headers().firstValue("Location").orElse(null), text);
-            return new Look(r.statusCode(), asks || r.statusCode() == 200 && text.contains("<form") && showsLogin(text, to), ms);
+            return new Look(LoginGate.heldBack(r.statusCode(), text) ? 302 : r.statusCode(), asks || r.statusCode() == 200 && text.contains("<form") && showsLogin(text, to), ms);
         } catch (IOException | IllegalArgumentException e) {
             return new Look(0, false, 0);
         }

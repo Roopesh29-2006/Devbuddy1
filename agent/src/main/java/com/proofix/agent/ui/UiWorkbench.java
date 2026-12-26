@@ -619,6 +619,7 @@ public final class UiWorkbench implements AutoCloseable {
                 double probeMs = 0.0;
                 String status;
                 boolean needsLogin = false;
+                boolean sentOn = false;
                 String skipped = writePages.refusal(method, ep.path());
                 boolean mayChange = skipped == null && (RealAddresses.pageActs(ep.path()) || known != null && RealAddresses.acts(known));
                 if (mayChange) skipped = RealAddresses.MAY_CHANGE;
@@ -641,6 +642,7 @@ public final class UiWorkbench implements AutoCloseable {
                     probeMs = Math.round(((System.nanoTime() - t0) / 1_000_000.0) * 10.0) / 10.0;
                     httpCode = resp.statusCode();
                     needsLogin = loginRules && LoginGate.asksForLogin(httpCode, resp.headers().firstValue("Location").orElse(null), beginning);
+                    sentOn = !needsLogin && LoginGate.heldBack(httpCode, beginning);
                     if (needsLogin) {
                         String to = LoginGate.address(httpCode, resp.headers().firstValue("Location").orElse(null), beginning);
                         if (to != null) loginAt.putIfAbsent(path, URI.create(baseUrl + path).resolve(to.strip()).toString());
@@ -677,6 +679,7 @@ public final class UiWorkbench implements AutoCloseable {
                 row.put("rps", 0.0);
                 if (skipped != null) row.put("note", skipped);
                 if (mayChange) row.put("mayChange", true);
+                if (sentOn) row.put("sentOn", true);
                 if (NO_ADDRESS.equals(status)) row.put("note", "not tested: DevBuddy found no real address for " + ep.path());
                 if (needsLogin) {
                     row.put("login", true);

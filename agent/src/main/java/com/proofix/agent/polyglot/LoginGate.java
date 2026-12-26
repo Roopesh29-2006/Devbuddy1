@@ -56,6 +56,11 @@ public final class LoginGate {
         return asksForLogin(status, location);
     }
 
+    /** Whether a debug toolbar shows a link instead of the redirect the app wanted: the page itself was not opened. */
+    public static boolean heldBack(int status, String beginning) {
+        return status == 200 && beginning != null && HELD_BACK.matcher(beginning).find();
+    }
+
     /** The address of the login page an answer leads to; null when it names none. */
     public static String address(int status, String location, String beginning) {
         if (status >= 300 && status < 400) return location;

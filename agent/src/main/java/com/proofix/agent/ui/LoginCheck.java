@@ -68,7 +68,11 @@ record LoginCheck(String baseUrl, List<PolyglotEndpoint> endpoints, List<Map<Str
 
     private static boolean open(Map<String, Object> row) {
         int code = ((Number) row.get("httpCode")).intValue();
-        return code >= 200 && code < 300 && !row.containsKey("login");
+        return code >= 200 && code < 300 && !row.containsKey("login") && !row.containsKey("sentOn");
+    }
+
+    private static boolean sendsOn(Map<String, Object> row) {
+        return row.containsKey("sentOn") || ((Number) row.get("httpCode")).intValue() / 100 == 3 && !row.containsKey("login");
     }
 
     private static boolean counts(Map<String, Object> row) {
@@ -108,7 +112,7 @@ record LoginCheck(String baseUrl, List<PolyglotEndpoint> endpoints, List<Map<Str
         if (lost) return new Result(TestLogin.LOST + ". The app asked for it again, so there is no result with the test account.", 0, 0, 0, null);
         long opened = out.stream().filter(LoginCheck::counts).filter(LoginCheck::open).count();
         long of = out.stream().filter(LoginCheck::counts).count();
-        long on = out.stream().filter(LoginCheck::counts).filter(r -> ((Number) r.get("httpCode")).intValue() / 100 == 3 && !r.containsKey("login")).count();
+        long on = out.stream().filter(LoginCheck::counts).filter(LoginCheck::sendsOn).count();
         long refused = out.stream().filter(r -> NOT_ALLOWED.equals(r.get("note"))).count();
         long skipped = out.stream().filter(r -> r.containsKey("mayChange")).count();
         String text = "Logged in with the test account: opened " + opened + " of " + of + " pages, " + (opened - before) + " more than before."
