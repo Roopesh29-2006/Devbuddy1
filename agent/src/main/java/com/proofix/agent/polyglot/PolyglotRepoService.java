@@ -437,7 +437,7 @@ public final class PolyglotRepoService implements AutoCloseable {
     PageLister.Listing listPages(StartAppRequest started, RepoAnalysis analysis, boolean countRows) {
         String python = analysis.startCommand().isEmpty() ? "python"
                 : CommandWords.resolveIn(analysis.startCommand(), started.repoPath()).get(0);
-        return PageLister.list(started.startCommand(), python, SafeStart.framework(started.startCommand(), analysis.primaryFramework()), started.repoPath(),
+        return PageLister.list(started.startCommand(), python, analysis.startCommand(), SafeStart.framework(started.startCommand(), analysis.primaryFramework()), started.repoPath(),
                 AppEnv.forApp(System.getenv(), started.env()), countRows, workspaceRoot.resolve("tools"), analysis.endpoints());
     }
 
