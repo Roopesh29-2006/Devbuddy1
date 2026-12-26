@@ -227,6 +227,8 @@ public final class PolyglotRepoService implements AutoCloseable {
     private RunningApp currentApp;
     private final Thread shutdownHook;
     private String managedId;
+    private volatile AppLog appLog;
+    private volatile Thread appLogThread;
 
     private Path notes() {
         return workspaceRoot.resolve("running");
@@ -346,6 +348,7 @@ public final class PolyglotRepoService implements AutoCloseable {
             if (saidPort.get() < 0) saidPort.set(StartFailure.saysPort(line));
             if (logListener != null) logListener.accept(line);
         }));
+        appLogThread = logs;
         long otherPortSince = 0;
         long nextNote = System.nanoTime() + NOTE_EVERY.toNanos();
 
@@ -679,15 +682,39 @@ public final class PolyglotRepoService implements AutoCloseable {
         }
     }
 
-    private static void streamProcessLogs(Process proc, Path logFile, Consumer<String> listener) {
+    /**
+     * From now on {@code by} cleans every line of the started app before it is saved or shown; the lines wait until
+     * {@link #goLog}. {@code atEnd} runs after the app's last line. False when no started app is writing a log.
+     */
+    public boolean cleanLog(java.util.function.UnaryOperator<String> by, Runnable atEnd) {
+        AppLog log = appLog;
+        if (log == null || !log.clean(by, atEnd)) return false;
+        log.hold();
+        return true;
+    }
+
+    public void goLog() {
+        AppLog log = appLog;
+        if (log != null) log.go();
+    }
+
+    /** After a stop: until the app's last lines are written. */
+    public void awaitLogEnd() {
+        Thread t = appLogThread;
+        if (t != null) awaitLog(t);
+    }
+
+    private void streamProcessLogs(Process proc, Path logFile, Consumer<String> listener) {
         try (BufferedReader reader = new BufferedReader(new InputStreamReader(proc.getInputStream(), StandardCharsets.UTF_8));
              BufferedWriter writer = Files.newBufferedWriter(logFile, StandardCharsets.UTF_8,
                      StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING)) {
-            String line;
-            while ((line = reader.readLine()) != null) {
-                writer.write(line);
-                writer.newLine();
-                if (!reader.ready()) writer.flush(); // not after every line: an app that prints a lot would wait for the disk
+            AppLog log = new AppLog(line -> {
+                try {
+                    writer.write(line);
+                    writer.newLine();
+                } catch (IOException e) {
+                    throw new java.io.UncheckedIOException(e);
+                }
                 if (listener != null) {
                     try {
                         listener.accept(line);
@@ -695,8 +722,24 @@ public final class PolyglotRepoService implements AutoCloseable {
                         // listener must not disrupt logging
                     }
                 }
+            }, () -> {
+                try {
+                    writer.flush();
+                } catch (IOException e) {
+                    throw new java.io.UncheckedIOException(e);
+                }
+            });
+            appLog = log;
+            try {
+                String line;
+                while ((line = reader.readLine()) != null) {
+                    log.line(line);
+                    if (!reader.ready()) writer.flush(); // not after every line: an app that prints a lot would wait for the disk
+                }
+            } finally {
+                log.end();
             }
-        } catch (IOException ignored) {
+        } catch (IOException | java.io.UncheckedIOException ignored) {
             // stream closed on process exit
         }
     }

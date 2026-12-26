@@ -16,11 +16,15 @@ final class AppLog {
     static final int MOST_WAITING = 20_000;
 
     private final Consumer<String> out;
+    private final Runnable flush;
+    private Runnable atEnd = () -> { };
     private UnaryOperator<String> clean = UnaryOperator.identity();
     private List<String> waiting;
+    private boolean ended;
 
-    AppLog(Consumer<String> out) {
+    AppLog(Consumer<String> out, Runnable flush) {
         this.out = out;
+        this.flush = flush;
     }
 
     synchronized void line(String line) {
@@ -32,8 +36,20 @@ final class AppLog {
         if (waiting.size() > MOST_WAITING) out.accept(clean.apply(waiting.remove(0)));
     }
 
-    synchronized void clean(UnaryOperator<String> by) {
-        clean = by == null ? UnaryOperator.identity() : by;
+    /** {@code atEnd}: run when the app has printed its last line; until then a secret must stay known here. False when it has. */
+    synchronized boolean clean(UnaryOperator<String> by, Runnable atEnd) {
+        if (ended) return false;
+        clean = by;
+        this.atEnd = atEnd;
+        return true;
+    }
+
+    synchronized void end() {
+        go();
+        ended = true;
+        atEnd.run();
+        clean = UnaryOperator.identity();
+        atEnd = () -> { };
     }
 
     /** From now on lines wait until {@link #go}. */
@@ -46,5 +62,6 @@ final class AppLog {
         List<String> lines = waiting;
         waiting = null;
         for (String l : lines) out.accept(clean.apply(l));
+        flush.run();
     }
 }

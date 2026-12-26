@@ -9,7 +9,9 @@ import java.util.List;
 import java.util.regex.Pattern;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** A password leaves no trace in an app's log, however the app writes it. */
 class BlankOutTest {
@@ -52,17 +54,22 @@ class BlankOutTest {
     @Test
     void linesWaitDuringALoginAndComeCleanAndInOrder() {
         List<String> out = new ArrayList<>();
-        AppLog log = new AppLog(out::add);
+        AppLog log = new AppLog(out::add, () -> { });
         log.line("before");
         log.hold();
         log.line("cookie abcdefgh1");
         assertEquals(List.of("before"), out);
         Pattern p = BlankOut.of(List.of("abcdefgh1"));
-        log.clean(l -> BlankOut.clean(p, l));
+        boolean[] ended = {false};
+        log.clean(l -> BlankOut.clean(p, l), () -> ended[0] = true);
         log.go();
         log.line("again abcdefgh1");
-        log.clean(null);
+        log.hold();
+        log.line("last abcdefgh1");
+        assertFalse(ended[0]);
+        log.end();
+        assertTrue(ended[0], "only now the secret may be forgotten");
         log.line("after");
-        assertEquals(List.of("before", "cookie ***", "again ***", "after"), out);
+        assertEquals(List.of("before", "cookie ***", "again ***", "last ***", "after"), out);
     }
 }
