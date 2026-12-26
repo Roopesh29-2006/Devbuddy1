@@ -105,16 +105,28 @@ export async function runApp(verb: "start-app" | "test-app", cfg: AppConfig, dir
   return runToEnd(`java ${cfg.javaArgs} -jar "${findJar(dir, cfg.jar)}" ${cfg.appArgs}`, dir, env);
 }
 
-/** Ends a process we started, and everything it started. */
-export function stopTree(child: ChildProcess): void {
+/** Ends a process we started, and everything it started. Resolves once they are gone, so the port is free again. */
+export async function stopTree(child: ChildProcess, maxWaitMs = 5000): Promise<void> {
   if (child.pid === undefined || child.exitCode !== null) return;
   if (process.platform === "win32") {
     spawnSync("taskkill", ["/pid", String(child.pid), "/T", "/F"], { windowsHide: true, stdio: "ignore" });
     return;
   }
-  try {
-    process.kill(-child.pid, "SIGTERM"); // started detached, so it leads its own group
-  } catch {
-    child.kill("SIGTERM");
+  const group = -child.pid; // started detached, so it leads its own group
+  const signal = (name: NodeJS.Signals | 0) => {
+    try {
+      return process.kill(group, name);
+    } catch {
+      return false; // nothing of the group is left
+    }
+  };
+  signal("SIGTERM");
+  const until = Date.now() + maxWaitMs;
+  while (signal(0)) {
+    if (Date.now() > until) {
+      signal("SIGKILL");
+      return;
+    }
+    await new Promise((r) => setTimeout(r, 50));
   }
 }

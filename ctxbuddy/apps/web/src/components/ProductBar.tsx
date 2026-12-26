@@ -55,3 +55,29 @@ export function ProductBar({ product, onChange }: { product: Product; onChange: 
     </div>
   );
 }
+
+/** The same bar on the light pages. DevBuddy keeps the one above. */
+export function SiteBar({ product, onChange }: { product: Product; onChange: (p: Product) => void }) {
+  return (
+    <div className="sticky top-0 z-40 flex h-(--bar) items-center justify-between gap-3 border-b border-line bg-ground px-3 sm:px-[clamp(20px,4vw,56px)]">
+      <button type="button" onClick={() => onChange("home")} className="min-h-11 cursor-pointer whitespace-nowrap text-[1.0625rem] font-bold tracking-tight max-[430px]:hidden">
+        CTX × DevBuddy
+      </button>
+      <nav aria-label="Product" className="flex h-full gap-1 max-[430px]:w-full max-[430px]:justify-between sm:gap-3">
+        {ITEMS.map(({ id, label }) => (
+          <button
+            key={id}
+            type="button"
+            aria-current={product === id ? "page" : undefined}
+            onClick={() => onChange(id)}
+            className={`h-full cursor-pointer whitespace-nowrap border-y-3 border-transparent px-1.5 text-[0.9375rem] sm:px-2 ${
+              product === id ? "border-b-ink font-semibold text-ink" : "font-medium text-ink-2 hover:text-ink"
+            }`}
+          >
+            {label}
+          </button>
+        ))}
+      </nav>
+    </div>
+  );
+}

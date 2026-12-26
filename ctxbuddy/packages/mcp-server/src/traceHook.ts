@@ -29,11 +29,13 @@ if (outFile && root) install(outFile, root);
 function install(out: string, appRoot: string): void {
   const current = new AsyncLocalStorage<Map<string, Step>>();
   const fold = (p: string) => (process.platform === "win32" ? p.toLowerCase() : p);
-  const base = fold(path.resolve(appRoot) + path.sep);
+  // A project opened through a linked folder is loaded by its real name.
+  const bases = [path.resolve(appRoot), fs.realpathSync(appRoot)].map((p) => fold(p + path.sep));
   /** Path inside the project, or null for packages and anything outside it. */
   const own = (file: string): string | null => {
     const full = path.resolve(file);
-    if (!fold(full).startsWith(base) || /[\\/]node_modules[\\/]/.test(full)) return null;
+    const base = bases.find((b) => fold(full).startsWith(b));
+    if (!base || /[\\/]node_modules[\\/]/.test(full)) return null;
     return full.slice(base.length).replace(/\\/g, "/");
   };
 

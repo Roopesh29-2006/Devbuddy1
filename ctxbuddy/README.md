@@ -78,11 +78,12 @@ Useful scripts:
 ## 3 Ways to Use CTX//COMPILE
 
 ### 1. Interactive Web Dashboard (`http://localhost:5173`)
-- **Simple Mode (default):** Point at any local folder or public GitHub URL, describe your task in plain English, pick Quick (1,500) / Balanced (3,000) / Deep (6,000) context size, and copy a ready-to-paste prompt or run a live AI safety check.
-- **Compare Mode:** Side-by-side **Without vs. With CTX//COMPILE** execution showing exact token savings, cost savings, latency speedup, and Tree-sitter syntax gate escalation.
-- **Pro View:** Interactive React Flow AST dependency graph (Tier 1/2/3 color-coded nodes, Focus Core / Fit All, MiniMap, live symbol expansion), 4-stage pipeline trace, and FinOps telemetry dashboard.
-- **Workspaces Tab:** Manage multi-tenant SaaS workspaces (`free` / `pro` / `team`), track monthly token quotas, mint scoped `ctx_live_...` proxy API keys (shown once, stored as SHA-256 hashes), and revoke keys instantly.
-- **Runtime AI Provider Keys:** Click the provider pill in the header to configure **Gemini**, **OpenAI**, **Groq**, **Ollama (local keyless)**, or any **Custom** OpenAI-compatible endpoint in memory (raw API keys are never written to disk).
+- **Home:** The landing page. Its first screen and the CTXbuddy scene show one real compiler run on this repository; record it again with `node apps/web/scripts/landing-data.mjs`. The DevBuddy scene shows recorded requests to a demo shop (`apps/web/scripts/landing-proof.mjs`) and the verdicts of `prove_fix`.
+- **Simple (default):** Point at any local folder or public GitHub URL, describe your task in plain English, pick Quick (1,500) / Balanced (3,000) / Deep (6,000) context size, and copy a ready-to-paste prompt or run a live AI safety check.
+- **Compare:** Side-by-side **Without vs. With CTX//COMPILE** execution showing exact token savings, cost savings, latency speedup, and Tree-sitter syntax gate escalation.
+- **Pro view:** Interactive React Flow AST dependency graph (Tier 1/2/3 color-coded nodes, Focus Core / Fit All, MiniMap, live symbol expansion), 4-stage pipeline trace, and FinOps telemetry dashboard.
+- **Workspaces:** Manage multi-tenant SaaS workspaces (`free` / `pro` / `team`), track monthly token quotas, mint scoped `ctx_live_...` proxy API keys (shown once, stored as SHA-256 hashes), and revoke keys instantly.
+- **Runtime AI Provider Keys:** Click **AI: simulated** in the header to configure **Gemini**, **OpenAI**, **Groq**, **Ollama (local keyless)**, or any **Custom** OpenAI-compatible endpoint in memory (raw API keys are never written to disk).
 
 ### 2. Automatic MCP Server for Coding Agents
 Auto-configure Antigravity, Cursor, and Claude Code in one command (creates `.bak` backups before touching existing files):
@@ -290,6 +291,7 @@ Or enable automated Pull Request comments via [.github/workflows/ctx-pr-bot.yml]
 ```text
 .
 ├── .github/workflows/
+│   ├── tests.yml      # Build and all tests on Linux and Windows, on every push
 │   └── ctx-pr-bot.yml # Automated GitHub Action posting AST blast-radius PR comments
 ├── packages/
 │   ├── compiler/      # @ctx-compile/compiler — Tree-sitter AST parser, .ctxignore, incremental cache, RepoWatcher, ranking, packer
@@ -309,6 +311,8 @@ Or enable automated Pull Request comments via [.github/workflows/ctx-pr-bot.yml]
 ---
 
 ## Router HTTP API Reference (`http://localhost:4100`)
+
+The server answers this computer only. Other websites are refused, and other computers need a token: see [Who may use the server](DEPLOY.md#who-may-use-the-server).
 
 | Method | Endpoint | Description |
 | --- | --- | --- |

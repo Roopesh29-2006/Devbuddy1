@@ -96,7 +96,7 @@ export async function tracePages(
       }
     }
   } finally {
-    stopTree(child);
+    await stopTree(child);
   }
   const lines = await readJsonLines<PageTrace & { id: string; note?: string }>(out);
   const reason = lines.find((l) => l.note)?.note;

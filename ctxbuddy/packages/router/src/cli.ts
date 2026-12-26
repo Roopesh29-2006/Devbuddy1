@@ -3,7 +3,7 @@ import path from "node:path";
 import { createRouterServer } from "./server.js";
 
 const port = Number(process.env.PORT ?? 4100);
-const host = process.env.HOST ?? "0.0.0.0";
+const host = process.env.HOST ?? "127.0.0.1";
 const defaultRepoPath = path.resolve(
   process.env.CTX_COMPILE_REPO ?? process.cwd()
 );
@@ -22,6 +22,13 @@ const handle = createRouterServer({
 
 const info = await handle.start(port, host);
 console.log(`[@ctx-compile/router] Listening on ${info.url}`);
+if (!["127.0.0.1", "::1"].includes(info.host)) {
+  console.log(
+    process.env.CTX_ADMIN_TOKEN
+      ? "[@ctx-compile/router] Open to the network: other computers need the admin token."
+      : "[@ctx-compile/router] Open to the network, but CTX_ADMIN_TOKEN is not set: other computers get only /health, and chat completions with a workspace key."
+  );
+}
 console.log(`[@ctx-compile/router] Default repo: ${defaultRepoPath}`);
 console.log(
   `[@ctx-compile/router] Auto-Sync watcher: ${enableWatcher ? "enabled" : "disabled"}`

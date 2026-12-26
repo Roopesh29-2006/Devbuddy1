@@ -315,7 +315,7 @@ describe("HTTP Router Server Endpoints", () => {
       method: "OPTIONS",
     });
     assert.equal(optRes.status, 204);
-    assert.equal(optRes.headers.get("access-control-allow-origin"), "*");
+    assert.equal(optRes.headers.get("access-control-allow-origin"), null);
 
     const healthRes = await fetch(`${baseUrl}/health`);
     assert.equal(healthRes.status, 200);
@@ -684,6 +684,7 @@ describe("SaaS SQLite Store, Multi-Workspace Telemetry & Scoped Proxy Keys", () 
     // CORS allows DELETE + SaaS headers
     const optRes = await fetch(`${baseUrl}/api/workspaces`, {
       method: "OPTIONS",
+      headers: { Origin: "http://localhost:5173" },
     });
     assert.equal(optRes.status, 204);
     assert.ok(

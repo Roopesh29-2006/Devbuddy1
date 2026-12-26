@@ -38,30 +38,30 @@ const PROVIDER_CARDS: Array<{
   {
     id: "gemini",
     title: "Google Gemini",
-    subtitle: "Flash + Pro via OpenAI endpoint",
+    subtitle: "Flash and Pro",
     badge: "Fast & Low Cost",
   },
   {
     id: "openai",
     title: "OpenAI",
-    subtitle: "GPT-4o mini + GPT-4o",
+    subtitle: "GPT-4o mini and GPT-4o",
   },
   {
     id: "groq",
     title: "Groq",
-    subtitle: "Ultra-fast Llama 3.1 / 3.3",
+    subtitle: "Llama 3.1 and 3.3",
     badge: "Sub-second",
   },
   {
     id: "ollama",
-    title: "Local Ollama",
-    subtitle: "Qwen 2.5 Coder on localhost",
+    title: "Ollama",
+    subtitle: "Qwen 2.5 Coder on this computer",
     badge: "No Key Needed",
   },
   {
     id: "custom",
-    title: "Custom OpenAI-Compatible",
-    subtitle: "vLLM, LiteLLM, OpenRouter, etc.",
+    title: "Custom",
+    subtitle: "vLLM, LiteLLM, OpenRouter",
   },
 ];
 
@@ -226,7 +226,7 @@ export function ProviderSettingsModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-ink/50 p-4"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -235,10 +235,10 @@ export function ProviderSettingsModal({
         role="dialog"
         aria-modal="true"
         aria-labelledby="provider-modal-title"
-        className="w-full max-w-2xl rounded-2xl border border-white/15 bg-[#0e0e13] shadow-[0_24px_80px_-12px_rgba(0,0,0,0.9)] overflow-hidden max-h-[92vh] flex flex-col"
+        className="w-full max-w-2xl rounded-2xl border border-line bg-well shadow-2xl overflow-hidden max-h-[92vh] flex flex-col"
       >
         {/* Header */}
-        <div className="flex items-center justify-between gap-3 px-5 py-4 border-b border-white/10 bg-[#121218]">
+        <div className="flex items-center justify-between gap-3 px-5 py-4 border-b border-line bg-sheet">
           <div className="flex items-center gap-2.5">
             <div className="flex h-8 w-8 items-center justify-center rounded-lg border border-emerald-500/35 bg-emerald-500/15 text-emerald-400">
               <KeyRound className="w-4 h-4" />
@@ -248,10 +248,10 @@ export function ProviderSettingsModal({
                 id="provider-modal-title"
                 className="text-sm font-semibold text-zinc-100"
               >
-                AI Provider &amp; Live Keys
+                AI provider and key
               </h2>
               <p className="text-xs text-zinc-400">
-                Switch between Simulation Mode and live LLM routing (Gemini, OpenAI, Groq, Ollama, Custom).
+                Without a key, answers are simulated. With one, they come from the provider.
               </p>
             </div>
           </div>
@@ -281,7 +281,7 @@ export function ProviderSettingsModal({
           {/* Provider Selector Cards */}
           <div className="space-y-2">
             <label className="block text-xs font-medium text-zinc-300">
-              Select AI Provider
+              AI provider
             </label>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
               {PROVIDER_CARDS.map((card) => {
@@ -293,8 +293,8 @@ export function ProviderSettingsModal({
                     onClick={() => handleSelectProvider(card.id)}
                     className={`flex flex-col justify-between rounded-xl border p-3 text-left transition cursor-pointer ${
                       selected
-                        ? "border-emerald-500/60 bg-emerald-500/12 shadow-[0_0_20px_-8px_rgba(16,185,129,0.5)]"
-                        : "border-white/10 bg-[#13131a] hover:border-white/25 hover:bg-white/[0.04]"
+                        ? "border-emerald-500/60 bg-emerald-500/12 "
+                        : "border-line bg-sheet hover:border-line hover:bg-white/[0.04]"
                     }`}
                   >
                     <div className="flex flex-wrap items-center justify-between gap-1.5">
@@ -302,12 +302,12 @@ export function ProviderSettingsModal({
                         {card.title}
                       </span>
                       {card.badge && (
-                        <span className="whitespace-nowrap shrink-0 rounded border border-white/10 bg-white/[0.06] px-1.5 py-0.5 text-[9.5px] font-mono text-zinc-300">
+                        <span className="whitespace-nowrap shrink-0 rounded border border-line bg-white/[0.06] px-1.5 py-0.5 text-xs font-mono text-zinc-300">
                           {card.badge}
                         </span>
                       )}
                     </div>
-                    <p className="mt-1.5 text-[11px] text-zinc-400 leading-snug">
+                    <p className="mt-1.5 text-xs text-zinc-400 leading-snug">
                       {card.subtitle}
                     </p>
                   </button>
@@ -326,7 +326,7 @@ export function ProviderSettingsModal({
                 API Key {!requiresKey && <span className="text-zinc-500">(Optional for {provider})</span>}
               </label>
               {config.hasApiKey && config.maskedApiKey && (
-                <span className="rounded border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 font-mono text-[10.5px] text-emerald-300">
+                <span className="rounded border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 font-mono text-xs text-emerald-300">
                   Saved: {config.maskedApiKey}
                 </span>
               )}
@@ -340,13 +340,13 @@ export function ProviderSettingsModal({
                 onChange={(e) => setApiKeyInput(e.target.value)}
                 placeholder={
                   !requiresKey
-                    ? "Local Ollama runs locally — no API key needed"
+                    ? "Ollama runs locally — no API key needed"
                     : config.hasApiKey
                     ? "Leave blank to keep saved key, or paste a new key"
                     : "Paste your provider API key (e.g. AIza... or sk-...)"
                 }
                 autoComplete="off"
-                className="w-full rounded-xl border border-white/12 bg-[#09090d] pl-3.5 pr-10 py-2.5 font-mono text-xs text-zinc-100 placeholder:text-zinc-500 focus:border-emerald-500/60 focus:outline-none focus:ring-2 focus:ring-emerald-500/15"
+                className="w-full rounded-xl border border-line bg-well pl-3.5 pr-10 py-2.5 font-mono text-xs text-zinc-100 placeholder:text-zinc-500 focus:border-emerald-500/60 focus:outline-none focus:ring-2 focus:ring-emerald-500/15"
               />
               <button
                 type="button"
@@ -358,11 +358,11 @@ export function ProviderSettingsModal({
               </button>
             </div>
 
-            <p className="flex items-center gap-1.5 text-[11px] text-zinc-400">
+            <p className="flex items-center gap-1.5 text-xs text-zinc-400">
               <Lock className="w-3 h-3 text-emerald-400 shrink-0" />
               <span>
-                Held in local server memory only — never written to disk or telemetry.
-                {provider === "ollama" && " Local Ollama requires no API key."}
+                The key stays in the memory of the server on your computer. It is not written to disk.
+                {provider === "ollama" && " Ollama requires no API key."}
               </span>
             </p>
           </div>
@@ -375,14 +375,14 @@ export function ProviderSettingsModal({
                 className="text-xs font-medium text-zinc-300 flex items-center gap-1.5"
               >
                 <Cpu className="w-3.5 h-3.5 text-emerald-400" />
-                Fast Model (Simple Tasks)
+                Fast model, for simple tasks
               </label>
               <input
                 id="provider-fast-model"
                 type="text"
                 value={fastModel}
                 onChange={(e) => setFastModel(e.target.value)}
-                className="w-full rounded-xl border border-white/12 bg-[#09090d] px-3 py-2 font-mono text-xs text-zinc-100 focus:border-emerald-500/60 focus:outline-none"
+                className="w-full rounded-xl border border-line bg-well px-3 py-2 font-mono text-xs text-zinc-100 focus:border-emerald-500/60 focus:outline-none"
               />
             </div>
 
@@ -392,14 +392,14 @@ export function ProviderSettingsModal({
                 className="text-xs font-medium text-zinc-300 flex items-center gap-1.5"
               >
                 <Sparkles className="w-3.5 h-3.5 text-violet-400" />
-                Frontier Model (Complex / Escalated)
+                Stronger model, for difficult tasks
               </label>
               <input
                 id="provider-frontier-model"
                 type="text"
                 value={frontierModel}
                 onChange={(e) => setFrontierModel(e.target.value)}
-                className="w-full rounded-xl border border-white/12 bg-[#09090d] px-3 py-2 font-mono text-xs text-zinc-100 focus:border-emerald-500/60 focus:outline-none"
+                className="w-full rounded-xl border border-line bg-well px-3 py-2 font-mono text-xs text-zinc-100 focus:border-emerald-500/60 focus:outline-none"
               />
             </div>
           </div>
@@ -409,14 +409,14 @@ export function ProviderSettingsModal({
               htmlFor="provider-base-url"
               className="text-xs font-medium text-zinc-300"
             >
-              OpenAI-Compatible Base URL
+              Base URL
             </label>
             <input
               id="provider-base-url"
               type="text"
               value={baseUrl}
               onChange={(e) => setBaseUrl(e.target.value)}
-              className="w-full rounded-xl border border-white/12 bg-[#09090d] px-3 py-2 font-mono text-xs text-zinc-300 focus:border-emerald-500/60 focus:outline-none"
+              className="w-full rounded-xl border border-line bg-well px-3 py-2 font-mono text-xs text-zinc-300 focus:border-emerald-500/60 focus:outline-none"
             />
           </div>
 
@@ -440,19 +440,19 @@ export function ProviderSettingsModal({
         </div>
 
         {/* Footer Actions */}
-        <div className="flex flex-wrap items-center justify-between gap-2.5 px-5 py-3.5 border-t border-white/10 bg-[#121218]">
+        <div className="flex flex-wrap items-center justify-between gap-2.5 px-5 py-3.5 border-t border-line bg-sheet">
           <button
             type="button"
             onClick={() => void handleResetToSimulation()}
             disabled={busy || !backendOnline}
-            className="flex items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.03] px-3 py-2 text-xs font-medium text-zinc-300 hover:bg-white/[0.08] hover:text-white transition cursor-pointer disabled:opacity-45"
+            className="flex items-center gap-1.5 rounded-lg border border-line bg-white/[0.03] px-3 py-2 text-xs font-medium text-zinc-300 hover:bg-white/[0.08] hover:text-white transition cursor-pointer disabled:opacity-45"
           >
             {isResetting ? (
               <Loader2 className="w-3.5 h-3.5 animate-spin" />
             ) : (
               <RotateCcw className="w-3.5 h-3.5" />
             )}
-            <span>Reset to Simulation</span>
+            <span>Back to simulated</span>
           </button>
 
           <div className="flex items-center gap-2">
@@ -460,28 +460,28 @@ export function ProviderSettingsModal({
               type="button"
               onClick={() => void handleTest()}
               disabled={busy || !backendOnline}
-              className="flex items-center gap-1.5 rounded-lg border border-white/15 bg-zinc-900 px-3.5 py-2 text-xs font-semibold text-zinc-200 hover:bg-zinc-800 hover:border-white/25 transition cursor-pointer disabled:opacity-45"
+              className="flex items-center gap-1.5 rounded-lg border border-line bg-zinc-900 px-3.5 py-2 text-xs font-semibold text-zinc-200 hover:bg-zinc-800 hover:border-line transition cursor-pointer disabled:opacity-45"
             >
               {isTesting ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin text-cyan-400" />
               ) : (
                 <Wifi className="w-3.5 h-3.5 text-cyan-400" />
               )}
-              <span>Test Connection</span>
+              <span>Test the connection</span>
             </button>
 
             <button
               type="button"
               onClick={() => void handleSave()}
               disabled={busy || !backendOnline}
-              className="flex items-center gap-1.5 rounded-lg bg-gradient-to-r from-emerald-500 to-cyan-500 px-4 py-2 text-xs font-semibold text-zinc-950 shadow-[0_0_20px_-6px_rgba(16,185,129,0.65)] hover:brightness-110 transition cursor-pointer disabled:opacity-45"
+              className="flex items-center gap-1.5 rounded-lg bg-zinc-100 px-4 py-2 text-xs font-semibold text-zinc-950 hover:bg-zinc-200 transition cursor-pointer disabled:opacity-45"
             >
               {isSaving ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
               ) : (
                 <KeyRound className="w-3.5 h-3.5" />
               )}
-              <span>Save &amp; Enable Live AI</span>
+              <span>Save</span>
             </button>
           </div>
         </div>

@@ -21,5 +21,11 @@ services:
         value: /data/saas.sqlite
       - key: REQUIRE_API_KEY
         value: "1"
+      # Other computers, your dashboard included, need this secret to use /api.
+      - key: CTX_ADMIN_TOKEN
+        generateValue: true
+      # Address of your dashboard, such as https://dashboard.example.com
+      - key: CTX_ALLOWED_ORIGINS
+        sync: false
       - key: CTX_WATCH
         value: "0"

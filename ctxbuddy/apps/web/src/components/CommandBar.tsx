@@ -45,12 +45,12 @@ export function CommandBar({
   const busy = isCompiling || isRouting;
 
   return (
-    <div className="border-b border-white/10 bg-[#0d0d12]/95">
+    <div className="border-b border-line bg-well">
       {/* Row 1: Presets + Project Folder Path */}
-      <div className="flex flex-wrap items-center justify-between gap-2.5 px-4 py-2 border-b border-white/[0.06]">
+      <div className="flex flex-wrap items-center justify-between gap-2.5 px-4 py-2 border-b border-line">
         <div className="flex flex-wrap items-center gap-1.5">
-          <span className="text-[10px] font-mono uppercase tracking-wider text-zinc-500 mr-1">
-            Presets
+          <span className="text-xs font-mono text-zinc-500 mr-1">
+            Examples
           </span>
           {PRESET_TASKS.map((preset) => {
             const active = task.trim() === preset.task.trim();
@@ -62,12 +62,12 @@ export function CommandBar({
                 disabled={busy}
                 className={`flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-medium transition cursor-pointer disabled:opacity-50 ${
                   active
-                    ? "border-emerald-500/45 bg-emerald-500/12 text-emerald-200"
-                    : "border-white/10 bg-white/[0.03] text-zinc-300 hover:bg-white/[0.07] hover:border-white/20 hover:text-white"
+                    ? "border-ink bg-sheet text-ink font-semibold"
+                    : "border-line bg-white/[0.03] text-zinc-300 hover:bg-white/[0.07] hover:border-line hover:text-white"
                 }`}
                 title={preset.shortDesc}
               >
-                <Sparkles className="w-3 h-3 text-emerald-400/80" />
+                <Sparkles className="w-3 h-3 text-ink-2" />
                 <span>{preset.label}</span>
               </button>
             );
@@ -75,14 +75,14 @@ export function CommandBar({
         </div>
 
         {/* Project Folder (repoPath) */}
-        <div className="flex items-center gap-2 rounded-lg border border-white/10 bg-[#111116] px-2.5 py-1 min-w-[240px] max-w-[380px] flex-1 sm:flex-initial">
+        <div className="flex items-center gap-2 rounded-lg border border-line bg-sheet px-2.5 py-1 min-w-[240px] max-w-[380px] flex-1 sm:flex-initial">
           <FolderOpen className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
           <input
             type="text"
             value={repoPath}
             onChange={(e) => onRepoPathChange(e.target.value)}
-            placeholder="Project folder (blank = current workspace)"
-            className="w-full bg-transparent font-mono text-[11px] text-zinc-200 placeholder:text-zinc-500 focus:outline-none"
+            placeholder="Project folder (empty: this one)"
+            className="w-full bg-transparent font-mono text-xs text-zinc-200 placeholder:text-zinc-500 focus:outline-none"
           />
         </div>
       </div>
@@ -101,21 +101,21 @@ export function CommandBar({
                 onCompile();
               }
             }}
-            placeholder="Describe a coding task or refactor to compile AST context..."
-            className="w-full rounded-lg border border-white/12 bg-[#111116] px-3.5 py-2 text-xs sm:text-sm text-zinc-100 placeholder:text-zinc-500 focus:border-emerald-500/60 focus:outline-none focus:ring-2 focus:ring-emerald-500/15 transition"
+            placeholder="What should your AI do?"
+            className="w-full rounded-lg border border-line bg-sheet px-3.5 py-2 text-xs sm:text-sm text-zinc-100 placeholder:text-zinc-500 focus:border-emerald-500/60 focus:outline-none focus:ring-2 focus:ring-emerald-500/15 transition"
           />
         </div>
 
         {/* Token Budget Slider */}
-        <div className="flex items-center gap-2.5 rounded-lg border border-white/10 bg-[#111116] px-3 py-1.5 shrink-0">
+        <div className="flex items-center gap-2.5 rounded-lg border border-line bg-sheet px-3 py-1.5 shrink-0">
           <SlidersHorizontal className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
           <div className="flex flex-col">
             <div className="flex items-center justify-between gap-3">
-              <span className="text-[10px] font-mono uppercase tracking-wider text-zinc-400">
+              <span className="text-xs font-mono text-zinc-400">
                 Budget
               </span>
               <span className="font-mono text-xs font-semibold text-emerald-300 tabular-nums">
-                {tokenBudget.toLocaleString()} tok
+                {tokenBudget.toLocaleString()} tokens
               </span>
             </div>
             <input
@@ -130,14 +130,14 @@ export function CommandBar({
           </div>
         </div>
 
-        {/* Inject Fast-Model Syntax Error Toggle */}
+        {/* Test with broken code Toggle */}
         <label
           className={`flex items-center gap-2 rounded-lg border px-3 py-2 text-xs font-medium select-none cursor-pointer transition shrink-0 ${
             forceSyntaxFailure
-              ? "border-rose-500/50 bg-rose-500/12 text-rose-200 shadow-[0_0_20px_-6px_rgba(244,63,94,0.45)]"
-              : "border-white/10 bg-[#111116] text-zinc-300 hover:border-white/20"
+              ? "border-rose-500/50 bg-rose-500/12 text-rose-200 "
+              : "border-line bg-sheet text-zinc-300 hover:border-line"
           }`}
-          title="Forces the Fast model to emit broken TypeScript so Tree-sitter catches the syntax error and auto-escalates to Frontier"
+          title="The fast model writes broken code on purpose, so you can see the check catch it"
         >
           <input
             type="checkbox"
@@ -161,7 +161,7 @@ export function CommandBar({
               forceSyntaxFailure ? "text-rose-400" : "text-zinc-500"
             }`}
           />
-          <span className="whitespace-nowrap">Inject Fast-Model Syntax Error</span>
+          <span className="whitespace-nowrap">Test with broken code</span>
         </label>
 
         {/* Action Buttons */}
@@ -170,21 +170,21 @@ export function CommandBar({
             type="button"
             onClick={onCompile}
             disabled={busy || !task.trim()}
-            className="flex items-center justify-center gap-1.5 rounded-lg border border-white/15 bg-zinc-900 px-3.5 py-2 text-xs font-semibold text-zinc-100 hover:bg-zinc-800 hover:border-white/25 transition cursor-pointer disabled:opacity-50"
+            className="flex items-center justify-center gap-1.5 rounded-lg border border-line bg-zinc-900 px-3.5 py-2 text-xs font-semibold text-zinc-100 hover:bg-zinc-800 hover:border-line transition cursor-pointer disabled:opacity-50"
           >
             {isCompiling ? (
               <RefreshCw className="w-3.5 h-3.5 animate-spin text-emerald-400" />
             ) : (
-              <Cpu className="w-3.5 h-3.5 text-emerald-400" />
+              <Cpu className="w-3.5 h-3.5 text-ink-2" />
             )}
-            <span>Compile Graph</span>
+            <span>Find the code</span>
           </button>
 
           <button
             type="button"
             onClick={onSimulateRoute}
             disabled={busy || !task.trim()}
-            className="flex items-center justify-center gap-1.5 rounded-lg border border-emerald-400/40 bg-gradient-to-r from-emerald-500 to-cyan-500 px-4 py-2 text-xs font-semibold text-zinc-950 shadow-[0_0_24px_-6px_rgba(16,185,129,0.65)] hover:brightness-110 transition cursor-pointer disabled:opacity-50"
+            className="flex items-center justify-center gap-1.5 rounded-lg border border-emerald-400/40 bg-zinc-100 px-4 py-2 text-xs font-semibold text-zinc-950 hover:bg-zinc-200 transition cursor-pointer disabled:opacity-50"
           >
             {isRouting ? (
               <RefreshCw className="w-3.5 h-3.5 animate-spin" />
@@ -193,7 +193,7 @@ export function CommandBar({
             ) : (
               <Play className="w-3.5 h-3.5 fill-current" />
             )}
-            <span>Run Adaptive Router</span>
+            <span>Find it and choose a model</span>
           </button>
         </div>
       </div>

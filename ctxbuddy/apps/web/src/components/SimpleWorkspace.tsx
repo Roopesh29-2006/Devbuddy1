@@ -1,19 +1,5 @@
 import { useMemo, useState } from "react";
-import {
-  Check,
-  CheckCircle2,
-  ChevronDown,
-  ChevronRight,
-  Copy,
-  Expand,
-  FileCode2,
-  Loader2,
-  ShieldAlert,
-  ShieldCheck,
-  Sparkles,
-  Wand2,
-  Zap,
-} from "lucide-react";
+import { ChevronDown, ChevronRight, Loader2 } from "lucide-react";
 import type {
   CompileResult,
   ExecutionResult,
@@ -57,44 +43,23 @@ const BEGINNER_CHIPS = [
 ];
 
 const CONTEXT_SIZES = [
-  { label: "Quick", sub: "1,500 tok", budget: 1500 },
-  { label: "Balanced", sub: "3,000 tok", budget: 3000 },
-  { label: "Deep", sub: "6,000 tok", budget: 6000 },
+  { label: "Quick", budget: 1500 },
+  { label: "Balanced", budget: 3000 },
+  { label: "Deep", budget: 6000 },
 ];
 
-function getPlainTierMeta(tier: 1 | 2 | 3) {
-  if (tier === 1) {
-    return {
-      label: "Full Code",
-      badge: "border-emerald-500/35 bg-emerald-500/12 text-emerald-300",
-    };
-  }
-  if (tier === 2) {
-    return {
-      label: "Summary Only",
-      badge: "border-amber-500/35 bg-amber-500/12 text-amber-300",
-    };
-  }
-  return {
-    label: "Data Type",
-    badge: "border-sky-500/35 bg-sky-500/12 text-sky-300",
-  };
-}
+const PIECE_SIZE = { 1: "full code", 2: "shortened", 3: "first line only" } as const;
 
-function getPlainModelReason(
-  tier: "fast" | "frontier",
-  fileCount: number,
-  escalated: boolean
-): string {
-  if (escalated) {
-    return "Started with the fast model, caught a syntax mistake automatically, and upgraded to the Smart Pro model.";
-  }
+const n = (v: number) => v.toLocaleString("en-US");
+
+function whyModel(tier: "fast" | "frontier", fileCount: number, escalated: boolean): string {
+  if (escalated) return "The fast model's code had a syntax error, so the stronger model wrote it again.";
   if (tier === "fast") {
     return fileCount <= 2
-      ? "Focused task in a small area of your codebase — a fast model can solve this accurately at a fraction of the cost."
-      : "Straightforward change with clear context — a fast, affordable model is plenty for this task.";
+      ? "The task touches a small part of the code, so a fast, cheap model is enough."
+      : "The change is simple and the code around it is clear, so a fast, cheap model is enough.";
   }
-  return `Touches ${Math.max(2, fileCount)} connected files or deeper logic — worth using a stronger reasoning model for accuracy.`;
+  return `The task touches ${Math.max(2, fileCount)} connected files or deeper logic, so a stronger model is worth it.`;
 }
 
 export function SimpleWorkspace({
@@ -136,7 +101,6 @@ export function SimpleWorkspace({
 
   const activeTier = execution?.finalTier ?? routingDecision.selectedTier;
   const escalated = execution?.escalated ?? false;
-  const trimmedPercent = Math.max(0, Math.round(compile.savingsPercent));
 
   const closestBudget = useMemo(() => {
     let best = CONTEXT_SIZES[1].budget;
@@ -178,410 +142,213 @@ export function SimpleWorkspace({
   };
 
   return (
-    <div data-scroll-container="true" className="flex-1 overflow-y-auto bg-[#09090b]">
-      <div className="mx-auto max-w-4xl px-4 sm:px-6 py-8 space-y-6">
-        {/* Friendly Intro */}
-        <div className="space-y-1.5">
-          <h2 className="text-xl sm:text-2xl font-semibold tracking-tight text-zinc-100">
-            Give your AI only the exact code it needs
-          </h2>
-          <p className="text-sm text-zinc-400">
-            Pick a folder, describe what you want to build or fix, and copy a clean, focused prompt ready for any AI assistant.
-          </p>
+    <main className="mx-auto grid w-full max-w-[1440px] flex-1 content-start gap-x-12 gap-y-10 px-3 py-8 sm:px-[clamp(20px,4vw,56px)] lg:grid-cols-[minmax(340px,5fr)_minmax(0,8fr)] lg:py-12">
+      <form
+        className="space-y-7 self-start lg:sticky lg:top-[calc(var(--bar)+2rem)]"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (!busy && task.trim()) onCompile();
+        }}
+      >
+        <h1 className="ctx-title">What should your AI do?</h1>
+
+        <div className="space-y-3">
+          <label htmlFor="simple-task-input" className="sr-only">
+            Your task
+          </label>
+          <textarea
+            id="simple-task-input"
+            rows={4}
+            value={task}
+            onChange={(e) => onTaskChange(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !busy) {
+                e.preventDefault();
+                onCompile();
+              }
+            }}
+            placeholder="Example: sessions end too early. Fix it without breaking login."
+            className="ctx-field resize-y py-3 leading-relaxed"
+          />
+          <div className="flex flex-wrap gap-x-4 gap-y-1 text-[0.9375rem]">
+            <span className="text-ink-2">Examples:</span>
+            {BEGINNER_CHIPS.map((chip) => (
+              <button
+                key={chip}
+                type="button"
+                disabled={busy}
+                onClick={() => {
+                  onTaskChange(chip);
+                  onCompile(chip, tokenBudget);
+                }}
+                className="cursor-pointer text-left underline decoration-line decoration-2 underline-offset-4 hover:decoration-ink disabled:opacity-50"
+              >
+                {chip}
+              </button>
+            ))}
+          </div>
         </div>
 
-        {/* STEP 1 — Pick Your Project & Task */}
-        <section className="rounded-2xl border border-white/10 bg-[#101015] p-5 sm:p-6 space-y-5 shadow-[0_8px_40px_-16px_rgba(0,0,0,0.7)]">
-          <div className="flex items-center gap-2.5">
-            <span className="flex h-6 w-6 items-center justify-center rounded-full bg-emerald-500/20 text-emerald-300 font-mono text-xs font-bold">
-              1
-            </span>
-            <h3 className="text-sm font-semibold text-zinc-100">
-              Pick Your Project &amp; Task
-            </h3>
+        <RepoSourcePicker
+          sourceMode={sourceMode}
+          onSourceModeChange={onSourceModeChange}
+          repoPath={repoPath}
+          onRepoPathChange={onRepoPathChange}
+          loadedGitHubRepo={loadedGitHubRepo}
+          onClearGitHubRepo={onClearGitHubRepo}
+          onLoadGitHubRepo={onLoadGitHubRepo}
+          isLoadingGitHub={isLoadingGitHub}
+          githubError={githubError}
+        />
+
+        <fieldset>
+          <legend className="mb-2 text-[0.9375rem] font-semibold">How much code to send</legend>
+          <div className="ctx-choice">
+            {CONTEXT_SIZES.map((opt) => (
+              <label key={opt.label} data-on={closestBudget === opt.budget}>
+                <input
+                  type="radio"
+                  name="context-size"
+                  className="sr-only"
+                  checked={closestBudget === opt.budget}
+                  onChange={() => onTokenBudgetChange(opt.budget)}
+                />
+                <span className="block font-semibold">{opt.label}</span>
+                <span className="block text-sm text-ink-2">{n(opt.budget)} tokens</span>
+              </label>
+            ))}
           </div>
+        </fieldset>
 
-          {/* Project Source: Local Folder | GitHub URL */}
-          <RepoSourcePicker
-            sourceMode={sourceMode}
-            onSourceModeChange={onSourceModeChange}
-            repoPath={repoPath}
-            onRepoPathChange={onRepoPathChange}
-            loadedGitHubRepo={loadedGitHubRepo}
-            onClearGitHubRepo={onClearGitHubRepo}
-            onLoadGitHubRepo={onLoadGitHubRepo}
-            isLoadingGitHub={isLoadingGitHub}
-            githubError={githubError}
-          />
+        <div className="flex flex-wrap gap-3">
+          <button type="submit" disabled={busy || !task.trim()} className="ctx-button">
+            {isCompiling && <Loader2 className="h-4 w-4 animate-spin" aria-hidden />}
+            Find the code
+          </button>
+          <button type="button" onClick={onSimulateRoute} disabled={busy || !task.trim()} className="ctx-button-quiet">
+            {isRouting && <Loader2 className="h-4 w-4 animate-spin" aria-hidden />}
+            Find it and choose a model
+          </button>
+        </div>
+      </form>
 
-          {/* Task Input + Example Chips */}
-          <div className="space-y-2.5">
-            <label
-              htmlFor="simple-task-input"
-              className="block text-xs font-medium text-zinc-300"
-            >
-              What do you want your AI to do?
-            </label>
-            <textarea
-              id="simple-task-input"
-              rows={3}
-              value={task}
-              onChange={(e) => onTaskChange(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !busy) {
-                  e.preventDefault();
-                  onCompile();
-                }
-              }}
-              placeholder="Example: Help me fix how user sessions expire without breaking login..."
-              className="w-full rounded-xl border border-white/12 bg-[#0b0b0f] px-3.5 py-3 text-sm text-zinc-100 placeholder:text-zinc-500 focus:border-emerald-500/60 focus:outline-none focus:ring-2 focus:ring-emerald-500/15 transition resize-none leading-relaxed"
-            />
-
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-xs text-zinc-500">Try an example:</span>
-              {BEGINNER_CHIPS.map((chip) => {
-                const active = task.trim() === chip;
-                return (
-                  <button
-                    key={chip}
-                    type="button"
-                    disabled={busy}
-                    onClick={() => {
-                      onTaskChange(chip);
-                      onCompile(chip, tokenBudget);
-                    }}
-                    className={`rounded-full border px-3 py-1 text-xs font-medium transition cursor-pointer disabled:opacity-50 ${
-                      active
-                        ? "border-emerald-500/45 bg-emerald-500/15 text-emerald-200"
-                        : "border-white/10 bg-white/[0.03] text-zinc-300 hover:border-white/25 hover:bg-white/[0.07] hover:text-white"
-                    }`}
-                  >
-                    {chip}
-                  </button>
-                );
-              })}
-            </div>
+      <section aria-label="Result" aria-busy={busy} className={`min-w-0 transition-opacity ${busy ? "opacity-50" : ""}`}>
+        <div className="flex flex-wrap items-end justify-between gap-x-8 gap-y-4">
+          <div>
+            <h2 className="ctx-title">
+              {n(compile.usedTokens)} tokens instead of {n(compile.rawBaselineTokens)}
+            </h2>
+            <p className="mt-2 text-ink-2">
+              {compile.items.length} {compile.items.length === 1 ? "piece" : "pieces"} of code from {uniqueFileCount}{" "}
+              {uniqueFileCount === 1 ? "file" : "files"}. The larger number is what the matching files cost when they are
+              read whole.
+            </p>
           </div>
+          <button type="button" onClick={() => void handleCopyPrompt()} disabled={compile.items.length === 0} className="ctx-button">
+            <span aria-live="polite">{copiedPrompt ? "Copied, now paste it in your AI" : "Copy the prompt"}</span>
+          </button>
+        </div>
 
-          {/* Context Size Pills + Action Buttons */}
-          <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 pt-1">
-            <div className="space-y-2">
-              <span className="block text-xs font-medium text-zinc-300">
-                Context Size
-              </span>
-              <div className="inline-flex flex-wrap items-center gap-1.5 rounded-xl border border-white/10 bg-[#0b0b0f] p-1">
-                {CONTEXT_SIZES.map((opt) => {
-                  const selected = closestBudget === opt.budget;
-                  return (
-                    <button
-                      key={opt.label}
-                      type="button"
-                      onClick={() => onTokenBudgetChange(opt.budget)}
-                      className={`rounded-lg px-3 py-1.5 text-xs font-medium transition cursor-pointer ${
-                        selected
-                          ? "bg-emerald-500/20 text-emerald-200 border border-emerald-500/40"
-                          : "border border-transparent text-zinc-400 hover:text-zinc-200 hover:bg-white/[0.04]"
-                      }`}
-                    >
-                      <span className="font-semibold">{opt.label}</span>{" "}
-                      <span className="text-[11px] opacity-75">({opt.sub})</span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
+        <p className="mt-6 border-t border-line pt-4">
+          <strong className="font-semibold">{activeTier === "fast" ? "A fast model is enough." : "Use a stronger model."}</strong>{" "}
+          <span className="text-ink-2">{whyModel(activeTier, uniqueFileCount, escalated)}</span>
+        </p>
 
-            <div className="flex flex-wrap items-center gap-2.5">
-              <button
-                type="button"
-                onClick={() => onCompile()}
-                disabled={busy || !task.trim()}
-                className="flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-emerald-500 to-cyan-500 px-5 py-2.5 text-sm font-semibold text-zinc-950 shadow-[0_0_24px_-6px_rgba(16,185,129,0.65)] hover:brightness-110 transition cursor-pointer disabled:opacity-50"
-              >
-                {isCompiling ? (
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                ) : (
-                  <Wand2 className="w-4 h-4" />
-                )}
-                <span>Prepare Smart Context</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={onSimulateRoute}
-                disabled={busy || !task.trim()}
-                className="flex items-center justify-center gap-2 rounded-xl border border-white/15 bg-zinc-900 px-4 py-2.5 text-sm font-semibold text-zinc-100 hover:bg-zinc-800 hover:border-white/25 transition cursor-pointer disabled:opacity-50"
-              >
-                {isRouting ? (
-                  <Loader2 className="w-4 h-4 animate-spin text-cyan-400" />
-                ) : (
-                  <Sparkles className="w-4 h-4 text-cyan-400" />
-                )}
-                <span>Check Best AI Model</span>
-              </button>
-            </div>
-          </div>
-        </section>
-
-        {/* STEP 2 — Plain-English Result Card & 1-Click Copy */}
-        <section className="rounded-2xl border border-emerald-500/25 bg-gradient-to-b from-[#0e1513] to-[#101015] p-5 sm:p-6 space-y-5">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-2.5">
-              <span className="flex h-6 w-6 items-center justify-center rounded-full bg-emerald-500/20 text-emerald-300 font-mono text-xs font-bold">
-                2
-              </span>
-              <h3 className="text-sm font-semibold text-zinc-100">
-                Your Smart Context is Ready
-              </h3>
-            </div>
-
-            <span className="rounded-full border border-emerald-500/30 bg-emerald-500/12 px-3 py-1 text-xs font-semibold text-emerald-300">
-              {trimmedPercent}% smaller than pasting full files
-            </span>
-          </div>
-
-          {/* Friendly Summary Banner */}
-          <p className="text-base text-zinc-200 leading-relaxed">
-            Found{" "}
-            <strong className="font-semibold text-white">
-              {compile.items.length}
-            </strong>{" "}
-            relevant code pieces across{" "}
-            <strong className="font-semibold text-white">
-              {uniqueFileCount}
-            </strong>{" "}
-            {uniqueFileCount === 1 ? "file" : "files"} — trimmed{" "}
-            <strong className="font-semibold text-emerald-300">
-              {trimmedPercent}%
-            </strong>{" "}
-            of extra code so your AI stays focused.
-          </p>
-
-          {/* Best AI Model Recommendation */}
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl border border-white/10 bg-[#0b0b0f]/90 px-4 py-3.5">
-            <div className="space-y-1">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="text-xs font-medium text-zinc-400">
-                  Best AI Model:
-                </span>
-                {activeTier === "fast" ? (
-                  <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-0.5 text-xs font-semibold text-emerald-300">
-                    <Zap className="w-3.5 h-3.5" />
-                    Fast &amp; Cheap
-                  </span>
-                ) : (
-                  <span className="inline-flex items-center gap-1.5 rounded-full border border-violet-500/45 bg-violet-500/15 px-2.5 py-0.5 text-xs font-semibold text-violet-200">
-                    <Sparkles className="w-3.5 h-3.5" />
-                    Smart Pro Model
-                  </span>
-                )}
-              </div>
-              <p className="text-xs text-zinc-400">
-                {getPlainModelReason(activeTier, uniqueFileCount, escalated)}
-              </p>
-            </div>
-          </div>
-
-          {/* Big 1-Click Copy Ready-to-Paste Prompt CTA */}
-          <div className="space-y-2">
-            <button
-              type="button"
-              onClick={() => void handleCopyPrompt()}
-              className={`w-full flex items-center justify-center gap-2.5 rounded-xl px-5 py-3.5 text-sm font-semibold transition cursor-pointer ${
-                copiedPrompt
-                  ? "border border-emerald-400/50 bg-emerald-500/20 text-emerald-200"
-                  : "bg-zinc-100 text-zinc-950 hover:bg-white shadow-lg"
-              }`}
-            >
-              {copiedPrompt ? (
-                <>
-                  <Check className="w-4 h-4 text-emerald-300" />
-                  <span>
-                    Copied! Paste into Claude, ChatGPT, Cursor, or Antigravity
-                  </span>
-                </>
-              ) : (
-                <>
-                  <Copy className="w-4 h-4" />
-                  <span>Copy Ready-to-Paste Prompt</span>
-                </>
-              )}
-            </button>
-          </div>
-        </section>
-
-        {/* OPTIONAL SAFETY CHECK CARD (after Check Best AI Model) */}
         {execution && (
-          <section
-            className={`rounded-2xl border p-5 space-y-3 ${
-              execution.escalated
-                ? "border-amber-500/40 bg-[#17120c]"
-                : "border-emerald-500/35 bg-[#0d1512]"
-            }`}
-          >
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-2.5">
-                {execution.escalated ? (
-                  <ShieldAlert className="w-5 h-5 text-amber-400 shrink-0" />
-                ) : (
-                  <ShieldCheck className="w-5 h-5 text-emerald-400 shrink-0" />
-                )}
-                <div>
-                  <div className="text-xs font-medium uppercase tracking-wider text-zinc-400">
-                    AI Safety Check
-                  </div>
-                  <p className="text-sm font-semibold text-zinc-100 mt-0.5">
-                    {execution.escalated
-                      ? "Safety Net Triggered — Fast AI had a syntax error, automatically upgraded to Smart Pro Model"
-                      : execution.finalTier === "fast"
-                      ? "Syntax Check Passed — Fast AI code is valid"
-                      : "Smart Pro Model Selected — Code syntax verified"}
-                  </p>
-                </div>
-              </div>
-
+          <div className="mt-4">
+            <p className={escalated ? "text-amber-300" : "text-emerald-300"}>
+              {escalated
+                ? "Syntax check: the first answer failed, the second one passed."
+                : "Syntax check passed: the answer can be read as code."}{" "}
               <button
                 type="button"
+                aria-expanded={showAnswerPreview}
                 onClick={() => setShowAnswerPreview((v) => !v)}
-                className="flex items-center gap-1 rounded-lg border border-white/10 bg-white/[0.04] px-3 py-1.5 text-xs font-medium text-zinc-300 hover:bg-white/[0.08] transition cursor-pointer"
+                className="cursor-pointer font-semibold text-ink underline decoration-2 underline-offset-4"
               >
-                {showAnswerPreview ? (
-                  <ChevronDown className="w-3.5 h-3.5" />
-                ) : (
-                  <ChevronRight className="w-3.5 h-3.5" />
-                )}
-                <span>{showAnswerPreview ? "Hide AI Preview" : "View AI Preview"}</span>
+                {showAnswerPreview ? "Hide the answer" : "Show the answer"}
               </button>
-            </div>
-
+            </p>
             {showAnswerPreview && (
-              <pre className="max-h-64 overflow-auto rounded-xl border border-white/10 bg-[#08080b] p-3.5 font-mono text-xs leading-relaxed text-zinc-200 whitespace-pre-wrap break-words">
+              <pre className="mt-3 max-h-72 overflow-auto rounded-md bg-sheet p-4 text-[13px] leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]">
                 {execution.finalOutput}
               </pre>
             )}
-          </section>
+          </div>
         )}
 
-        {/* STEP 3 — Included Code Pieces (Clean Expandable List) */}
-        <section className="rounded-2xl border border-white/10 bg-[#101015] p-5 sm:p-6 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2.5">
-              <span className="flex h-6 w-6 items-center justify-center rounded-full bg-emerald-500/20 text-emerald-300 font-mono text-xs font-bold">
-                3
-              </span>
-              <div>
-                <h3 className="text-sm font-semibold text-zinc-100">
-                  Included Code Pieces ({compile.items.length})
-                </h3>
-                <p className="text-xs text-zinc-400">
-                  Key functions include their full code; helper pieces stay short to save space.
-                </p>
-              </div>
-            </div>
-          </div>
+        {expandError && (
+          <p role="alert" className="mt-4 text-rose-300">
+            The full code could not be loaded: {expandError}
+          </p>
+        )}
 
-          {expandError && (
-            <div className="rounded-xl border border-rose-500/35 bg-rose-500/10 px-3.5 py-2 text-xs text-rose-200">
-              Could not load full code: {expandError}
-            </div>
-          )}
-
+        <div className="mt-6 rounded-md bg-sheet">
           {compile.items.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-white/15 bg-[#0b0b0f] p-8 text-center text-sm text-zinc-400">
-              No matching code pieces yet. Describe your task above and click{" "}
-              <strong className="text-zinc-200">Prepare Smart Context</strong>.
-            </div>
+            <p className="px-5 py-16 text-center text-ink-2">
+              No code matches this task yet. Name a function, a file or a word from your project, then choose Find the code.
+            </p>
           ) : (
-            <div className="space-y-2.5">
-              {compile.items.map((item, idx) => {
-                const tierMeta = getPlainTierMeta(item.tier);
-                const expanded = expandedSymbols[item.symbolId];
-                const isThisExpanding = expandingSymbolId === item.symbolId;
-                const defaultOpen = idx < 2 || Boolean(expanded);
-                const isOpen = openItems[item.symbolId] ?? defaultOpen;
-                const codeToShow = expanded ? expanded.body : item.content;
-
-                return (
-                  <div
-                    key={item.symbolId}
-                    className="rounded-xl border border-white/10 bg-[#0b0b0f] overflow-hidden"
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-3">
-                      <button
-                        type="button"
-                        onClick={() => toggleItemOpen(item.symbolId, defaultOpen)}
-                        className="flex items-center gap-2.5 min-w-0 flex-1 text-left cursor-pointer"
-                      >
-                        {isOpen ? (
-                          <ChevronDown className="w-4 h-4 text-zinc-500 shrink-0" />
-                        ) : (
-                          <ChevronRight className="w-4 h-4 text-zinc-500 shrink-0" />
-                        )}
-                        <div className="min-w-0">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="font-mono text-xs sm:text-sm font-semibold text-zinc-100 truncate">
-                              {item.name}
-                            </span>
-                            <span
-                              className={`rounded-md border px-2 py-0.5 text-[11px] font-medium ${tierMeta.badge}`}
-                            >
-                              {expanded ? "Full Code" : tierMeta.label}
-                            </span>
-                          </div>
-                          <div className="mt-0.5 flex items-center gap-1.5 font-mono text-[11px] text-zinc-500">
-                            <FileCode2 className="w-3 h-3 shrink-0" />
-                            <span className="truncate">
-                              {item.filePath} (lines {item.startLine}–{item.endLine})
-                            </span>
-                          </div>
-                        </div>
-                      </button>
-
-                      {/* Show Full Code button for Tier 2 & Tier 3 items */}
-                      {item.tier !== 1 && !expanded && (
+            compile.items.map((item, idx) => {
+              const expanded = expandedSymbols[item.symbolId];
+              const defaultOpen = idx < 4 || Boolean(expanded);
+              const isOpen = openItems[item.symbolId] ?? defaultOpen;
+              const isFull = item.tier === 1 || Boolean(expanded);
+              const Chevron = isOpen ? ChevronDown : ChevronRight;
+              return (
+                <article key={item.symbolId} className="border-line px-4 py-4 not-first:border-t sm:px-6">
+                  <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-2">
+                    <button
+                      type="button"
+                      aria-expanded={isOpen}
+                      onClick={() => toggleItemOpen(item.symbolId, defaultOpen)}
+                      className="flex min-w-0 flex-1 cursor-pointer items-start gap-2 text-left"
+                    >
+                      <Chevron className="mt-1 h-4 w-4 shrink-0 text-ink-2" aria-hidden />
+                      <span className="min-w-0">
+                        <code className="font-bold [overflow-wrap:anywhere]">{item.name}</code>{" "}
+                        <span className="text-[0.9375rem]">{item.reason}</span>
+                        <span className="block text-sm text-ink-2 [overflow-wrap:anywhere]">
+                          {item.filePath}, lines {item.startLine} to {item.endLine}
+                        </span>
+                      </span>
+                    </button>
+                    <span className="text-sm text-ink-2 tabular-nums">
+                      {n(item.tokens)} tokens, {PIECE_SIZE[item.tier]}
+                      {!isFull && (
                         <button
                           type="button"
+                          disabled={expandingSymbolId === item.symbolId}
                           onClick={() => {
-                            setOpenItems((prev) => ({
-                              ...prev,
-                              [item.symbolId]: true,
-                            }));
+                            setOpenItems((prev) => ({ ...prev, [item.symbolId]: true }));
                             onExpandSymbol(item.symbolId);
                           }}
-                          disabled={isThisExpanding}
-                          className="flex items-center gap-1.5 rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-2.5 py-1.5 text-xs font-medium text-emerald-300 hover:bg-emerald-500/20 transition cursor-pointer disabled:opacity-50 shrink-0"
+                          className="ml-3 cursor-pointer font-semibold text-ink underline decoration-2 underline-offset-4 disabled:opacity-50"
                         >
-                          {isThisExpanding ? (
-                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                          ) : (
-                            <Expand className="w-3.5 h-3.5" />
-                          )}
-                          <span>Show Full Code</span>
+                          {expandingSymbolId === item.symbolId ? "Loading..." : "Show all of it"}
                         </button>
                       )}
-
-                      {expanded && (
-                        <span className="inline-flex items-center gap-1 rounded-lg border border-cyan-500/30 bg-cyan-500/10 px-2.5 py-1 text-[11px] font-medium text-cyan-300 shrink-0">
-                          <CheckCircle2 className="w-3 h-3" />
-                          Expanded
-                        </span>
-                      )}
-                    </div>
-
-                    {isOpen && (
-                      <div className="border-t border-white/[0.06] bg-[#07070a]">
-                        <pre className="max-h-60 overflow-auto p-3.5 font-mono text-[11.5px] leading-relaxed text-zinc-300">
-                          <code>{codeToShow}</code>
-                        </pre>
-                      </div>
-                    )}
+                    </span>
                   </div>
-                );
-              })}
-            </div>
+                  {isOpen && (
+                    <pre className="mt-3 max-h-96 overflow-auto pl-6 text-[13px] leading-[1.6] whitespace-pre-wrap [overflow-wrap:anywhere]">
+                      {(expanded ? expanded.body : item.content).split("\n").map((line, i) => (
+                        <div key={i}>
+                          {/^\s*/.exec(line)?.[0]}
+                          {/* Yellow is what the AI gets; code opened here only for reading stays white. */}
+                          <span className={expanded && item.tier !== 1 ? undefined : isFull ? "bg-marker" : "bg-marker-pale"}>
+                            {line.trimStart() || " "}
+                          </span>
+                        </div>
+                      ))}
+                    </pre>
+                  )}
+                </article>
+              );
+            })
           )}
-        </section>
-      </div>
-    </div>
+        </div>
+      </section>
+    </main>
   );
 }

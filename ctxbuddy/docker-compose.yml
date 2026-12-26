@@ -5,13 +5,16 @@ services:
       dockerfile: Dockerfile
     container_name: ctx-compile-router
     ports:
-      - "4100:4100"
+      - "127.0.0.1:4100:4100"
     environment:
       PORT: "4100"
       HOST: "0.0.0.0"
       CTX_DB_PATH: "/data/saas.sqlite"
       CTX_WATCH: "0"
       REQUIRE_API_KEY: "${REQUIRE_API_KEY:-0}"
+      # Requests reach the container from outside it, so the dashboard needs this secret.
+      CTX_ADMIN_TOKEN: "${CTX_ADMIN_TOKEN:?set CTX_ADMIN_TOKEN to at least 16 random characters}"
+      CTX_ALLOWED_ORIGINS: "${CTX_ALLOWED_ORIGINS:-}"
     volumes:
       - ctx_data:/data
     restart: unless-stopped
@@ -23,7 +26,7 @@ services:
     volumes:
       - ./apps/web:/app/apps/web
     ports:
-      - "4173:4173"
+      - "127.0.0.1:4173:4173"
     environment:
       VITE_API_URL: "${VITE_API_URL:-http://localhost:4100}"
     depends_on:

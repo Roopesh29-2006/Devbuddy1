@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { BarChart3, Code2, GitCommitHorizontal, X } from "lucide-react";
+import { X } from "lucide-react";
 import {
   API_BASE_URL,
   checkHealth,
@@ -27,7 +27,7 @@ import { CompareView } from "./components/CompareView";
 import { DevBuddyView } from "./components/DevBuddyView";
 import { HomeView } from "./components/HomeView";
 import { ProjectView } from "./components/ProjectView";
-import { ProductBar, productFromHash, productHash, type Product } from "./components/ProductBar";
+import { ProductBar, SiteBar, productFromHash, productHash, type Product } from "./components/ProductBar";
 import { ConnectAgentView } from "./components/ConnectAgentView";
 import { FinOpsTelemetryTab } from "./components/FinOpsTelemetryTab";
 import { InspectorTab } from "./components/InspectorTab";
@@ -74,6 +74,13 @@ import type {
 
 type RightTab = "inspector" | "trace" | "telemetry";
 
+const PAGE_TITLES: Record<Product, string> = {
+  home: "CTXbuddy: your AI reads only the code it needs",
+  ctx: "CTXbuddy",
+  devbuddy: "CTX//COMPILE — Live AST Context Compiler & Adaptive Router",
+  project: "My project, CTXbuddy",
+};
+
 export default function App() {
   const defaultPreset = PRESET_TASKS[0];
 
@@ -90,6 +97,13 @@ export default function App() {
     window.addEventListener("hashchange", onHash);
     return () => window.removeEventListener("hashchange", onHash);
   }, []);
+  // DevBuddy keeps its own dark look; everything else is light, also behind the page.
+  const isDevBuddy = product === "devbuddy";
+  useEffect(() => {
+    document.documentElement.toggleAttribute("data-light", !isDevBuddy);
+    document.title = PAGE_TITLES[product];
+    window.scrollTo(0, 0);
+  }, [isDevBuddy, product]);
   const [repoSourceMode, setRepoSourceMode] = useState<RepoSourceMode>("local");
   const [repoPath, setRepoPath] = useState<string>("");
   const [loadedGitHubRepo, setLoadedGitHubRepo] = useState<GitHubLoadResponse | null>(
@@ -131,9 +145,7 @@ export default function App() {
   const [isRunningCalibration, setIsRunningCalibration] = useState<boolean>(false);
   const [calibrationError, setCalibrationError] = useState<string | null>(null);
 
-  const [compareResult, setCompareResult] = useState<CompareApiResponse | null>(() =>
-    createDemoCompareResponse(defaultPreset.task, 3000, false, "")
-  );
+  const [compareResult, setCompareResult] = useState<CompareApiResponse | null>(null);
   const [isComparing, setIsComparing] = useState<boolean>(false);
   const [compareError, setCompareError] = useState<string | null>(null);
 
@@ -949,11 +961,11 @@ export default function App() {
 
   return (
     <div
-      className={`min-h-screen flex flex-col bg-[#09090b] text-zinc-100 ${
-        product === "home" ? "h-screen overflow-hidden" : product === "ctx" && mode === "pro" ? "lg:h-screen lg:overflow-hidden" : ""
+      className={`min-h-screen flex flex-col ${isDevBuddy ? "bg-[#09090b] text-zinc-100" : "ctx"} ${
+        product === "ctx" && mode === "pro" ? "lg:h-screen lg:overflow-hidden" : ""
       }`}
     >
-      <ProductBar product={product} onChange={setProduct} />
+      {isDevBuddy ? <ProductBar product={product} onChange={setProduct} /> : <SiteBar product={product} onChange={setProduct} />}
       {product === "home" && <HomeView onOpen={setProduct} />}
       {product === "project" && <ProjectView repoPath={repoPath} backendOnline={backendOnline} />}
       {product === "devbuddy" && <DevBuddyView repoPath={repoPath} backendOnline={backendOnline} />}
@@ -979,7 +991,7 @@ export default function App() {
       {/* Optional Non-blocking Notice Banner */}
       {product === "ctx" && statusBanner && (
         <div className="flex items-center justify-between gap-2 bg-amber-500/12 border-b border-amber-500/30 px-4 py-1.5 text-xs text-amber-200">
-          <span className="font-mono text-[11px]">{statusBanner}</span>
+          <span className="font-mono text-xs">{statusBanner}</span>
           <button
             type="button"
             onClick={() => setStatusBanner(null)}
@@ -1092,19 +1104,18 @@ export default function App() {
             </section>
 
             {/* Right: Tabbed Inspector / Pipeline Trace / FinOps Telemetry */}
-            <aside className="w-full lg:w-[460px] xl:w-[520px] shrink-0 flex flex-col bg-[#0c0c10] min-h-[480px] lg:min-h-0 overflow-hidden">
-              <div className="flex items-center border-b border-white/10 bg-[#0b0b0f] px-2 pt-2 gap-1 shrink-0">
+            <aside className="w-full lg:w-[460px] xl:w-[520px] shrink-0 flex flex-col bg-ground min-h-[480px] lg:min-h-0 overflow-hidden">
+              <div className="flex items-center border-b border-white/10 bg-well px-2 pt-2 gap-1 shrink-0">
                 <button
                   type="button"
                   onClick={() => setActiveTab("inspector")}
                   className={`flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-t-lg border-b-2 transition cursor-pointer ${
                     activeTab === "inspector"
-                      ? "border-emerald-400 text-white bg-white/[0.04]"
+                      ? "border-ink text-ink"
                       : "border-transparent text-zinc-400 hover:text-zinc-200 hover:bg-white/[0.02]"
                   }`}
                 >
-                  <Code2 className="w-3.5 h-3.5 text-emerald-400" />
-                  <span>Inspector</span>
+                  <span>Code</span>
                 </button>
 
                 <button
@@ -1112,12 +1123,11 @@ export default function App() {
                   onClick={() => setActiveTab("trace")}
                   className={`flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-t-lg border-b-2 transition cursor-pointer ${
                     activeTab === "trace"
-                      ? "border-cyan-400 text-white bg-white/[0.04]"
+                      ? "border-ink text-ink"
                       : "border-transparent text-zinc-400 hover:text-zinc-200 hover:bg-white/[0.02]"
                   }`}
                 >
-                  <GitCommitHorizontal className="w-3.5 h-3.5 text-cyan-400" />
-                  <span>Pipeline Trace</span>
+                  <span>Steps</span>
                   {execution && (
                     <span
                       className={`ml-0.5 h-2 w-2 rounded-full ${
@@ -1138,13 +1148,12 @@ export default function App() {
                   }}
                   className={`flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-t-lg border-b-2 transition cursor-pointer ${
                     activeTab === "telemetry"
-                      ? "border-violet-400 text-white bg-white/[0.04]"
+                      ? "border-ink text-ink"
                       : "border-transparent text-zinc-400 hover:text-zinc-200 hover:bg-white/[0.02]"
                   }`}
                 >
-                  <BarChart3 className="w-3.5 h-3.5 text-violet-400" />
-                  <span>FinOps Telemetry</span>
-                  <span className="ml-0.5 rounded bg-white/10 px-1.5 py-0.2 font-mono text-[10px] text-zinc-300 tabular-nums">
+                  <span>Savings</span>
+                  <span className="ml-0.5 rounded bg-white/10 px-1.5 py-0.2 font-mono text-xs text-zinc-300 tabular-nums">
                     {telemetry.summary.totalRequests}
                   </span>
                 </button>
