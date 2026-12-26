@@ -519,8 +519,26 @@ public final class UiWorkbench implements AutoCloseable {
     private static String writeRefusal(JsonNode body) {
         String method = textOr(body, "method", "GET");
         String path = textOr(body, "path", "/");
+        if (RealAddresses.logsOut(path)) return "DevBuddy never opens a logout page.";
         String why = WritePages.from(body).refusal(method, path);
         return why == null ? null : method.strip().toUpperCase() + " " + path + " " + why;
+    }
+
+    /** The one warning before a page that Check All never opens. */
+    record OpenAnyway(String page, String load) implements Approver.Ask {
+        @Override
+        public String question() {
+            return "Opening this page may change something in your test data. " + page + " would be opened many times (" + load + "). Test it anyway? [y/n] ";
+        }
+    }
+
+    /** Null when the page may be opened, else what to say. */
+    private String mayOpen(PolyglotRepoService.QuickCheckRequest q, long wanted) {
+        if (!"GET".equals(q.method()) || !RealAddresses.pageActs(q.path().split("[?#]", 2)[0])) return null;
+        String load = wanted > 0 ? "the traffic of " + Sustain.number(wanted) + " users"
+                : q.levels().stream().map(String::valueOf).collect(java.util.stream.Collectors.joining(", ")) + (q.levels().equals(List.of(1)) ? " user, " : " users, ") + q.secondsPerLevel() + " s each";
+        Approver a = approver;
+        return a != null && a.approve(new OpenAnyway("GET " + q.path(), load)) ? null : "You said no, so this page was not opened.";
     }
 
     /** Starts an asynchronous Quick Check load test and streams live progress into TelemetryCollector. */
@@ -1259,6 +1277,16 @@ public final class UiWorkbench implements AutoCloseable {
 
     /** {@code wanted}: more users than DevBuddy sends, as the question named them; 0: none. */
     private void runCheckAsync(PolyglotRepoService.QuickCheckRequest asked, String pageLabel, int targetMs, boolean fromChat, long wanted) {
+        String no = mayOpen(asked, wanted);
+        if (no != null) {
+            if (events != null) {
+                events.emit("quick_check_done", Map.of("page", pageLabel, "error", no));
+                events.emit(fromChat ? "agent" : "notice", Map.of("text", pageLabel + ": " + no));
+                if (fromChat) events.emit("busy", Map.of("busy", false, "text", ""));
+            }
+            checkRunning.set(false);
+            return;
+        }
         boolean reading = opened() && "GET".equals(asked.method());
         String not = reading && LoginGate.asksForLogin(asked.baseUrl(), asked.path()) ? LoginGate.ONE : null;
         Moved.To to = reading && not == null ? Moved.follow(asked.baseUrl(), asked.path()) : new Moved.To(null, not);

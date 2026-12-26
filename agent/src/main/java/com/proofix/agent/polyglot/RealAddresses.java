@@ -42,7 +42,7 @@ public final class RealAddresses {
     private static final int TRIES = 3;
 
     /** Words in an address that say opening it may change something. */
-    private static final Set<String> ACTS = Set.of("logout", "signout", "logoff", "delete", "remove", "destroy", "purge", "clear", "empty", "reset",
+    private static final Set<String> ACTS = Set.of("logout", "signout", "logoff", "signoff", "delete", "remove", "destroy", "purge", "clear", "empty", "reset",
             "cancel", "confirm", "activate", "activation", "deactivate", "enable", "disable", "toggle", "accept", "reject", "approve", "decline",
             "withdraw", "discard", "send", "resend", "subscribe", "unsubscribe", "publish", "unpublish", "release", "lock", "unlock", "join", "leave",
             "start", "stop", "restart", "run", "sync", "import", "refresh", "vote", "like", "star", "unstar", "follow", "unfollow", "buy", "pay",
@@ -94,6 +94,16 @@ public final class RealAddresses {
     /** Whether a page of the page list says it does something; the names of its variable parts say nothing. */
     public static boolean pageActs(String page) {
         return acts(VARIABLE.matcher(page).replaceAll("1"));
+    }
+
+    private static final Set<String> LEAVES = Set.of("logout", "signout", "logoff", "signoff");
+
+    /** Whether a page ends the login: never opened, not even on purpose. */
+    public static boolean logsOut(String page) {
+        String a = VARIABLE.matcher(page).replaceAll("1").split("[?#]", 2)[0].toLowerCase(Locale.ROOT);
+        if (OUT.matcher(a).find()) return true;
+        for (String word : a.split("[^a-z]+")) if (LEAVES.contains(word)) return true;
+        return false;
     }
 
     public static boolean acts(String address) {

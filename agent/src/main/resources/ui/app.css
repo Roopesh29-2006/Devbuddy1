@@ -762,7 +762,7 @@ a { color: var(--accent); }
   font-weight: 600;
   background: var(--bg);
 }
-.sweep-table .sweep-group { padding-top: 12px; color: var(--text-1, inherit); }
+.sweep-table .sweep-group { padding-top: 12px; color: var(--text); }
 .sweep-badge {
   display: inline-block;
   font-size: 13px;

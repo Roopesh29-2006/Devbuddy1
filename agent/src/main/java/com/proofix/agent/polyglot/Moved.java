@@ -24,6 +24,11 @@ public final class Moved {
         static final To NOWHERE = new To(null, null);
     }
 
+    /** The same page with or without the "/" at its end. */
+    static boolean samePage(String a, String b) {
+        return a.replaceAll("/+$", "").equals(b.replaceAll("/+$", ""));
+    }
+
     public static To follow(String baseUrl, String path) {
         String first = PolyglotRepoService.sanitizePathParams(path);
         String at = first;
@@ -41,7 +46,7 @@ public final class Moved {
                 String host = next.getHost() == null ? "" : next.getHost();
                 if (!sameApp(root, next)) return new To(null, "This page only sends visitors to another address (" + host + "), so there is nothing to test here.");
                 String to = next.getRawPath() == null || next.getRawPath().isEmpty() ? "/" : next.getRawPath();
-                if (RealAddresses.acts(to)) return new To(null, "This page sends visitors to " + to + ", which may change something, so DevBuddy doesn't go there.");
+                if (RealAddresses.acts(to) && !samePage(to, first)) return new To(null, "This page sends visitors to " + to + ", which may change something, so DevBuddy doesn't go there.");
                 if (to.equals(at)) return To.NOWHERE; // only the query differs: the address as it is
                 at = to;
             }
