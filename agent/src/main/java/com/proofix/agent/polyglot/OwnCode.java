@@ -153,7 +153,7 @@ final class OwnCode implements AutoCloseable {
         if (root == null) return false;
         Path module = root.relativize(file);
         List<Path> places = new ArrayList<>(roots);
-        for (int i = 0; i < root.getNameCount(); i++) places.add(top.resolve(root.subpath(i, root.getNameCount()).toString())); // the same folders in another checkout
+        for (int i = 0; i < root.getNameCount(); i++) places.add(top.resolve(root.subpath(i, root.getNameCount()).toString())); // the same folders in another copy of the project
         String form = module.toString().replaceFirst("([\\\\/]__init__)?\\.pyc?$", "");
         for (Path p : places) {
             if (Files.isRegularFile(p.resolve(form + ".py")) || Files.isRegularFile(p.resolve(form).resolve("__init__.py"))) return true;
