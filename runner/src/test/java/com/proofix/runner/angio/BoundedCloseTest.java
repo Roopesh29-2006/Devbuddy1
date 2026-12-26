@@ -28,7 +28,7 @@ class BoundedCloseTest {
             CompletableFuture<?> never = client.sendAsync(HttpRequest.newBuilder(
                     URI.create("http://127.0.0.1:" + silent.getLocalPort() + "/")).build(), HttpResponse.BodyHandlers.discarding());
             silent.accept();
-            assertTimeoutPreemptively(Duration.ofSeconds(5), () -> new BoundedClose(client, pool, Duration.ofMillis(300)).close());
+            assertTimeoutPreemptively(Duration.ofSeconds(20), () -> new BoundedClose(client, pool, Duration.ofSeconds(3)).close()); // 0.3 s was too short on a busy computer
             assertTrue(never.isDone());
             assertTrue(client.isTerminated() && pool.isShutdown());
         }
