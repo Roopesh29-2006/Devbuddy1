@@ -30,7 +30,7 @@ class TestLoginTest {
     }
 
     private String logIn(TestLogin l, String... asked) throws Exception {
-        return l.logIn(app.loginAddress + "?next=/orders", List.of(asked));
+        return l.logIn(List.of(app.loginAddress + "?next=/orders"), List.of(asked));
     }
 
     private TestLogin right() throws Exception {
@@ -59,6 +59,13 @@ class TestLoginTest {
     }
 
     @Test
+    void aDebugToolbarThatAnswers200ToEverythingIsNoObstacle() throws Exception {
+        app.toolbar = true;
+        assertEquals(TestLogin.WRONG, logIn(new TestLogin(app.base, LoginApp.USER, "wrong"), "/orders"));
+        assertNull(logIn(right(), "/orders"));
+    }
+
+    @Test
     void aPageThatOpensForEverybodyProvesNothing() throws Exception {
         assertEquals(TestLogin.WRONG, logIn(new TestLogin(app.base, LoginApp.USER, "wrong"), "/about"));
     }
@@ -71,8 +78,8 @@ class TestLoginTest {
     @Test
     void anotherSiteGetsNothing() throws Exception {
         try (LoginApp other = new LoginApp()) {
-            assertEquals(TestLogin.OTHER_SITE, right().logIn("https://login.example.test/oauth2/authorize", List.of("/orders")));
-            assertEquals(TestLogin.OTHER_SITE, right().logIn(other.base + "/accounts/login/", List.of("/orders")));
+            assertEquals(TestLogin.OTHER_SITE, right().logIn(List.of("https://login.example.test/oauth2/authorize"), List.of("/orders")));
+            assertEquals(TestLogin.OTHER_SITE, right().logIn(List.of(other.base + "/accounts/login/"), List.of("/orders")));
             app.formAction = other.base + "/accounts/login/";
             assertEquals(TestLogin.OTHER_SITE, logIn(right(), "/orders"));
             assertEquals(List.of(), other.seen);
@@ -100,6 +107,15 @@ class TestLoginTest {
         HttpRequest.Builder b = HttpRequest.newBuilder(URI.create(to));
         l.apply(b, URI.create(to));
         return b.build().headers().firstValue("Cookie").orElse("");
+    }
+
+    /** Most pages may lead to one that only asks a known person for the password again. */
+    @Test
+    void everyLoginPageTheAppNamesIsReadButOnlyOneLoginIsSent() throws Exception {
+        assertTrue(right().logIn(List.of("/reauth"), List.of("/orders")).startsWith("DevBuddy found no login form"));
+        assertEquals(0, app.posts());
+        assertNull(right().logIn(List.of("/reauth?next=/x", "https://id.example.test/login", "/accounts/login/"), List.of("/orders")));
+        assertEquals(1, app.posts());
     }
 
     @Test

@@ -864,7 +864,7 @@ public final class UiWorkbench implements AutoCloseable {
             login = account;
             tried.add(account);
             repoService.cleanLog(this::withoutSecrets, this::forgetTried);
-            String why = account.logIn(pages.loginPage(), pages.asked());
+            String why = account.logIn(pages.loginPages(), pages.asked());
             if (account.ended()) why = STOPPED_LOGIN;
             if (why != null) {
                 dropLogin();

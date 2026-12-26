@@ -32,6 +32,8 @@ public final class LoginApp implements AutoCloseable {
     public volatile String loginAddress = "/accounts/login/";
     public volatile String formAction = "";
     public volatile String extra = "";
+    /** As with Flask's debug toolbar: a redirect is held back, and the visitor gets 200 and a link. */
+    public volatile boolean toolbar;
     /** After this many pages with a login, the app forgets every login. */
     public volatile int forgetsAfter = Integer.MAX_VALUE;
     private int opened;
@@ -79,11 +81,15 @@ public final class LoginApp implements AutoCloseable {
             login(x, cookie);
         } else if (path.equals("/") || path.equals("/about")) {
             send(x, 200, "<a href='/orders/A7/'>your last order</a>");
+        } else if (path.equals("/reauth")) {
+            send(x, 200, "<form method=post><input type=password name=again><button>Go on</button></form>");
         } else if (path.equals("/logout")) {
             sessions.clear();
             send(x, 200, "bye");
         } else if (path.equals("/staff") && in) {
             send(x, 403, "not for you");
+        } else if (!in && toolbar) {
+            send(x, 200, "<title>Redirect intercepted</title><a href=\"" + loginAddress + "?next=" + path + "\">go on</a>");
         } else if (!in) {
             x.getResponseHeaders().add("Location", loginAddress + (loginAddress.contains("?") ? "&" : "?") + "next=" + path);
             send(x, 302, "");

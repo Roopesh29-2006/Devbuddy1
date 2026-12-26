@@ -78,39 +78,32 @@ public final class TestLogin {
     }
 
     /**
-     * Logs in, once. {@code loginPage}: where the app sent a visitor who must log in; {@code asked}: pages that asked for a
+     * Logs in, once. {@code loginPages}: where the app sent visitors who must log in, all of them read until one has a login
+     * form (a page that only asks a known person for the password again has none); {@code asked}: pages that asked for a
      * login before. Null when one of them opens now, else what to tell the person. The status of the login itself proves
      * nothing: after a wrong password many apps answer 200.
      */
-    public String logIn(String loginPage, List<String> asked) throws InterruptedException {
+    public String logIn(List<String> loginPages, List<String> asked) throws InterruptedException {
         try (HttpClient http = client()) {
-            URI at = base.resolve(loginPage.strip());
-            HttpResponse<InputStream> r = null;
-            for (int hop = 0; ; hop++) {
-                if (!mine(at)) return OTHER_SITE;
-                if (hop > HOPS || RealAddresses.acts(at.getPath())) return "DevBuddy couldn't open the login page. Nothing was tested.";
-                r = http.send(request(at, ONE_PAGE).GET().build(), HttpResponse.BodyHandlers.ofInputStream());
-                learn(at, r.headers());
-                String to = r.headers().firstValue("Location").orElse(null);
-                if (r.statusCode() < 300 || r.statusCode() >= 400 || to == null) break;
-                r.body().close();
-                at = at.resolve(to.strip());
+            Page page = null;
+            for (String address : loginPages) {
+                Page p = loginPage(http, address);
+                if (page == null || p.form() != null || CAPTCHA.equals(p.why())) page = p;
+                if (p.form() != null) break;
             }
-            LoginForm.Found found = LoginForm.find(text(r), at);
-            if (found.why() != null) return found.why();
-            URI to = found.form().action();
-            if (!mine(to)) return OTHER_SITE;
+            if (page == null || page.form() == null) return page == null ? NO_PAGE : page.why();
+            URI to = page.form().action();
             form = to.getPath();
-            Said said = send(to, at, found.form());
+            Said said = send(to, page.at(), page.form());
             if (said == null) return "The app gave no answer to the login, and DevBuddy never sends it twice. Nothing was tested.";
             boolean known = said.status() >= 300 && said.status() < 400 && said.location() != null && !LoginGate.asksForLogin(said.status(), said.location());
-            for (String page : asked) {
-                Look look = look(http, page, true);
+            for (String one : asked) {
+                Look look = look(http, one, true);
                 if (look.status() == 0 || look.asks() && look.status() != 403) continue;
-                Look without = look(http, page, false);
-                if (!without.asks() || look.status() == without.status()) continue; // says nothing about the login
+                Look without = look(http, one, false);
+                if (!without.asks() || look.asks() && without.status() == 403) continue; // says nothing about the login
                 if (look.opens()) {
-                    proof = page;
+                    proof = one;
                     return null;
                 }
                 known = true;
@@ -119,6 +112,29 @@ public final class TestLogin {
             return CAPTCHA.equals(LoginForm.find(said.text(), to).why()) ? CAPTCHA : WRONG;
         } catch (IOException | IllegalArgumentException e) {
             return "DevBuddy couldn't open the login page (" + e.getClass().getSimpleName() + "). Nothing was tested.";
+        }
+    }
+
+    private static final String NO_PAGE = "DevBuddy couldn't open the login page. Nothing was tested.";
+
+    /** A login page and its form, or why there is none to use. */
+    private record Page(URI at, LoginForm form, String why) {}
+
+    private Page loginPage(HttpClient http, String address) throws IOException, InterruptedException {
+        URI at = base.resolve(address.strip());
+        for (int hop = 0; ; hop++) {
+            if (!mine(at)) return new Page(at, null, OTHER_SITE);
+            if (hop > HOPS || RealAddresses.acts(at.getPath())) return new Page(at, null, NO_PAGE);
+            HttpResponse<InputStream> r = http.send(request(at, ONE_PAGE).GET().build(), HttpResponse.BodyHandlers.ofInputStream());
+            learn(at, r.headers());
+            String to = r.headers().firstValue("Location").orElse(null);
+            String text = text(r);
+            if (r.statusCode() < 300 || r.statusCode() >= 400 || to == null) {
+                LoginForm.Found found = LoginForm.find(text, at);
+                if (found.form() != null && !mine(found.form().action())) return new Page(at, null, OTHER_SITE);
+                return new Page(at, found.form(), found.why());
+            }
+            at = at.resolve(to.strip());
         }
     }
 

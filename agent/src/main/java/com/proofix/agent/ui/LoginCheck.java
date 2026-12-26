@@ -11,6 +11,7 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -20,7 +21,7 @@ import java.util.function.BiConsumer;
 
 /** The pages of the last check that asked for a login, and a second look at them with a test account: one GET each, no load. */
 record LoginCheck(String baseUrl, List<PolyglotEndpoint> endpoints, List<Map<String, Object>> rows, int targetMs,
-                  String loginPage, List<String> asked, int needLogin) {
+                  List<String> loginPages, List<String> asked, int needLogin) {
 
     static final String NOT_ALLOWED = "This test account may not open this page.";
 
@@ -45,20 +46,16 @@ record LoginCheck(String baseUrl, List<PolyglotEndpoint> endpoints, List<Map<Str
             by.computeIfAbsent(plain, k -> new ArrayList<>()).add(page);
             whole.putIfAbsent(plain, to);
         }
-        String most = null;
-        for (String p : by.keySet()) {
-            boolean own = TestLogin.own(baseUrl, p);
-            boolean ownBest = most != null && TestLogin.own(baseUrl, most);
-            if (most == null || own && !ownBest || own == ownBest && by.get(p).size() > by.get(most).size()) most = p;
-        }
-        List<String> order = new ArrayList<>(most == null ? List.of() : by.get(most));
-        for (String p : asked) if (!order.contains(p)) order.add(p);
-        return new LoginCheck(baseUrl, endpoints, rows, targetMs, most == null ? null : whole.get(most), List.copyOf(order), need);
+        List<String> pages = by.keySet().stream().sorted(Comparator.comparing((String p) -> !TestLogin.own(baseUrl, p)).thenComparing(p -> -by.get(p).size())).toList();
+        Set<String> order = new LinkedHashSet<>();
+        for (String p : pages) order.addAll(by.get(p));
+        order.addAll(asked);
+        return new LoginCheck(baseUrl, endpoints, rows, targetMs, pages.stream().map(whole::get).toList(), List.copyOf(order), need);
     }
 
     /** Whether the person is asked for a test account. */
     boolean canLogIn() {
-        return loginPage != null && !asked.isEmpty() && TestLogin.own(baseUrl, loginPage);
+        return !loginPages.isEmpty() && !asked.isEmpty() && TestLogin.own(baseUrl, loginPages.get(0));
     }
 
     /** One line about these pages, or null when none needs a login. */
@@ -66,7 +63,7 @@ record LoginCheck(String baseUrl, List<PolyglotEndpoint> endpoints, List<Map<Str
         if (needLogin == 0) return null;
         String n = LoginGate.need(needLogin);
         if (canLogIn()) return n + " Use a test account?";
-        return n + " " + (loginPage != null ? TestLogin.OTHER_SITE : "The app doesn't say where its login page is, so DevBuddy can't log in.");
+        return n + " " + (!loginPages.isEmpty() ? TestLogin.OTHER_SITE : "The app doesn't say where its login page is, so DevBuddy can't log in.");
     }
 
     private static boolean open(Map<String, Object> row) {
@@ -111,9 +108,11 @@ record LoginCheck(String baseUrl, List<PolyglotEndpoint> endpoints, List<Map<Str
         if (lost) return new Result(TestLogin.LOST + ". The app asked for it again, so there is no result with the test account.", 0, 0, 0, null);
         long opened = out.stream().filter(LoginCheck::counts).filter(LoginCheck::open).count();
         long of = out.stream().filter(LoginCheck::counts).count();
+        long on = out.stream().filter(LoginCheck::counts).filter(r -> ((Number) r.get("httpCode")).intValue() / 100 == 3 && !r.containsKey("login")).count();
         long refused = out.stream().filter(r -> NOT_ALLOWED.equals(r.get("note"))).count();
         long skipped = out.stream().filter(r -> r.containsKey("mayChange")).count();
         String text = "Logged in with the test account: opened " + opened + " of " + of + " pages, " + (opened - before) + " more than before."
+                + (on == 0 ? "" : " " + on + (on == 1 ? " page only sends" : " pages only send") + " visitors on to another page.")
                 + (refused == 0 ? "" : " " + refused + (refused == 1 ? " page is" : " pages are") + " not for this account.")
                 + (skipped == 0 ? "" : " " + skipped + (skipped == 1 ? " page was" : " pages were") + " skipped: opening " + (skipped == 1 ? "it" : "them") + " may change something.");
         return new Result(text, (int) opened, (int) of, (int) (opened - before), out);
