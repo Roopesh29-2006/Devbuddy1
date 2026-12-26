@@ -29,7 +29,7 @@ class LoginFixTest {
     private boolean answer = true;
 
     private Map<String, Object> next(UiWorkbench wb, String type, int had) throws Exception {
-        long until = System.currentTimeMillis() + 150_000;
+        long until = System.currentTimeMillis() + 300_000;
         while ((events.of(type).size() <= had || Boolean.TRUE.equals(wb.state().get("checkRunning"))) && System.currentTimeMillis() < until) Thread.sleep(30);
         assertEquals(had + 1, events.of(type).size(), type);
         return events.of(type).get(had);
@@ -41,7 +41,7 @@ class LoginFixTest {
         int port = LoginProofTest.freePort();
         String base = "http://127.0.0.1:" + port;
         Path logins = dir.resolve("logins.txt");
-        String start = "java Server.java " + port + " " + logins.toString().replace('\\', '/');
+        String start = "go run . " + port + " " + logins.toString().replace('\\', '/');
         try (UiWorkbench wb = new UiWorkbench(events, telemetry, new PolyglotRepoService(dir.resolve("data")))) {
             wb.approver(ask -> {
                 question = ask.question();
@@ -56,7 +56,7 @@ class LoginFixTest {
             assertEquals(1, Files.readAllLines(logins).size());
 
             Map<String, Object> fix = Map.of("ref", "fix/good", "method", "GET", "path", "/items/{id}", "addresses", List.of("/items/1"),
-                    "levels", List.of(2), "secondsPerLevel", 2, "command", start, "baseUrl", base, "healthPath", "/health", "testCommand", "java Check.java");
+                    "levels", List.of(2), "secondsPerLevel", 2, "command", start, "baseUrl", base, "healthPath", "/health", "testCommand", "go vet .");
             answer = false;
             wb.startProof(JSON.valueToTree(fix));
             assertEquals("NOT RUN", next(wb, "proof", 0).get("result"));

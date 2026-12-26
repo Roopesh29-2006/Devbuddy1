@@ -31,8 +31,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /**
- * Proofs of an opened repo. The end-to-end cases use a Go repo whose start command is a one-file Java server, so they need
- * no other tools; the real shops are checked by hand (demo/SHOPS.md).
+ * Proofs of an opened repo. The end-to-end cases start a small Go app and are skipped
+ * where Go is not installed; the real shops are checked by hand (demo/SHOPS.md).
  */
 class RepoProofTest {
 
@@ -41,27 +41,43 @@ class RepoProofTest {
 
     private static final String CANARY = "canary-value-from-dot-env";
     private static final String SERVER = """
-            import com.sun.net.httpserver.HttpServer;
-            import java.net.*;
-            import java.nio.file.*;
-            public class Server {
-                public static void main(String[] a) throws Exception {
-                    boolean env = Files.exists(Path.of(".env"));
-                    HttpServer s = HttpServer.create(new InetSocketAddress("127.0.0.1", Integer.parseInt(a[0])), 0);
-                    s.setExecutor(java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor());
-                    s.createContext("/", x -> {
-                        int id = x.getRequestURI().getPath().endsWith("/2") ? 2 : 1;
-                        int total = TOTAL;
-                        try { Thread.sleep(x.getRequestURI().getPath().startsWith("/items") ? WAIT : 0); } catch (InterruptedException e) { }
-                        byte[] b = ("{\\"total\\":" + total + ",\\"env\\":" + env + "}").getBytes();
-                        x.sendResponseHeaders(200, b.length);
-                        x.getResponseBody().write(b);
-                        x.close();
-                    });
-                    s.start();
-                }
+            package main
+
+            import (
+            	"fmt"
+            	"net/http"
+            	"os"
+            	"strings"
+            	"time"
+            )
+
+            func main() {
+            	_, missing := os.Stat(".env")
+            	http.HandleFunc("GET /items/{id}", func(w http.ResponseWriter, r *http.Request) {
+            		id := 1
+            		if strings.HasSuffix(r.URL.Path, "/2") {
+            			id = 2
+            		}
+            		_ = id
+            		time.Sleep(WAIT * time.Millisecond)
+            		fmt.Fprintf(w, "{\\"total\\":%d,\\"env\\":%t}", TOTAL, missing == nil)
+            	})
+            	http.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, "ok") })
+            	fmt.Println(http.ListenAndServe("127.0.0.1:"+os.Args[1], nil))
             }
             """;
+
+    /** The end-to-end proofs start a real Go app; nothing is downloaded. */
+    static void needGo() {
+        boolean there = false;
+        try {
+            Process p = new ProcessBuilder("go", "version").redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD).start();
+            there = p.waitFor(20, java.util.concurrent.TimeUnit.SECONDS) && p.exitValue() == 0;
+        } catch (Exception e) {
+            // no Go here
+        }
+        assumeTrue(there, "Go is not installed");
+    }
 
     private static String server(int wait, String total) {
         return SERVER.replace("WAIT", String.valueOf(wait)).replace("TOTAL", total);
@@ -69,10 +85,8 @@ class RepoProofTest {
 
     private TempRepo repo() throws Exception {
         TempRepo r = new TempRepo(dir.resolve("shop"));
-        r.write("go.mod", "module shop\n\ngo 1.25\n")
-                .write("main.go", "package main\n\nimport \"net/http\"\n\nfunc main() {\n\thttp.HandleFunc(\"GET /items/{id}\", nil)\n\thttp.HandleFunc(\"GET /health\", nil)\n}\n")
-                .write("Server.java", server(60, "id * 10"))
-                .write("Check.java", "public class Check { public static void main(String[] a) { } }\n")
+        r.write("go.mod", "module shop\n\ngo 1.22\n").write("main.go", server(60, "id * 10"))
+                .write("check_test.go", "package main\n\nimport \"testing\"\n\nfunc TestNothing(t *testing.T) {}\n")
                 .write(".gitignore", ".env\n");
         r.commit("first");
         r.write(".env", "PASSWORD=" + CANARY + "\n");
@@ -91,7 +105,7 @@ class RepoProofTest {
         };
         try (PolyglotRepoService service = new PolyglotRepoService(dir.resolve("data"))) {
             RepoProof.Request q = new RepoProof.Request(ref, "GET", "/items/{id}", List.of("/items/1", "/items/2"), List.of(2), 2, 1000,
-                    "java Server.java " + port, "http://127.0.0.1:" + port, "/health", tests);
+                    "go run . " + port, "http://127.0.0.1:" + port, "/health", tests);
             Map<String, Object> out = new RepoProof(service, approver, said::add, System.getenv(), Clock.systemUTC()).run(a, q, () -> { });
             Path trees = service.paths().root().resolve("worktrees");
             if (Files.isDirectory(trees)) {
@@ -105,22 +119,23 @@ class RepoProofTest {
 
     @Test
     void aGoodFixIsProvenAndAWrongOneIsNot() throws Exception {
+        needGo();
         TempRepo r = repo();
-        r.branch("fix/good", c -> c.write("Server.java", server(5, "id * 10")));
-        r.branch("fix/wrong", c -> c.write("Server.java", server(5, "10"))); // right for /items/1, wrong for /items/2
+        r.branch("fix/good", c -> c.write("main.go", server(5, "id * 10")));
+        r.branch("fix/wrong", c -> c.write("main.go", server(5, "10"))); // right for /items/1, wrong for /items/2
         Map<String, String> files = r.files();
         String head = r.head();
 
         List<String> said = new ArrayList<>();
         List<String> asked = new ArrayList<>();
-        Map<String, Object> good = prove(r, "fix/good", "java Check.java", said, asked, true);
+        Map<String, Object> good = prove(r, "fix/good", "go vet .", said, asked, true);
         assertEquals("PROVEN", good.get("result"), good + "\n" + said);
         assertEquals(1, asked.size());
         assertTrue(asked.get(0).contains("deletes those copies afterwards: .env."), asked.get(0));
         assertFalse((good + "" + said + asked).contains(CANARY), "only the file's name is ever shown");
         assertTrue(good.get("lines").toString().contains("no tracing for Go yet"), good.toString());
 
-        Map<String, Object> wrong = prove(r, "fix/wrong", "java Check.java", said, asked, true);
+        Map<String, Object> wrong = prove(r, "fix/wrong", "go vet .", said, asked, true);
         assertEquals("BROKE SOMETHING", wrong.get("result"), wrong.toString());
         assertTrue(wrong.get("lines").toString().contains("values changed: total (at /items/2; 1 of 2 addresses changed)"), wrong.toString());
 
@@ -131,14 +146,15 @@ class RepoProofTest {
 
     @Test
     void withoutTestsItIsNeverProven_andAFixThatDoesNotStartBreaks() throws Exception {
+        needGo();
         TempRepo r = repo();
-        r.branch("fix/good", c -> c.write("Server.java", server(5, "id * 10")));
-        r.branch("fix/dead", c -> c.write("Server.java", "this is not Java"));
+        r.branch("fix/good", c -> c.write("main.go", server(5, "id * 10")));
+        r.branch("fix/dead", c -> c.write("main.go", "this is not Go"));
         Map<String, Object> noTests = prove(r, "fix/good", "", new ArrayList<>(), new ArrayList<>(), true);
         assertEquals("IMPROVED", noTests.get("result"), noTests.toString());
         assertTrue(noTests.get("lines").toString().contains("Tests not run"), noTests.toString());
 
-        Map<String, Object> dead = prove(r, "fix/dead", "java Check.java", new ArrayList<>(), new ArrayList<>(), true);
+        Map<String, Object> dead = prove(r, "fix/dead", "go vet .", new ArrayList<>(), new ArrayList<>(), true);
         assertEquals("BROKE SOMETHING", dead.get("result"), dead.toString());
         com.proofix.agent.proof.PrProofCard.Card card = com.proofix.agent.proof.PrProofCard.generate(com.proofix.agent.proof.PrProofCard.fromProofMap(dead, 1000));
         assertFalse((card.markdown() + card.svg() + dead.get("lines")).contains(dir.toString()), "no local path on a card for a pull request");
@@ -147,13 +163,13 @@ class RepoProofTest {
     @Test
     void nothingRunsWithoutAYesOrOnAFolderWithChanges() throws Exception {
         TempRepo r = repo();
-        r.branch("fix/good", c -> c.write("Server.java", server(5, "id * 10")));
+        r.branch("fix/good", c -> c.write("main.go", server(5, "id * 10")));
         List<String> said = new ArrayList<>();
         Map<String, Object> no = prove(r, "fix/good", "", said, new ArrayList<>(), false);
         assertEquals("NOT RUN", no.get("result"));
         assertEquals("you said no to the proof", no.get("why"));
         assertEquals(List.of(), said);
-        r.write("Check.java", "changed\n");
+        r.write("check_test.go", "changed\n");
         List<String> asked = new ArrayList<>();
         Map<String, Object> dirty = prove(r, "fix/good", "", said, asked, true);
         assertEquals("NOT RUN", dirty.get("result"));
