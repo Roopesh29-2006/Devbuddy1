@@ -516,6 +516,8 @@ const DBRepo = (() => {
     if (loggedIn && !e.loggedIn) {
       closeLogin();
       sayLogin("DevBuddy forgot the test account.");
+    } else if (!loggedIn && e.loggedIn) {
+      sayLogin("Logged in with the test account.");
     }
     loggedIn = !!e.loggedIn; // after a wrong password the box stays, for another try by the person
     setControls();

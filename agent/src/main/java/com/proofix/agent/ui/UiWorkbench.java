@@ -78,6 +78,8 @@ public final class UiWorkbench implements AutoCloseable {
     private volatile LoginCheck loginCheck;
     /** The test account in use; null: none. */
     private volatile TestLogin login;
+    /** The test account of a running proof: not logged in itself, its copies are. */
+    private volatile TestLogin proofLogin;
     /** Every test account tried since the app started: its log is cleaned of all of them until its last line. */
     private final List<TestLogin> tried = new java.util.concurrent.CopyOnWriteArrayList<>();
 
@@ -254,10 +256,15 @@ public final class UiWorkbench implements AutoCloseable {
         int target = body.path("targetP95Ms").isInt() ? Math.max(50, Math.min(60_000, body.path("targetP95Ms").asInt())) : lastTargetP95Ms;
         List<Integer> levels = parseLevels(body).stream().distinct().sorted().toList();
         int seconds = body.path("secondsPerLevel").isInt() ? Math.max(2, Math.min(30, body.path("secondsPerLevel").asInt())) : RepoProof.SECONDS;
+        String baseUrl = textOr(body, "baseUrl", a.suggestedBaseUrl()).strip();
+        TestLogin known = login;
+        TestLogin account = known != null && sameAddress(baseUrl, known.baseUrl()) ? known.again() : null;
+        boolean mine = lastStart != null && repoService.activeApp().map(PolyglotRepoService.RunningApp::managed).orElse(false);
         RepoProof.Request q = new RepoProof.Request(textOr(body, "ref", ""), textOr(body, "method", "GET").toUpperCase(java.util.Locale.ROOT),
                 textOr(body, "path", "/"), addresses, levels, seconds, target, textOr(body, "command", a.startCommandDisplay()),
-                textOr(body, "baseUrl", a.suggestedBaseUrl()).strip(), textOr(body, "healthPath", a.healthPath()), textOr(body, "testCommand", ""));
+                baseUrl, textOr(body, "healthPath", a.healthPath()), textOr(body, "testCommand", ""), account, account != null && mine);
         proving = true;
+        proofLogin = account;
         runner.submit(() -> withoutOwnApp("proof", "Proving " + q.ref() + "...", stop ->
                 new RepoProof(repoService, approver, this::emitProgress, System.getenv(), java.time.Clock.systemUTC()).run(a, q, stop)));
         return Map.of("accepted", true);
@@ -305,6 +312,7 @@ public final class UiWorkbench implements AutoCloseable {
     /** Runs {@code work} with the person's own app stopped once it asks for that, and starts the app again afterwards. */
     private void withoutOwnApp(String event, String busy, java.util.function.Function<Runnable, Map<String, Object>> work) {
         StartArgs again = lastStart;
+        TestLogin account = proofLogin;
         boolean[] stopped = {false};
         Power.Source[] before = {null}; // null: nothing was measured
         try {
@@ -324,8 +332,11 @@ public final class UiWorkbench implements AutoCloseable {
         } finally {
             if (stopped[0] && again != null) {
                 emitProgress("Starting your own app again...");
-                startOther(again.analysis(), again.command(), again.baseUrl(), again.healthPath(), again.testCommand(), again.countRows());
+                boolean up = Boolean.TRUE.equals(startOther(again.analysis(), again.command(), again.baseUrl(), again.healthPath(), again.testCommand(), again.countRows()).get("ok"));
+                if (account != null && up) logInAgain(account);
             }
+            if (account != null && account != login) account.end();
+            proofLogin = null;
             proving = false;
             checkRunning.set(false);
             if (events != null) events.emit("busy", Map.of("busy", false, "text", ""));
@@ -905,6 +916,30 @@ public final class UiWorkbench implements AutoCloseable {
             checkRunning.set(false);
             if (events != null) events.emit("busy", Map.of("busy", false, "text", ""));
         }
+    }
+
+    /** After a proof: the person's own app was started again, so its login is gone. The proof's card announced this login. */
+    private void logInAgain(TestLogin account) {
+        String why = null;
+        if (!account.ended()) {
+            login = account;
+            tried.add(account);
+            repoService.cleanLog(this::withoutSecrets, this::forgetTried);
+            try {
+                why = account.logIn();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                account.end();
+            } finally {
+                repoService.goLog();
+            }
+        }
+        boolean in = why == null && !account.ended();
+        if (!in) dropLogin();
+        if (events == null) return;
+        events.emit("login_state", Map.of("loggedIn", in));
+        events.emit("notice", Map.of("text", in ? "Logged in to your own app again with the test account."
+                : "The test account is no longer logged in. Press Check All Endpoints to log in again."));
     }
 
     private static final String STOPPED_LOGIN = "The app was stopped during the login. Nothing was tested.";
@@ -1782,6 +1817,8 @@ public final class UiWorkbench implements AutoCloseable {
         } catch (RuntimeException ignored) {
             // best-effort cleanup
         }
+        TestLogin account = proofLogin;
+        if (account != null) account.end();
         forgetLogin();
     }
 }
