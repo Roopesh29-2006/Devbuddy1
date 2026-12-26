@@ -103,12 +103,17 @@ public final class RealAddresses {
     }
 
     public static RealAddresses find(String baseUrl, List<PolyglotEndpoint> pages) throws AngioException {
+        return find(baseUrl, pages, null);
+    }
+
+    /** {@code login}: the test account that opens the pages; null: nobody. */
+    public static RealAddresses find(String baseUrl, List<PolyglotEndpoint> pages, TestLogin login) throws AngioException {
         LoopbackGuard.check(baseUrl);
         List<PolyglotEndpoint> reading = pages.stream().filter(p -> p.method().equalsIgnoreCase("GET")).toList();
         Set<String> open = new HashSet<>();
         for (PolyglotEndpoint p : reading) if (needsOne(p.path())) open.add(p.path());
         if (open.isEmpty()) return NONE;
-        Search s = new Search(baseUrl.replaceAll("/+$", ""), reading);
+        Search s = new Search(baseUrl.replaceAll("/+$", ""), reading, login);
         s.run();
         Map<String, String> out = new LinkedHashMap<>();
         for (String page : open) {
@@ -132,7 +137,10 @@ public final class RealAddresses {
         /** A variable part's name and a real value: "event" and "democon". */
         private final Map<String, String> names = new HashMap<>();
 
-        Search(String base, List<PolyglotEndpoint> pages) {
+        private final TestLogin login;
+
+        Search(String base, List<PolyglotEndpoint> pages, TestLogin login) {
+            this.login = login;
             this.base = base;
             this.root = URI.create(base + "/");
             this.pages = pages;
@@ -169,8 +177,11 @@ public final class RealAddresses {
             byte[] body;
             String type;
             try {
-                HttpResponse<InputStream> r = http.send(HttpRequest.newBuilder(URI.create(base + address)).timeout(ONE_PAGE).GET().build(),
-                        HttpResponse.BodyHandlers.ofInputStream());
+                URI to = URI.create(base + address);
+                HttpRequest.Builder q = HttpRequest.newBuilder(to).timeout(ONE_PAGE).GET();
+                if (login != null) login.apply(q, to);
+                HttpResponse<InputStream> r = http.send(q.build(), HttpResponse.BodyHandlers.ofInputStream());
+                if (login != null) login.learn(to, r.headers());
                 try (InputStream in = r.body()) {
                     int code = r.statusCode();
                     if (code >= 300 && code < 400) {

@@ -93,7 +93,7 @@ class TestLoginTest {
         }
         l.forget();
         assertEquals("", cookie(l, app.base + "/orders"));
-        assertTrue(l.forgotten());
+        assertTrue(l.ended());
     }
 
     private static String cookie(TestLogin l, String to) {

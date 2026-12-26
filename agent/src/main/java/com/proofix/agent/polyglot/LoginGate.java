@@ -19,8 +19,13 @@ import java.util.regex.Pattern;
 public final class LoginGate {
     private LoginGate() {}
 
-    public static final String MOST = "These pages need login; login support isn't built yet.";
-    public static final String ONE = "This page needs login; login support isn't built yet.";
+    public static final String PAGE = "This page needs a login.";
+    public static final String ONE = "This page needs a login. Quick Check can't use a test account yet.";
+
+    /** "3 pages need a login." */
+    public static String need(int pages) {
+        return pages == 1 ? "1 page needs a login." : pages + " pages need a login.";
+    }
 
     private static final Pattern LOGIN_PATH = Pattern.compile("(?i)(?:^|[/_.-])(?:log-?_?in|sign-?_?in|re-?_?auth(?:enticate)?|sso|oauth2?|authorize)(?:$|[/_.-])");
 
@@ -51,6 +56,13 @@ public final class LoginGate {
         return asksForLogin(status, location);
     }
 
+    /** The address of the login page an answer leads to; null when it names none. */
+    public static String address(int status, String location, String beginning) {
+        if (status >= 300 && status < 400) return location;
+        Matcher m = beginning == null ? null : HELD_BACK.matcher(beginning);
+        return status == 200 && m != null && m.find() ? m.group(1).replace("&amp;", "&") : null;
+    }
+
     /** The first part of an answer as text; the rest is read too, so its time counts. */
     public static String beginning(InputStream body) throws IOException {
         try (body) {
@@ -58,11 +70,6 @@ public final class LoginGate {
             body.transferTo(OutputStream.nullOutputStream());
             return s;
         }
-    }
-
-    /** More than half of the pages that got a request. */
-    public static boolean most(int needLogin, int asked) {
-        return needLogin * 2 > asked;
     }
 
     /** One GET to a page on this machine: does it ask for a login? False when it does not answer. */

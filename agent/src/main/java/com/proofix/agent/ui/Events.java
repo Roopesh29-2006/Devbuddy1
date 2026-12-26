@@ -18,7 +18,7 @@ public final class Events implements UiEvents {
     static final int MAX_STATUS_LINES = MAX_EVENTS / 2;
 
     /** Events that hold measured times. */
-    private static final java.util.Set<String> RESULTS = java.util.Set.of("quick_check_done", "sweep_done", "proof", "setting_test", "report");
+    private static final java.util.Set<String> RESULTS = java.util.Set.of("quick_check_done", "sweep_done", "login_done", "proof", "setting_test", "report");
 
     private final List<Map<String, Object>> log = new ArrayList<>();
     private boolean ended;

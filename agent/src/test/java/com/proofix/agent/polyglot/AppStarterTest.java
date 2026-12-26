@@ -113,9 +113,8 @@ class AppStarterTest {
         assertFalse(LoginGate.asksForLogin(302, "/blogging/"));
         assertFalse(LoginGate.asksForLogin(302, "/people/?from=login"));
         assertFalse(LoginGate.asksForLogin(200, null));
-        assertTrue(LoginGate.most(3, 5));
-        assertFalse(LoginGate.most(2, 4));
-        assertFalse(LoginGate.most(0, 0));
+        assertEquals("/accounts/login/?next=/a&b=1", LoginGate.address(302, "/accounts/login/?next=/a&b=1", ""));
+        assertNull(LoginGate.address(401, null, ""));
     }
 
     // --- the page list ---

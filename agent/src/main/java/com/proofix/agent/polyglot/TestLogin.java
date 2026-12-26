@@ -277,16 +277,31 @@ public final class TestLogin {
         return BlankOut.clean(p, text);
     }
 
-    public synchronized void forget() {
+    /** The login can't be used any more. What must not reach the app's log stays known until {@link #forget}. */
+    public synchronized void end() {
         password = null;
         user = null;
         cookies.clear();
         oldCookies.clear();
-        secrets = null;
         proof = null;
     }
 
-    public synchronized boolean forgotten() {
+    public synchronized void forget() {
+        end();
+        secrets = null;
+    }
+
+    /** Whether an address the app sent its visitors to belongs to the app itself. */
+    public static boolean own(String baseUrl, String address) {
+        try {
+            TestLogin l = new TestLogin(baseUrl, "", "");
+            return l.mine(l.base.resolve(address.strip()));
+        } catch (AngioException | IllegalArgumentException e) {
+            return false;
+        }
+    }
+
+    public synchronized boolean ended() {
         return password == null;
     }
 

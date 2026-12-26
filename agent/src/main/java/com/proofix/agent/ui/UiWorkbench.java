@@ -9,6 +9,7 @@ import com.proofix.agent.polyglot.LoginGate;
 import com.proofix.agent.polyglot.PolyglotRepoService;
 import com.proofix.agent.polyglot.Moved;
 import com.proofix.agent.polyglot.RealAddresses;
+import com.proofix.agent.polyglot.TestLogin;
 import com.proofix.agent.polyglot.WaitingLine;
 import com.proofix.agent.polyglot.PoolSetting;
 import com.proofix.agent.polyglot.PoolTest;
@@ -72,6 +73,12 @@ public final class UiWorkbench implements AutoCloseable {
     private volatile Approver approver;
     private volatile InsideLook inside;
     private final AtomicBoolean starting = new AtomicBoolean(false);
+    /** The pages of the last check that need a login; null before a check. */
+    private volatile LoginCheck loginCheck;
+    /** The test account in use; null: none. */
+    private volatile TestLogin login;
+    /** Every test account tried since the app started: its log is cleaned of all of them until its last line. */
+    private final List<TestLogin> tried = new java.util.concurrent.CopyOnWriteArrayList<>();
 
     public UiWorkbench(Events events, TelemetryCollector telemetry) {
         this(events, telemetry, new PolyglotRepoService());
@@ -110,6 +117,7 @@ public final class UiWorkbench implements AutoCloseable {
         out.put("runningApp", repoService.activeApp().orElse(null));
         out.put("testCommand", confirmedTestCommand);
         out.put("checkRunning", checkRunning.get());
+        out.put("loggedIn", login != null);
         out.put("hasCheck", latestCheck != null);
         out.put("hasProof", lastProofEvent != null);
         out.put("knobs", ExperimentKnobs.catalogJson());
@@ -131,6 +139,8 @@ public final class UiWorkbench implements AutoCloseable {
         emitProgress("Analyzing stack, runtime, and endpoints in " + handle.name() + "...");
         RepoAnalysis analysis = repoService.analyzeRepo(handle.localPath());
         currentAnalysis = analysis;
+        forgetLogin();
+        loginCheck = null;
         inside = null;
         confirmedTestCommand = "";
         lastProofEvent = null;
@@ -169,6 +179,7 @@ public final class UiWorkbench implements AutoCloseable {
     public Map<String, Object> startOrAttach(boolean attachOnly, String command, String baseUrl, String healthPath,
                                              String testCommand, boolean countRows) {
         if (proving) return Map.of("ok", false, "why", PROVING);
+        forgetLogin();
         RepoAnalysis before = currentAnalysis;
         if (attachOnly || !opened()) {
             inside = attachOnly && opened() ? InsideLook.off("DevBuddy didn't start this app, so it can't look inside its requests") : null;
@@ -367,7 +378,13 @@ public final class UiWorkbench implements AutoCloseable {
     }
 
     private Map<String, Object> stopNow() {
+        if (login != null && repoService.activeApp().map(a -> !a.managed()).orElse(false)) { // the person's own program goes on
+            forgetLogin();
+            return Map.of("ok", true, "stopped", false, "forgot", true);
+        }
+        forgetLogin();
         boolean stopped = repoService.stopApp();
+        if (!tried.isEmpty()) repoService.awaitLogEnd();
         if (events != null) {
             Map<String, Object> ev = new LinkedHashMap<>();
             ev.put("app", null);
@@ -584,6 +601,7 @@ public final class UiWorkbench implements AutoCloseable {
         telemetry.resetLoadTest("ALL (" + endpoints.size() + " endpoints)");
         List<Map<String, Object>> rows = new ArrayList<>();
         boolean loginRules = opened();
+        Map<String, String> loginAt = new java.util.HashMap<>();
         try {
             Power.Source before = Power.now();
             HttpClient client = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).connectTimeout(Duration.ofSeconds(3))
@@ -600,7 +618,7 @@ public final class UiWorkbench implements AutoCloseable {
                 int httpCode = 0;
                 double probeMs = 0.0;
                 String status;
-                boolean login = false;
+                boolean needsLogin = false;
                 String skipped = writePages.refusal(method, ep.path());
                 boolean mayChange = skipped == null && (RealAddresses.pageActs(ep.path()) || known != null && RealAddresses.acts(known));
                 if (mayChange) skipped = RealAddresses.MAY_CHANGE;
@@ -622,8 +640,10 @@ public final class UiWorkbench implements AutoCloseable {
                     String beginning = LoginGate.beginning(resp.body());
                     probeMs = Math.round(((System.nanoTime() - t0) / 1_000_000.0) * 10.0) / 10.0;
                     httpCode = resp.statusCode();
-                    login = loginRules && LoginGate.asksForLogin(httpCode, resp.headers().firstValue("Location").orElse(null), beginning);
-                    if (login) {
+                    needsLogin = loginRules && LoginGate.asksForLogin(httpCode, resp.headers().firstValue("Location").orElse(null), beginning);
+                    if (needsLogin) {
+                        String to = LoginGate.address(httpCode, resp.headers().firstValue("Location").orElse(null), beginning);
+                        if (to != null) loginAt.putIfAbsent(path, URI.create(baseUrl + path).resolve(to.strip()).toString());
                         status = "AUTH";
                         probeMs = 0.0; // the time of a login redirect is not the page's time
                     } else if (httpCode >= 200 && httpCode < 400) {
@@ -649,6 +669,7 @@ public final class UiWorkbench implements AutoCloseable {
                 row.put("endpoint", endpointLabel);
                 row.put("method", method);
                 row.put("path", path);
+                row.put("page", ep.path());
                 row.put("status", status);
                 row.put("httpCode", httpCode);
                 row.put("probeMs", probeMs);
@@ -657,31 +678,20 @@ public final class UiWorkbench implements AutoCloseable {
                 if (skipped != null) row.put("note", skipped);
                 if (mayChange) row.put("mayChange", true);
                 if (NO_ADDRESS.equals(status)) row.put("note", "not tested: DevBuddy found no real address for " + ep.path());
-                if (login) {
+                if (needsLogin) {
                     row.put("login", true);
-                    row.put("note", LoginGate.ONE);
+                    row.put("note", LoginGate.PAGE);
                 }
                 row.put("errorRatePct", skipped != null || NO_ADDRESS.equals(status) || (httpCode >= 200 && httpCode < 400) || httpCode == 400 || httpCode == 422 || httpCode == 401 || httpCode == 403 ? 0.0 : 100.0);
                 row.put("loadTested", false);
                 rows.add(row);
 
-                if (skipped == null && !login && !NO_ADDRESS.equals(status)) telemetry.updateLiveLoad(endpointLabel, 1, 0.0, probeMs, probeMs, probeMs, probeMs,
+                if (skipped == null && !needsLogin && !NO_ADDRESS.equals(status)) telemetry.updateLiveLoad(endpointLabel, 1, 0.0, probeMs, probeMs, probeMs, probeMs,
                         (double) row.get("errorRatePct"), i + 1L, "ERROR".equals(status) ? 1L : 0L, "probing");
                 if (events != null) {
                     events.emit("sweep_progress", Map.of(
                             "done", i + 1, "total", total, "phase", "probing", "row", new LinkedHashMap<>(row)));
                 }
-            }
-
-            int asked = 0;
-            int needLogin = 0;
-            for (Map<String, Object> r : rows) {
-                if (!"SKIPPED".equals(r.get("status")) && !NO_ADDRESS.equals(r.get("status"))) asked++;
-                if (r.containsKey("login")) needLogin++;
-            }
-            boolean mostNeedLogin = LoginGate.most(needLogin, asked);
-            if (mostNeedLogin && events != null) {
-                events.emit("notice", Map.of("text", LoginGate.MOST + " (" + needLogin + " of " + asked + " pages asked for a login.)"));
             }
 
             List<Map<String, Object>> candidates = new ArrayList<>();
@@ -754,6 +764,8 @@ public final class UiWorkbench implements AutoCloseable {
             }
 
             latestSweepRows = List.copyOf(rows);
+            LoginCheck needing = LoginCheck.of(baseUrl, endpoints, latestSweepRows, loginAt, targetMs);
+            loginCheck = needing;
             telemetry.markLoadFinished();
             String power = Power.note(before, Power.now());
             emitSweepFanoutFlow(baseUrl, rows, loadUsers, targetMs);
@@ -770,7 +782,11 @@ public final class UiWorkbench implements AutoCloseable {
                 doneEv.put("errors", errors);
                 doneEv.put("loadTested", loadLimit);
                 doneEv.put("rows", rows);
-                if (mostNeedLogin) doneEv.put("loginNote", LoginGate.MOST);
+                if (needing.note() != null) {
+                    doneEv.put("needLogin", needing.needLogin());
+                    doneEv.put("loginNote", needing.note());
+                    doneEv.put("canLogIn", needing.canLogIn() && login == null);
+                }
                 if (power != null) doneEv.put("power", power);
                 events.emit("sweep_done", doneEv);
 
@@ -782,10 +798,21 @@ public final class UiWorkbench implements AutoCloseable {
                         "missed", degraded > 0 || errors > 0,
                         "line", summaryLine));
                 if (fromChat || !rows.isEmpty()) {
-                    events.emit("agent", Map.of("text", (mostNeedLogin ? LoginGate.MOST + "\n" : "") + formatSweepSummary(rows, passed, degraded, schemaRequired, authRequired, skippedWrites, mayChange, noAddress, errors, loadLimit, baseUrl, targetMs)
+                    events.emit("agent", Map.of("text", (needing.note() == null ? "" : needing.note() + "\n") + formatSweepSummary(rows, passed, degraded, schemaRequired, authRequired, skippedWrites, mayChange, noAddress, errors, loadLimit, baseUrl, targetMs)
                             + (power == null ? "" : "\n" + power) + "\n" + com.proofix.agent.app.FullSpeed.line()));
                 }
             }
+            TestLogin account = login;
+            if (account != null && needing.needLogin() > 0) { // logged in before: no second login
+                repoService.cleanLog(this::withoutSecrets, this::forgetTried);
+                try {
+                    lookAgain(needing, account);
+                } finally {
+                    repoService.goLog();
+                }
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
         } catch (RuntimeException e) {
             telemetry.markLoadFinished();
             if (events != null) {
@@ -797,6 +824,129 @@ public final class UiWorkbench implements AutoCloseable {
                 events.emit("busy", Map.of("busy", false, "text", ""));
             }
         }
+    }
+
+    /**
+     * Logs in with a test account and looks again at the pages that asked for a login. The person's press on the button is
+     * the yes to the one login that is sent.
+     */
+    Map<String, Object> startLogin(JsonNode body) {
+        String user = body.path("user").asText("").strip();
+        String password = body.path("password").asText("");
+        if (!body.path("testAccount").isBoolean() || !body.path("testAccount").asBoolean()) {
+            return Map.of("accepted", false, "why", "Tick \"This is a test account\" first.");
+        }
+        if (user.isEmpty() || password.isEmpty() || user.length() > 300 || password.length() > 300) {
+            return Map.of("accepted", false, "why", "Give the email or username and the password of a test account.");
+        }
+        if (proving) return Map.of("accepted", false, "why", PROVING);
+        LoginCheck pages = loginCheck;
+        if (pages == null || !pages.canLogIn()) return Map.of("accepted", false, "why", "Check all pages first, so DevBuddy finds the login page.");
+        PolyglotRepoService.RunningApp app = repoService.activeApp().orElse(null);
+        if (app == null || !sameAddress(app.baseUrl(), pages.baseUrl())) return Map.of("accepted", false, "why", "Your app isn't running at " + pages.baseUrl() + ".");
+        if (!checkRunning.compareAndSet(false, true)) return Map.of("accepted", false, "why", "A check is already running.");
+        TestLogin account;
+        try {
+            account = new TestLogin(pages.baseUrl(), user, password);
+        } catch (AngioException e) {
+            checkRunning.set(false);
+            return Map.of("accepted", false, "why", e.getMessage());
+        }
+        runner.submit(() -> logIn(pages, account));
+        return Map.of("accepted", true);
+    }
+
+    private void logIn(LoginCheck pages, TestLogin account) {
+        if (events != null) events.emit("busy", Map.of("busy", true, "text", "Logging in with the test account..."));
+        try {
+            TestLogin old = login;
+            if (old != null) old.end();
+            login = account;
+            tried.add(account);
+            repoService.cleanLog(this::withoutSecrets, this::forgetTried);
+            String why = account.logIn(pages.loginPage(), pages.asked());
+            if (account.ended()) why = STOPPED_LOGIN;
+            if (why != null) {
+                dropLogin();
+                loginDone(why, null);
+                return;
+            }
+            if (events != null) events.emit("login_state", Map.of("loggedIn", true));
+            lookAgain(pages, account);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } catch (RuntimeException e) {
+            dropLogin();
+            loginDone("The login failed (" + e.getClass().getSimpleName() + "). Nothing was tested.", null);
+        } finally {
+            repoService.goLog();
+            checkRunning.set(false);
+            if (events != null) events.emit("busy", Map.of("busy", false, "text", ""));
+        }
+    }
+
+    private static final String STOPPED_LOGIN = "The app was stopped during the login. Nothing was tested.";
+
+    private void lookAgain(LoginCheck pages, TestLogin account) throws InterruptedException {
+        LoginCheck.Result r = pages.look(account, (done, total) -> {
+            if (events != null) events.emit("sweep_progress", Map.of("done", done, "total", total, "phase", "login"));
+        });
+        if (r == null) {
+            loginDone(STOPPED_LOGIN, null);
+            return;
+        }
+        if (r.rows() == null) {
+            dropLogin();
+            loginDone(r.text(), null);
+            return;
+        }
+        List<Map<String, Object>> rows = new ArrayList<>(r.rows());
+        rows.sort(Comparator.comparingInt((Map<String, Object> x) -> sweepRank((String) x.get("status")))
+                .thenComparing(x -> -((Number) x.get("p95Ms")).doubleValue()));
+        latestSweepRows = List.copyOf(rows);
+        emitSweepFanoutFlow(pages.baseUrl(), rows, 1, pages.targetMs());
+        loginDone(r.text(), r);
+    }
+
+    private void loginDone(String text, LoginCheck.Result r) {
+        if (events == null) return;
+        Map<String, Object> e = new LinkedHashMap<>();
+        e.put("ok", r != null);
+        e.put("text", text);
+        if (r != null) {
+            e.put("opened", r.opened());
+            e.put("of", r.of());
+            e.put("more", r.more());
+            e.put("rows", latestSweepRows);
+        }
+        events.emit("login_done", e);
+        events.emit("agent", Map.of("text", text));
+    }
+
+    /** Ends the test account's use; what an app's log must not show stays known until the app has printed its last line. */
+    private void dropLogin() {
+        TestLogin l = login;
+        login = null;
+        if (l != null) l.end();
+        if (l != null && events != null) events.emit("login_state", Map.of("loggedIn", false));
+    }
+
+    /** On Stop, End session, another app or another repo. */
+    void forgetLogin() {
+        dropLogin();
+        tried.forEach(TestLogin::end);
+        if (!tried.isEmpty() && !repoService.cleanLog(this::withoutSecrets, this::forgetTried)) forgetTried();
+        else repoService.goLog();
+    }
+
+    private void forgetTried() {
+        tried.forEach(TestLogin::forget);
+        tried.clear();
+    }
+
+    private String withoutSecrets(String line) {
+        for (TestLogin l : tried) line = l.clean(line);
+        return line;
     }
 
     /** A reading page whose address needs a name or a number that DevBuddy couldn't find: not tested, not an error. */
@@ -1558,5 +1708,6 @@ public final class UiWorkbench implements AutoCloseable {
         } catch (RuntimeException ignored) {
             // best-effort cleanup
         }
+        forgetLogin();
     }
 }

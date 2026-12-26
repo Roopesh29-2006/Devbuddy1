@@ -36,8 +36,29 @@ public final class LoginApp implements AutoCloseable {
     public volatile int forgetsAfter = Integer.MAX_VALUE;
     private int opened;
 
+    /** Prints what it gets and gives, in every way of writing it, as a careless app does. */
+    private boolean prints;
+
     public LoginApp() throws Exception {
-        server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 16);
+        this(0);
+    }
+
+    /** As a program of its own: the port. */
+    public static void main(String[] args) throws Exception {
+        new LoginApp(Integer.parseInt(args[0])).prints = true;
+        System.out.println("ready");
+    }
+
+    private void print(String secret) {
+        if (!prints) return;
+        String form = java.net.URLEncoder.encode(secret, StandardCharsets.UTF_8);
+        String html = secret.replace("&", "&amp;").replace("\"", "&quot;").replace("'", "&#x27;").replace("<", "&lt;");
+        String json = secret.replace("\\", "\\\\").replace("\"", "\\\"");
+        System.out.println("PRINTED plain=" + secret + " form=" + form + " percent=" + form.replace("+", "%20") + " html=" + html + " json={\"p\":\"" + json + "\"} end");
+    }
+
+    private LoginApp(int port) throws Exception {
+        server = HttpServer.create(new InetSocketAddress("127.0.0.1", port), 16);
         server.setExecutor(java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor());
         server.createContext("/", this::answer);
         server.start();
@@ -76,6 +97,7 @@ public final class LoginApp implements AutoCloseable {
         if (x.getRequestMethod().equals("GET")) {
             String csrf = "csrf-" + UUID.randomUUID();
             cookiesGiven.add(csrf);
+            print(csrf);
             x.getResponseHeaders().add("Set-Cookie", "csrftoken=" + csrf + "; Path=/; SameSite=Lax");
             send(x, 200, page(csrf, ""));
             return;
@@ -85,6 +107,7 @@ public final class LoginApp implements AutoCloseable {
             String[] kv = p.split("=", 2);
             f.put(URLDecoder.decode(kv[0], StandardCharsets.UTF_8), kv.length < 2 ? "" : URLDecoder.decode(kv[1], StandardCharsets.UTF_8));
         }
+        print(f.getOrDefault("login-password", ""));
         String csrf = f.getOrDefault("csrfmiddlewaretoken", "none");
         if (cookie == null || !cookie.contains("csrftoken=" + csrf)) {
             send(x, 403, "CSRF verification failed");
@@ -96,6 +119,12 @@ public final class LoginApp implements AutoCloseable {
             String sid = "sid-" + UUID.randomUUID();
             sessions.add(sid);
             cookiesGiven.add(sid);
+            print(sid);
+            try {
+                Thread.sleep(150); // the line is out before DevBuddy knows the cookie
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
             x.getResponseHeaders().add("Set-Cookie", "sid=" + sid + "; HttpOnly; Path=/");
             x.getResponseHeaders().add("Location", "/");
             send(x, 302, "");
