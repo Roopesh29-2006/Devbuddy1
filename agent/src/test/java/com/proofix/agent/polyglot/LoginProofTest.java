@@ -152,7 +152,7 @@ public class LoginProofTest {
     void aGoodFixIsProvenWithOneLoginAfterEveryStart() throws Exception {
         Map<String, Object> good = prove("fix/good", true);
         assertEquals("PROVEN", good.get("result"), good + "\n" + said);
-        assertTrue(asked.get(0).contains("logs in with your test account once after every start of a copy: 4 times, or 6 when the first runs leave a doubt. "), asked.get(0));
+        assertTrue(asked.get(0).contains("logs in with your test account once after every start of a copy: at most 4 times, or 6 when the first runs leave a doubt. "), asked.get(0));
         assertTrue(logins() == 4 || logins() == 6, "logins: " + logins());
         assertEquals((int) logins(), good.get("logins"));
         assertTrue(good.get("lines").toString().contains("All users shared one test account. DevBuddy logged in " + logins() + " times"), good.toString());

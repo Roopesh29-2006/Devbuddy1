@@ -91,7 +91,7 @@ public final class RepoProof {
                         .append(String.join(", ", files)).append('.');
             }
             if (logsIn) {
-                s.append(" DevBuddy logs in with your test account once after every start of a copy: ").append(STARTS).append(" times, or ")
+                s.append(" DevBuddy logs in with your test account once after every start of a copy: at most ").append(STARTS).append(" times, or ")
                         .append(MOST_STARTS).append(" when the first runs leave a doubt").append(ownLogin ? ", and once more when your own app starts again" : "")
                         .append(". A login may change something small in your database, such as the time of the last login.");
             }

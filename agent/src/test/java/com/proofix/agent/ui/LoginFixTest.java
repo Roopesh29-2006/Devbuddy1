@@ -66,7 +66,7 @@ class LoginFixTest {
             wb.startProof(JSON.valueToTree(fix));
             Map<String, Object> proof = next(wb, "proof", 1);
             assertEquals("PROVEN", proof.get("result"), proof.toString());
-            assertTrue(question.contains("4 times, or 6 when the first runs leave a doubt, and once more when your own app starts again."), question);
+            assertTrue(question.contains("at most 4 times, or 6 when the first runs leave a doubt, and once more when your own app starts again."), question);
             int copies = (Integer) proof.get("logins");
             assertTrue(copies == 4 || copies == 6, "logins " + copies);
             assertEquals(1 + copies + 1, Files.readAllLines(logins).size(), "the first login, the copies, the own app");
