@@ -21,7 +21,7 @@ import java.util.stream.Stream;
  * start times) lets the next DevBuddy stop an app that outlived the one that started it; and the owner of a port is
  * checked, so that an answer from another program is never taken for the app's.
  */
-final class OwnApps {
+public final class OwnApps {
     private OwnApps() {}
 
     private static final String HEAD = "devbuddy ";
@@ -145,5 +145,10 @@ final class OwnApps {
         String[] w = line.strip().split("\\s+");
         if (w.length < 5 || !w[0].equalsIgnoreCase("TCP") || !w[1].endsWith(":" + port) || !w[2].endsWith(":0")) return -1;
         return w[w.length - 1].matches("\\d{1,18}") ? Long.parseLong(w[w.length - 1]) : -1;
+    }
+
+    /** The programs that answer at {@code port}; none when it can't be told. */
+    public static List<ProcessHandle> answering(int port) {
+        return listeners(port).stream().map(ProcessHandle::of).flatMap(Optional::stream).toList();
     }
 }
