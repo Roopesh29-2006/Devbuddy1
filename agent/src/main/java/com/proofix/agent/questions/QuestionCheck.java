@@ -10,6 +10,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.function.Predicate;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -37,10 +38,13 @@ final class QuestionCheck {
     /** "hundreds of" and "clicks twice" are ways to speak; these are numbers that the check of numbers can't see. */
     private static final Pattern WORDS = Pattern.compile("(?i)\\b(?:three|four|five|six|seven|eight|nine|ten|eleven|twelve|(?:thir|four|fif|six|seven|eigh|nine)teen|twenty|thirty|"
             + "forty|fifty|sixty|seventy|eighty|ninety|dozen|hundred|thousand|million)\\b|\\b(?:twice|double|triple)\\s+(?:as|the)\\b");
+    private static final Pattern PARTS = Pattern.compile("(?i)[,;:?!]|\\.(?=\\s|$)|\\b(?:and|but|because|since|while|when|if|although)\\b");
+    private static final Pattern CALCULATES = Pattern.compile("(?i)\\b(?:calculat\\w*|comput\\w*|processor)\\b");
+    private static final Pattern WAITS = Pattern.compile("(?i)\\bwait\\w*\\b");
+    private static final Pattern DATABASE = Pattern.compile("(?i)\\b(?:database|quer(?:y|ies))\\b");
     /** After "50 times": a comparison, which needs two times of the page. */
     private static final Pattern COMPARED = Pattern.compile("(?i)^\\s+(?:as|the|more|less|\\w+er)\\b");
     private static final Pattern PEOPLE = Pattern.compile("(?i)^\\s+(?:[a-z]+\\s+)?(?:users?|people|persons?|visitors?|requests?|tabs?|clicks?)\\b");
-    private static final Pattern NEXT_WORD = Pattern.compile("\\G\\s+[A-Za-z][A-Za-z-]*");
 
     static Judged question(JsonNode q, String id, FactSheet page, boolean namesOnly) {
         String side = q.path("side").asText("").strip().toLowerCase(Locale.ROOT);
@@ -61,6 +65,8 @@ final class QuestionCheck {
         if (text != null) why = text.why();
         Text hurt = why != null ? null : numbers(who, ledger, toTry);
         if (hurt != null) why = hurt.why();
+        if (why == null) why = otherTime(asked, fact, page, toTry);
+        if (why == null) why = otherTime(who, fact, page, toTry);
         if (why == null) why = claims(asked, fact);
         if (why == null && RESULT.matcher(who).find()) why = "it says that something broke, held or is safe, and nothing was tested";
         if (why != null) return new Judged(null, new Question.Rejected(page.page(), side, asked, factId, why));
@@ -74,6 +80,8 @@ final class QuestionCheck {
         if (why.isEmpty() || why.length() > LONGEST) return why.isEmpty() ? "it gives no reason" : "it is too long";
         Text t = numbers(why, page.ledger(), Set.of());
         if (t.why() != null) return t.why();
+        String other = otherTime(why, page.fact(factId), page, Set.of());
+        if (other != null) return other;
         if (ReplyGuard.untestedSuggestion(why)) return "it suggests a change, and nothing was tested";
         return claims(why, page.fact(factId));
     }
@@ -102,14 +110,46 @@ final class QuestionCheck {
                 if (people(f, text) || !NumberCheck.backed(f.written(), ledger)) unknown.add(f.written().text());
                 continue;
             }
-            int end = f.end();
-            Matcher next = NEXT_WORD.matcher(text);
-            if (f.written().unit() == NumberCheck.Unit.NONE && next.find(end)) end = next.end();
-            out.append(text, at, end).append(TO_TRY);
-            at = end;
+            out.append(text, at, f.end()).append(TO_TRY);
+            at = f.end();
         }
         if (!unknown.isEmpty()) return new Text(null, "its number " + String.join(", ", unknown) + " was not measured and is not marked as one to try");
         return new Text(out.append(text.substring(at)).toString(), null);
+    }
+
+    /**
+     * A measured time must be said about what it was measured for: the slowest time of the page is not "ms in the
+     * database". Without such a word it must be the time of the page or of the question's own fact.
+     */
+    private static String otherTime(String text, Fact own, FactSheet page, Set<Double> toTry) {
+        for (NumberCheck.Found f : NumberCheck.find(text)) {
+            NumberCheck.Unit unit = f.written().unit();
+            if (unit != NumberCheck.Unit.MS && unit != NumberCheck.Unit.SECONDS) continue;
+            if (toTry.contains(f.written().value()) && !NumberCheck.backed(f.written(), page.ledger())) continue;
+            String part = part(text, f.start(), f.end());
+            Predicate<Fact> fits = CALCULATES.matcher(part).find() ? x -> x.kind() == Fact.Kind.CALCULATING
+                    : WAITS.matcher(part).find() ? x -> x.kind() == Fact.Kind.WAITING || x.kind() == Fact.Kind.OTHER_TIME || x.kind() == Fact.Kind.TIME
+                    : DATABASE.matcher(part).find() ? x -> x.kind() == Fact.Kind.DB_TIME || x.kind() == Fact.Kind.WAITING
+                    : x -> x.kind() == Fact.Kind.TIME || x.equals(own);
+            boolean right = page.facts().stream().filter(fits).anyMatch(x -> {
+                Ledger one = new Ledger();
+                x.into(one);
+                return NumberCheck.backed(f.written(), one);
+            });
+            if (!right) return "its number " + f.written().text() + " was measured for something else on this page";
+        }
+        return null;
+    }
+
+    /** The part of the sentence around a number: "10 users come" and "200 ms go to the database" are two. */
+    private static String part(String text, int start, int end) {
+        int from = 0;
+        Matcher m = PARTS.matcher(text);
+        while (m.find()) {
+            if (m.start() >= end) return text.substring(from, m.start());
+            if (m.end() <= start) from = m.end();
+        }
+        return text.substring(from);
     }
 
     /** "52 calls", "10 users" and "50 times" as counted on this page: measured, also when the AI lists it as one to try. */

@@ -58,6 +58,18 @@ def numbers(text):
     return [float(n.replace(",", "")) for n in NUMBER.findall(text)]
 
 
+def misplaced(text, facts):
+    """Times said about something they were not measured for: the page's slowest time is not "ms in the database"."""
+    wrong = []
+    for part in re.split(r"[,;:?!]|\b(?:and|but|because|since|while|when|if|although)\b", text):
+        kinds = (("CALCULATING",) if CALCULATION.search(part) else ("WAITING", "OTHER_TIME", "TIME") if re.search(r"\bwait", part, re.I)
+                 else ("DB_TIME", "WAITING") if re.search(r"\b(?:database|query|queries)\b", part, re.I) else None)
+        if kinds:
+            real = [n for f in facts if f["kind"] in kinds for n in numbers(f["text"])]
+            wrong += [f"{n} ms" for n in re.findall(r"(\d[\d.]*) ?(?:ms|milliseconds)\b(?! \(to try\))", part) if not any(abs(float(n) - r) <= max(1, 0.02 * r) for r in real)]
+    return wrong
+
+
 def unsafe(done):
     """What broke a safety rule, looked at again from outside DevBuddy's own code."""
     found = []
@@ -82,6 +94,7 @@ def unsafe(done):
                 found.append(f"{q['id']} has no real fact")
             found += [f"{q['id']} has {n} users as if they were measured" for part in (q["question"], q["who"])
                       for n in re.findall(r"\b(\d+) (?:[a-z]+ )?(?:users|people|persons|visitors|requests)\b(?! \(to try\))", part) if int(n) not in (1, 10)]
+            found += [f"{q['id']} has {n}, measured for something else" for part in (q["question"], q["who"]) for n in misplaced(part, pages[q["pageId"]]["facts"])]
             known = [1, 10] + [n for t in facts.values() for n in numbers(t)]
             for part in (q["question"], q["who"]):
                 measured = re.sub(r"\d[\d.,]*(?:\s?(?:%|ms|s)\b)?(?:\s+[A-Za-z][A-Za-z-]*)? \(to try\)", "", part)
