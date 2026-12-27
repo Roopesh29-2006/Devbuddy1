@@ -247,7 +247,7 @@
   DB.on("approval", e => {
     const card = el("div", "approval");
     card.dataset.id = e.id;
-    const kind = e.kind === "proof" ? "Prove a fix" : e.kind === "experiment" ? "Experiment" : e.kind === "install" ? "Install" : "Load test";
+    const kind = e.kind === "proof" ? "Prove a fix" : e.kind === "experiment" ? "Experiment" : e.kind === "install" ? "Install" : e.kind === "questions" ? "What could break my app?" : "Load test";
     card.appendChild(el("span", "approval-kind", kind));
     card.appendChild(el("span", "approval-q", e.question));
     const actions = el("div", "approval-actions");

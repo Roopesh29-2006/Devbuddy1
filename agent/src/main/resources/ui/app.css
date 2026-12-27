@@ -785,3 +785,19 @@ a { color: var(--accent); }
 .login-safe { font-size: 13px; color: var(--text-2); }
 .login-tick { flex-basis: 100%; }
 .login-said { white-space: pre-line; padding: var(--s2) var(--s3); border-bottom: 1px solid var(--border); }
+
+/* "What could break my app?" */
+#questions-body, .question-cards, .question-pages { display: flex; flex-direction: column; gap: var(--s2); }
+#questions-status:empty { display: none; }
+#questions-status { margin-bottom: var(--s2); }
+.question-card { border: 1px solid var(--border); border-left: 3px solid var(--accent); padding: var(--s3); overflow-wrap: anywhere; }
+.question-card.fixed { border-left-color: var(--muted); }
+.question-page { color: var(--text-2); }
+.question-text { margin: 2px 0 var(--s2); font-size: 15px; line-height: 1.4; }
+.question-label { color: var(--text-2); margin-right: var(--s1); }
+.question-line { overflow-wrap: anywhere; }
+.question-try { width: fit-content; font-weight: 600; background: var(--warn-bg); padding: 0 var(--s2); margin: var(--s1) 0; }
+.question-title { font-weight: 600; margin-top: var(--s1); }
+.question-more > summary { cursor: pointer; font-weight: 600; padding: var(--s1) 0; }
+.question-more[open] > summary { margin-bottom: var(--s1); }
+.question-warning { background: var(--warn-bg); border-left: 3px solid var(--warn); padding: var(--s2) var(--s3); }
