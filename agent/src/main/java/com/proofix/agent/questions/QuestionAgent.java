@@ -73,8 +73,13 @@ public final class QuestionAgent {
             Here is the fact sheet of one suspicious page.
             Think about it from five sides: input (what a person or an address gives to the page), database, other services, \
             other users (several at the same time), order of steps. Skip a side when no fact points to it.
+            First find out where the page's time goes. Compare its time with 1 user with "calculating" and "in the database" \
+            with 1 user or 10 users. When calculating is a big part of the time with 1 user, the processor is busy with this \
+            page, and several users wait for each other's calculation: then ask about the calculation, not only about waiting.
             Then write at most 3 questions, the most important first. Each question asks what happens when something grows \
             or changes, and it must follow from its fact: what makes this fact worse for people?
+            What was measured is known already, so don't ask what happens with 10 users or at the measured time. Ask about \
+            more than that: more users, or more records than now. Name the thing in the page that grows.
             "side": input, database, other services, other users, or order of steps.
             "who": who gets hurt, in a few words.
             "move": "more users" when opening the page with more users could answer it, "fewer connections" when fewer database \
@@ -92,7 +97,8 @@ public final class QuestionAgent {
 
     private static final String NAMES_ONLY = """
             This time there are no facts: you only get the names of the pages. Judge by the names alone: which pages could \
-            get into trouble with more users or more data? Leave "fact" and "why" empty strings.
+            get into trouble with more users or more data? Leave "fact" and "why" empty strings. Where the text below asks \
+            for a fact, use the name instead, and still write questions.
             """;
 
     /** Why the run ended early: {@code offline}: no question of the AI may be there; {@code busy}: Google turned requests away. */
