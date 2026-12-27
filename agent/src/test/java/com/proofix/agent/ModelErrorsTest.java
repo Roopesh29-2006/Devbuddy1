@@ -147,7 +147,7 @@ class ModelErrorsTest {
     @Test
     void anUnknownModelExitsTwoAndSuggestsAnother() throws Exception {
         assertStops(failing(() -> new ClientException(404, "NOT_FOUND", "models/gemini-9 is not found"), 1), 2,
-                "Gemini has no model gemini-2.5-flash for this key (HTTP 404 NOT_FOUND); try --model gemini-flash-latest or --model gemini-flash-lite-latest");
+                "Gemini has no model gemini-3.5-flash-lite for this key (HTTP 404 NOT_FOUND); try --model gemini-flash-latest or --model gemini-flash-lite-latest");
     }
 
     @Test
@@ -197,7 +197,7 @@ class ModelErrorsTest {
     void checkMakesOneCallWithAllSixToolsAndSaysOk() throws Exception {
         ScriptedLlm model = new ScriptedLlm().reply("ok");
         assertEquals(ChatMain.OK, run(model, "", "--check"));
-        assertEquals("Gemini key, model gemini-2.5-flash and DevBuddy's 9 tools: OK\n", stdout());
+        assertEquals("Gemini key, model gemini-3.5-flash-lite and DevBuddy's 9 tools: OK\n", stdout());
         assertEquals(1, model.requests.size());
         assertEquals(ChatSession.toolNames().stream().sorted().toList(),
                 model.requests.get(0).tools().keySet().stream().sorted().toList());
@@ -225,7 +225,7 @@ class ModelErrorsTest {
                 new Case(() -> new ClientException(403, "PERMISSION_DENIED", "no"), 1, 2,
                         "Gemini rejected the key in GOOGLE_API_KEY (HTTP 403 PERMISSION_DENIED: no)"),
                 new Case(() -> new ClientException(404, "NOT_FOUND", "no"), 1, 2,
-                        "Gemini has no model gemini-2.5-flash for this key (HTTP 404 NOT_FOUND); try --model gemini-flash-latest or --model gemini-flash-lite-latest"),
+                        "Gemini has no model gemini-3.5-flash-lite for this key (HTTP 404 NOT_FOUND); try --model gemini-flash-latest or --model gemini-flash-lite-latest"),
                 new Case(() -> new ClientException(400, "INVALID_ARGUMENT", "bad schema"), 1, 1,
                         "Gemini refused the request (HTTP 400 INVALID_ARGUMENT): bad schema (ClientException)"),
                 new Case(() -> new ClientException(429, "RESOURCE_EXHAUSTED", "quota"), 4, 5, "Gemini is rate-limiting your key"),

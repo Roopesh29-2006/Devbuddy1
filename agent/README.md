@@ -21,7 +21,7 @@ java -jar agent\target\devbuddy-agent.jar chat --list
   "reply ok". No graph or app is needed (`--graph` is accepted and ignored), and nothing is saved.
 - Before the call it checks every declaration against Gemini's rules locally (`DeclarationRules`).
 - On success it prints exactly one line:
-  `Gemini key, model gemini-2.5-flash and DevBuddy's 9 tools: OK`.
+  `Gemini key, model gemini-3.5-flash-lite and DevBuddy's 9 tools: OK`.
 - On failure it prints the same plain line and exits with the same code as a chat (see "When
   Gemini fails"). The key is never printed.
 
@@ -33,7 +33,7 @@ to stderr. Every message is passed through `Redact`, so the key and absolute pat
   (the runner's loopback rule).
 - `--body-file` (at most 64 KB): sent as the JSON body to every page that is not a GET (one body
   per chat in this build).
-- `--model`: the Gemini model. Without it, `DEVBUDDY_MODEL`, else **`gemini-2.5-flash`**.
+- `--model`: the Gemini model. Without it, `DEVBUDDY_MODEL`, else **`gemini-3.5-flash-lite`**.
 - `--target-p95-ms <n>` (50-60000): the response-time target, "slowest 5% under n ms". Default
   **1000**. Saved in the chat file; `--resume` uses the saved one unless this option is given again.
 - `--app-start "<command>"`: DevBuddy starts your app itself and stops it when the chat ends (see
