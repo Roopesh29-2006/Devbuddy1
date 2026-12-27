@@ -69,6 +69,9 @@ def busy(port):
 class DevBuddy:
     """One DevBuddy page on one shop, with fresh demo data."""
 
+    approves = {"proof"}  # yes to the proof of a fix only, never to installing something
+    keeps_key = False  # no AI in this benchmark
+
     def __init__(self, shop, repo, database, env, port):
         self.port, self.repo, self.shop = port, repo, shop
         self.token, self.events, self.output = None, [], []
@@ -76,7 +79,8 @@ class DevBuddy:
             if busy(p):
                 raise RuntimeError(f"port {p} is in use; stop that program first")
         full = {**os.environ, **env}
-        full.pop("GOOGLE_API_KEY", None)  # no AI in this benchmark
+        if not self.keeps_key:
+            full.pop("GOOGLE_API_KEY", None)
         command = f'java -jar "{JAR}" ui --no-browser --port {port} --repo "{repo}"'
         self.process = subprocess.Popen([*PS, str(ROOT / "tools/shops/start-shop.ps1"), "-Shop", shop, "-Repo", str(repo), "-Database", database,
                                          "-Command", command], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -94,9 +98,12 @@ class DevBuddy:
                 raise RuntimeError("DevBuddy did not open the shop")
             time.sleep(0.5)
         threading.Thread(target=self._listen, daemon=True).start()
-        started = self.call("/repo/start", {"countRows": False})
+        started = self.call("/repo/start", self.start_body())
         if not started.get("ok"):
             raise RuntimeError("the shop did not start: " + str(started)[:200])
+
+    def start_body(self):
+        return {"countRows": False}
 
     def _read(self):
         for line in self.process.stdout:
@@ -128,8 +135,8 @@ class DevBuddy:
                     if line.startswith("data:"):
                         event = json.loads(line[5:])
                         self.events.append(event)
-                        if event["type"] == "approval":  # yes to the proof of a fix only, never to installing something
-                            self.call("/approve", {"id": event["id"], "yes": event["kind"] == "proof"})
+                        if event["type"] == "approval":
+                            self.call("/approve", {"id": event["id"], "yes": event["kind"] in self.approves})
         except (OSError, ValueError):
             pass
 
