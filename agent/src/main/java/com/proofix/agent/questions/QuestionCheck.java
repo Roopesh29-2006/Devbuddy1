@@ -49,6 +49,9 @@ final class QuestionCheck {
     /** After "50 times": a comparison, which needs two times of the page. */
     private static final Pattern COMPARED = Pattern.compile("(?i)^\\s+(?:as|the|more|less|\\w+er)\\b");
     private static final Pattern PEOPLE = Pattern.compile("(?i)^\\s+(?:(?!per\\b)[a-z]+\\s+)?(?:users?|people|persons?|visitors?|requests?|tabs?|clicks?)\\b");
+    /** What Quick Check can send more of. */
+    private static final Pattern USERS = Pattern.compile("(?i)\\b(?:users?|people|persons?|visitors?)$");
+    private static final Pattern REQUESTS = Pattern.compile("(?i)\\brequests?$");
     private static final Pattern CONNECTIONS = Pattern.compile("(?i)^\\s+(?:[a-z]+\\s+){0,2}connections?\\b");
     /** What a number to try counts: "100 cart lines", "500 items". */
     private static final Pattern THINGS = Pattern.compile("(?i)^\\s+(?:(?!(?:in|on|at|of|to|for|from|with|per|and|or|is|are|the|a|an|as|by|then|than)\\b)[a-z]+\\s+){0,2}?[a-z]{2,}s\\b(?<!\\b(?:is|as|has|was))");
@@ -128,7 +131,7 @@ final class QuestionCheck {
         for (Pattern p : List.of(PEOPLE, CONNECTIONS, THINGS)) {
             Matcher m = p.matcher(rest);
             if (f.written().unit() != NumberCheck.Unit.NONE || !m.find()) continue;
-            return new Question.Try(f.written().text() + m.group(), p == PEOPLE ? Question.Move.MORE_USERS : p == CONNECTIONS ? Question.Move.FEWER_CONNECTIONS : Question.Move.NONE);
+            return new Question.Try(f.written().text() + m.group(), p == PEOPLE && USERS.matcher(m.group()).find() ? Question.Move.MORE_USERS : p == CONNECTIONS ? Question.Move.FEWER_CONNECTIONS : Question.Move.NONE);
         }
         return new Question.Try(f.written().text(), Question.Move.NONE);
     }
@@ -210,7 +213,11 @@ final class QuestionCheck {
     /** "52 calls", "10 users" and "50 times" as counted on this page: measured, also when the AI lists it as one to try. */
     private static boolean counted(NumberCheck.Found f, String text, Ledger ledger) {
         NumberCheck.Written w = f.written();
-        if (people(f, text)) return ledger.values().stream().anyMatch(v -> v.value() == w.value() && v.key().equals("users"));
+        Matcher of = PEOPLE.matcher(text.substring(f.end()));
+        if (of.find()) {
+            String key = REQUESTS.matcher(of.group()).find() ? "requests" : "users";
+            return ledger.values().stream().anyMatch(v -> v.value() == w.value() && v.key().equals(key));
+        }
         if (w.unit() == NumberCheck.Unit.MS) return ledger.values().stream().anyMatch(v -> v.value() == w.value() && v.kind() == Ledger.Kind.MS);
         boolean times = w.unit() == NumberCheck.Unit.RATIO && w.text().toLowerCase(Locale.ROOT).endsWith("times") && !COMPARED.matcher(text.substring(f.end())).find();
         if (w.unit() != NumberCheck.Unit.NONE && !times) return false;

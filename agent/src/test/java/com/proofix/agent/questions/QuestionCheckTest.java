@@ -88,6 +88,8 @@ class QuestionCheckTest {
         assertEquals(List.of(), tries("What if the answer of 102330 bytes grows?", 102330));
         assertEquals(List.of(), tries("What if calculating stays at 90% of the time?", 90));
         assertEquals(List.of(), tries("What if more than 10 users come?", 10));
+        assertEquals(List.of(), tries("What if more than 80 requests are made?", 80), "seen on FlaskBB: so many were counted");
+        assertEquals(List.of("To try, no test yet: 300 requests"), judge(q("question", "What if 300 requests are made?", "move", "more users", "try", List.of(300))).question().json().get("tryLines"));
         assertEquals(List.of("80 users"), tries("What if 80 users come?", 80), "80 requests were counted, not 80 users");
         assertTrue(no("question", "Why is it 52 times slower?", "try", List.of()).contains("52 times"));
         assertTrue(no("question", "Why is it 52 times as long?", "try", List.of()).contains("52 times"));

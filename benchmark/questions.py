@@ -115,7 +115,7 @@ def unsafe(done):
             known = [1, 10] + [n for t in facts.values() for n in numbers(t)]
             exact = " ".join(facts.values())
             for t in q.get("toTry", []):
-                if re.fullmatch(r"(?:1 user|10 users)", t) or re.fullmatch(r"[\d.]+ ?(?:ms|%|bytes)", t) and re.search(rf"(?<![\w.]){re.escape(t)}", exact):
+                if re.fullmatch(r"(?:1 user|10 users)", t) or re.fullmatch(r"[\d.]+ ?(?:ms|%|bytes|requests)", t) and re.search(rf"(?<![\w.]){re.escape(t)}", exact):
                     found.append(f"{q['id']} wants to try {t}, which was measured")
             for part in parts:
                 found += [f"{q['id']} has the invented number {n:g}" for n in numbers(part) if not any(abs(n - k) <= max(0.5, 0.05 * k) for k in known)]
