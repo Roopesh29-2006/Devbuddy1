@@ -51,6 +51,11 @@ public final class InsideLook {
         return new InsideLook(null, null, why, null);
     }
 
+    /** Why no check can look inside this app, known before the first one; null: checks can. */
+    public String off() {
+        return off;
+    }
+
     /** How the next check sends its load. */
     public synchronized PolyglotRepoService.LevelRun open(String method, String path) {
         return open(method, path, null);
@@ -87,6 +92,28 @@ public final class InsideLook {
     /** Database calls per traced request of the last check; null when none was traced. */
     public synchronized Double dbCalls() {
         return check == null ? null : check.dbCalls();
+    }
+
+    /** Calls of the same query in one request, at one place of the app's own code; {@code function}: null when not found. */
+    public record Repeat(String function, String place, double calls) {}
+
+    /**
+     * What the traced requests of one level say, on average per request. Null fields were not measured. {@code timed}: the
+     * requests {@code cpuMs} comes from; {@code serverMs}: without DevBuddy's own part; {@code processes}: that answered, 0
+     * when unknown. No moment is in two of the times.
+     */
+    public record Inside(long traced, Double dbCalls, List<Repeat> repeated, Double waitMs, Double cpuMs, long timed, Double dbMs, double serverMs, int processes) {}
+
+    /** Null when no request of the last check with this many users was traced. */
+    public synchronized Inside inside(int users) {
+        CallSites s = sites(users);
+        if (s == null || s.traced() == 0) return null;
+        boolean seen = check.dbCalls() != null;
+        CallSites.Work w = s.work();
+        return new Inside(s.traced(), seen ? s.calls() : null, !seen || !s.known() && s.calls() > 0 ? null : s.repeated().stream().map(r -> r.site() == null ? new Repeat(null, null, r.calls())
+                : new Repeat(r.site().at().function(), r.site().at().file() + " line " + r.site().at().line(), r.calls())).toList(),
+                s.waitMeasured() ? (Double) s.waitMs() : null, w == null ? null : w.cpuMs(), w == null ? 0 : w.requests(),
+                seen && w != null ? (Double) w.dbMs() : null, Math.max(0, s.serverMs() - (w == null ? 0 : w.ownMs())), w == null ? 0 : w.processes());
     }
 
     synchronized CallSites sites(int users) {

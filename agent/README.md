@@ -21,7 +21,7 @@ java -jar agent\target\devbuddy-agent.jar chat --list
   "reply ok". No graph or app is needed (`--graph` is accepted and ignored), and nothing is saved.
 - Before the call it checks every declaration against Gemini's rules locally (`DeclarationRules`).
 - On success it prints exactly one line:
-  `Gemini key, model gemini-2.5-flash and DevBuddy's 9 tools: OK`.
+  `Gemini key, model gemini-3.5-flash-lite and DevBuddy's 9 tools: OK`.
 - On failure it prints the same plain line and exits with the same code as a chat (see "When
   Gemini fails"). The key is never printed.
 
@@ -33,7 +33,7 @@ to stderr. Every message is passed through `Redact`, so the key and absolute pat
   (the runner's loopback rule).
 - `--body-file` (at most 64 KB): sent as the JSON body to every page that is not a GET (one body
   per chat in this build).
-- `--model`: the Gemini model. Without it, `DEVBUDDY_MODEL`, else **`gemini-2.5-flash`**.
+- `--model`: the Gemini model. Without it, `DEVBUDDY_MODEL`, else **`gemini-3.5-flash-lite`**.
 - `--target-p95-ms <n>` (50-60000): the response-time target, "slowest 5% under n ms". Default
   **1000**. Saved in the chat file; `--resume` uses the saved one unless this option is given again.
 - `--app-start "<command>"`: DevBuddy starts your app itself and stops it when the chat ends (see
@@ -218,12 +218,23 @@ config files (`application*.yml/properties`) changed, test files deleted (file n
    entities refused). Without reports only the exit code counts, and the line says so. If the tests
    on before cannot run or do not finish, the proof stops (nothing counted).
 2. Your app is stopped; before starts from its copy (same command, ready checks and environment);
-   the answer check; the step-up at this chat's latest levels and seconds of the page (else 10, 25,
+   the check that a Java app runs its own code (below); the answer check; the step-up at this chat's latest levels and seconds of the page (else 10, 25,
    50, 100 users, 20 s each); stopped.
 3. The same for after.
 4. Always: your own app is restarted from your folder (in a chat), then the copies are removed.
    App starts, builds and your tests are not counted toward the testing minutes; their times are
    printed at the end.
+
+**Apps started with Docker.** Ending `docker run` or `docker compose up` leaves the container running. When
+DevBuddy stops such an app, it also stops the one container that publishes the app's port (`docker stop`; it is
+not removed). Other containers, also those of the same Compose project, are left alone.
+
+**The app's own code (Java).** After each copy's start the program that answers is asked for its class
+path (nothing is loaded into it, its start command stays as it is). Every class whose source file is in
+your project must come from that copy and be the same as one compiled there. So a jar in another folder,
+and a part of your project taken from the local Maven store, give NOT RUN with what to do, never a
+verdict. The same when DevBuddy can't tell: the app runs in Docker, in a separate server such as Tomcat,
+or without any class of your project on its class path.
 
 **The answer check.** Before each copy's load test the page's request is sent 3 times (the same body
 file). Each answer's status class (2xx, 4xx, ...) and the set of its JSON field names (nested names as
@@ -393,6 +404,57 @@ level's final numbers are exact and computed as before (`LoadProgressTest` in th
 - A proof's after copy is drawn with your current map's names: methods only the fix adds show as
   "not on the map".
 - The page shows a resumed chat's earlier reports as they were printed then.
+
+## "What could break my app?" (Flask and Django)
+
+An AI agent reads what DevBuddy measured on every page and asks questions about the suspicious ones. It asks; it tests
+nothing, and it never says that something broke, held or is safe.
+
+1. **Approval.** Which pages are opened, how often, what is sent to Google, and "Is this a test database, not real customers'
+   data?". A no stops it: nothing is opened, nothing is sent.
+2. **Facts, by code, no AI.** Which page is slow is not known before opening them. So each page is opened once to warm up and
+   once more for a look; neither is counted. That look only decides the order: the slowest pages are measured first, so the
+   time limit cuts off the fast ones. Then 1 user and 10 users open it for 5 s each. Every time says how many requests it
+   comes from; fewer than 5 is called "too few to rely on". "Not measured" is never written as 0. "Where the time goes with
+   1 user" gives the measured shares for every page: calculating, database, waiting for a connection, other. It is a
+   measurement, not a cause. Every moment is counted once, so together they are 100%.
+3. **The AI** picks at most 5 pages (1 call), asks at most 3 questions about each (1 call per page) and marks the best 5
+   (1 call). At most 10 calls, 15 minutes in all. Google's own library would repeat a failed call without telling; that is
+   switched off here, so 10 means 10.
+4. **Code checks every question.** Its fact must exist, belong to the page and be measured. Every number must be a fact of
+   the page or listed as one to try, and a time or a share must be said about what it was measured for. Rejected questions are kept, with the reason.
+5. **The page** shows the best 5 as cards, the rest under "More questions". A card has the question, who gets hurt, "We measured:
+   ..." (written by code from the fact) and the test or "no test yet". A number to try has its own line: "We will try: 50 users"
+   when the card's test can do it, else "To try, no test yet: 100 lines". A measured number is never listed there.
+
+- **Only an app that DevBuddy started**, because only then it can look inside. Pages behind a login are opened with the test
+  account that is already logged in; without one they are listed as "not looked at, needs login". Pages whose names say that
+  they change something are never opened (the same list as Quick Check).
+- **Not reliable.** If the app refused more than half of a page's requests ("too many requests"), with 1 user or with 10, the
+  page is listed as "not reliable" and the AI gets nothing about it.
+- **What is sent** (`FactSheet.json`): page names, function names, names of values in the address, and numbers. Never code,
+  SQL, values, cookies, passwords, host names, files or lines. A name that isn't a plain name is sent as "page 3". Before each
+  call the text is searched for secrets once more; if one is found, nothing is sent.
+- **"Too many requests" from Google**: DevBuddy waits 60 s and says so. It is not counted as a bad answer.
+- **Never an empty result.** No key, no internet, no page, or no question that passes the checks: it says why and shows 3
+  fixed questions (a crowd, half the connections, a slow database), marked as fixed. Only your own no or Stop shows nothing.
+- **No look inside the app** (for example when the tracing packages are missing): the approval says so first, and that the
+  questions will be weak.
+- Each run is saved in DevBuddy's data folder under `questions`, with the model's name, the instruction and every text sent.
+- **Calculating time** is the processor time of the request's own thread, without the time inside database calls (SQLite works
+  inside the app's process) and without DevBuddy's own tracing. On Windows it is read from the processor's cycle counter: the
+  usual clock looks only every 16 ms and saw 1.1 of 7.3 ms on a page with many database calls. It is
+  not measured for async apps, nor when DevBuddy can't time the database driver.
+- **What tracing costs.** Measured on 27 Dec 2026 with 1 user: a page with 52 database calls needs 18 ms of processor time
+  without tracing and 39 ms with it, a page with 6 calls 18 and 20 ms. Most of that is taken out of the facts; 0.1 to 0.2 ms per
+  database call stays in "calculating".
+- **With 10 users**, a database call also includes the wait until Python lets the request go on; the fact says so. How many of
+  the app's processes answered is a fact too: one process calculates one request at a time.
+- **Known weakness: a long calculation.** On a page that mostly calculates, the AI (gemini-3.5-flash-lite) should ask about that
+  calculation with several users. It named the calculation in 1 of 10 runs, although the measured share is in its facts. Mostly
+  it only asks what happens with more users. This is accepted, and DevBuddy writes no question of its own instead.
+
+`POST /repo/questions` starts it; `benchmark/questions.py` judges it.
 
 ## The response-time target (our code decides "can handle")
 
@@ -775,6 +837,8 @@ and `chat --check` runs the same check before its call.
 
 ## Known issues
 
+- `RateLimitTest.aStepUpIntoTheLimiterHasNoBreakingPointAndNoErrors` (runner) can fail when the test machine is busy: it
+  failed once in a full test run on 27 Dec 2026 (18 ms went to 150 ms, read as a breaking point) and passed 6 of 6 alone.
 - `StepUpRateLimitEndToEndTest` is flaky: it failed twice in full test runs during 2B-2b-2 (a
   breaking point from timing noise under load) and passes when run alone. On 28 Nov (2B-3) it also
   failed three times in a row when run alone, on the code before and after this build, then passed.

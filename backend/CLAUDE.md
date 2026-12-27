@@ -130,7 +130,7 @@ local chat agent (`agent/`, Gemini via Google ADK) that runs on the user's machi
   The runner never depends on the agent; the agent never touches Relate (`ModuleBoundaryTest`).
   `java -jar agent/target/devbuddy-agent.jar chat --graph g.rl --base-url http://localhost:8080
   [--body-file f] [--model m] [--target-p95-ms n]`, `chat --list`, `chat --resume <id> ...`. Details: `agent/README.md`.
-- Gemini via ADK, model `--model` > `DEVBUDDY_MODEL` > `gemini-2.5-flash`. Key only from
+- Gemini via ADK, model `--model` > `DEVBUDDY_MODEL` > `gemini-3.5-flash-lite`. Key only from
   `GOOGLE_API_KEY` (passed explicitly, Gemini API mode); missing -> one line, exit 2. **Never
   print, log or save the key.** Only network: the Gemini API (ADK's OpenTelemetry stays no-op).
 - Fixed tools, neutral words (`NeutralWordsTest`): `list_pages`, `describe_page`, `list_runs`,

@@ -10,6 +10,7 @@ import com.proofix.runner.graph.store.GraphStore;
 import com.proofix.runner.graph.store.RunQueries;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -59,6 +60,15 @@ class StepUpRunTest {
         return new Node(GraphModel.methodKey(fqn), GraphModel.METHOD, p, "method-declaration", List.of(ev()));
     }
 
+    /**
+     * A level's clock runs while its HTTP client is built. The first client of a process takes over half a second, seconds on a
+     * busy computer: longer than these short levels, so no request was sent and the run ended early with "no request finished".
+     */
+    @BeforeAll
+    static void theFirstClientIsSlow() {
+        java.net.http.HttpClient.newHttpClient().close();
+    }
+
     @BeforeEach
     void setUp() throws Exception {
         Map<String, Object> ep = new HashMap<>();
@@ -105,7 +115,7 @@ class StepUpRunTest {
     }
 
     private StepUpRun.Request request(List<Integer> levels, String baseUrl, String path, long warmupMs) {
-        return new StepUpRun.Request(graph, baseUrl, "POST", path, "{}".getBytes(), levels, Duration.ofMillis(300),
+        return new StepUpRun.Request(graph, baseUrl, "POST", path, "{}".getBytes(), levels, Duration.ofMillis(1000),
                 Duration.ofMillis(warmupMs), Duration.ZERO);
     }
 
@@ -130,7 +140,7 @@ class StepUpRunTest {
                         events.add("done " + level.users() + " " + folder + " " + (runId != null) + " " + reason);
                     }
                 });
-        assertEquals(List.of("warmup 1", "before 1 300", "done 1 users-001 true null", "before 2 300", "done 2 users-002 true null"),
+        assertEquals(List.of("warmup 1", "before 1 1000", "done 1 users-001 true null", "before 2 1000", "done 2 users-002 true null"),
                 events);
         String folder = r.folder().getFileName().toString();
         assertEquals(List.of(folder + "-users-001", folder + "-users-002"), r.runIds());

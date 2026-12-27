@@ -10,6 +10,7 @@ const DBRepo = (() => {
   let currentApp = null;
   let sweepRows = new Map();
   let loggedIn = false;
+  let asking = false; // "What could break my app?" runs: Stop ends it too
 
   function setStatus(text, tone) {
     const s = $("repo-status");
@@ -22,12 +23,12 @@ const DBRepo = (() => {
   function setControls() {
     const ended = DB.isEnded();
     const dis = ended || busy;
-    for (const id of ["repo-source", "repo-clone-btn", "repo-levels", "repo-start-btn", "repo-attach-btn", "repo-check-btn", "repo-check-all-btn"]) {
+    for (const id of ["repo-source", "repo-clone-btn", "repo-levels", "repo-start-btn", "repo-attach-btn", "repo-check-btn", "repo-check-all-btn", "repo-questions-btn"]) {
       const n = $(id);
       if (n) n.disabled = dis;
     }
     const stopBtn = $("repo-stop-btn");
-    if (stopBtn) stopBtn.disabled = ended || (busy && !loggedIn) || !currentApp || (!currentApp.managed && !loggedIn);
+    if (stopBtn) stopBtn.disabled = ended || (busy && !loggedIn && !asking) || !currentApp || (!currentApp.managed && !loggedIn);
     setLogin();
   }
 
@@ -53,6 +54,7 @@ const DBRepo = (() => {
     }
     if ($("repo-test-cmd")) $("repo-test-cmd").value = analysis.testCommand || "";
     if ($("repo-count-rows")) $("repo-count-rows").checked = false;
+    if ($("repo-questions-btn")) $("repo-questions-btn").hidden = !["flask", "django"].includes(analysis.primaryFramework);
     fillPages(analysis);
   }
 
@@ -244,7 +246,7 @@ const DBRepo = (() => {
   }
 
   async function stopApp() {
-    if ((busy && !loggedIn) || DB.isEnded()) return;
+    if ((busy && !loggedIn && !asking) || DB.isEnded()) return;
     busy = true;
     setControls();
     try {
@@ -434,6 +436,35 @@ const DBRepo = (() => {
     }
   }
 
+  /** The questions themselves are shown by questions.js. */
+  async function askQuestions() {
+    if (busy || DB.isEnded()) return;
+    busy = true;
+    asking = true;
+    setControls();
+    setStatus("DevBuddy asks you first: answer in the chat.", "");
+    let why = "The questions could not be started.";
+    try {
+      const r = await DB.post("/repo/questions", {});
+      if (r.status === 202) return;
+      why = (r.json && r.json.why) || why;
+    } catch (err) {
+      // the text above is shown
+    }
+    setStatus(why, "bad");
+    busy = false;
+    asking = false;
+    setControls();
+  }
+
+  DB.on("questions_done", e => {
+    busy = false;
+    asking = false;
+    const n = (e.questions || []).length;
+    setStatus(n ? n + (n === 1 ? " question" : " questions") + " about your app." : e.trouble || "No questions.", n ? "good" : "");
+    setControls();
+  });
+
   DB.on("repo_progress", e => {
     if (e.text) setStatus(e.text, "");
   });
@@ -574,6 +605,8 @@ const DBRepo = (() => {
     if (checkBtn) checkBtn.addEventListener("click", () => runQuickCheck());
     const checkAllBtn = $("repo-check-all-btn");
     if (checkAllBtn) checkAllBtn.addEventListener("click", () => runCheckAll());
+    const questionsBtn = $("repo-questions-btn");
+    if (questionsBtn) questionsBtn.addEventListener("click", () => askQuestions());
     const loginForm = $("login-form");
     if (loginForm) {
       loginForm.addEventListener("submit", ev => { ev.preventDefault(); logIn(); });

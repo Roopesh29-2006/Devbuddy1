@@ -1,6 +1,7 @@
 package com.proofix.agent.polyglot;
 
 import com.proofix.agent.app.AppEnv;
+import com.proofix.agent.app.DockerApp;
 import com.proofix.agent.app.CommandWords;
 import com.proofix.agent.app.ReadyCheck;
 import com.proofix.runner.angio.AngioException;
@@ -238,6 +239,10 @@ public final class PolyglotRepoService implements AutoCloseable {
     private RunningApp currentApp;
     private final Thread shutdownHook;
     private String managedId;
+    private List<String> managedCommand = List.of();
+    private int managedPort;
+    /** The container of a running app that was started with Docker, else null. */
+    private DockerApp managedContainer;
     private volatile AppLog appLog;
     private volatile Thread appLogThread;
 
@@ -346,6 +351,9 @@ public final class PolyglotRepoService implements AutoCloseable {
                 com.proofix.agent.app.FullSpeed.keep(proc);
                 managedProcess = proc;
                 managedId = id;
+                managedCommand = List.copyOf(request.startCommand());
+                managedPort = URI.create(baseUrl).getPort();
+                managedContainer = null;
                 OwnApps.note(notes(), id, proc.toHandle());
             } catch (IOException | RuntimeException e) {
                 return new RunningApp(id, baseUrl, healthPath, true, -1, null, cmdDisplay, false,
@@ -390,7 +398,11 @@ public final class PolyglotRepoService implements AutoCloseable {
                     return new RunningApp(id, baseUrl, healthPath, true, -1, null, cmdDisplay, false, "Another program answers at " + baseUrl + ": " + stranger
                             + ". It isn't the app DevBuddy just started, so nothing was tested. Stop that program, or use another port, and start again.", elapsedMs(t0));
                 }
-                OwnApps.note(notes(), id, proc.toHandle());
+                DockerApp container = DockerApp.of(request.startCommand(), proc.toHandle(), URI.create(baseUrl).getPort(), AppEnv.forApp(System.getenv(), request.env()));
+                synchronized (appLock) {
+                    if (managedProcess == proc) managedContainer = container;
+                }
+                OwnApps.note(notes(), id, proc.toHandle(), container);
                 RunningApp ok = new RunningApp(id, baseUrl, healthPath, true, proc.pid(), logFile, cmdDisplay, true,
                         "App is running and responding at " + baseUrl, elapsedMs(t0));
                 synchronized (appLock) {
@@ -473,19 +485,38 @@ public final class PolyglotRepoService implements AutoCloseable {
         return app;
     }
 
+    /** The program files of the running app that answer at its address. */
+    List<Path> programs(String baseUrl) {
+        Process app;
+        synchronized (appLock) {
+            app = managedProcess;
+        }
+        return app == null ? List.of() : OwnApps.programs(URI.create(baseUrl).getPort(), app.toHandle());
+    }
+
     /** Stops the currently managed app process tree if one is running. */
     public boolean stopApp() {
         Process toStop;
         String id;
+        List<String> command;
+        int port;
+        DockerApp container;
         synchronized (appLock) {
             toStop = managedProcess;
             id = managedId;
+            command = managedCommand;
+            port = managedPort;
+            container = managedContainer;
             managedProcess = null;
+            managedContainer = null;
             if (currentApp != null && currentApp.managed()) {
                 currentApp = null;
             }
         }
         if (toStop == null) return true;
+        Map<String, String> env = AppEnv.forApp(System.getenv(), Map.of());
+        if (container == null) container = DockerApp.of(command, toStop.toHandle(), port, env); // it never became ready
+        if (container != null) container.stop(env);
         try {
             java.util.Set<ProcessHandle> started = new java.util.LinkedHashSet<>(toStop.descendants().toList());
             started.forEach(ProcessHandle::destroy);

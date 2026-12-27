@@ -34,14 +34,14 @@ class ChatOptionsTest {
         assertEquals(Path.of("g.rl"), o.graph());
         assertEquals("http://localhost:8080", o.baseUrl());
         assertArrayEquals("{\"cartId\":1}".getBytes(), o.body());
-        assertEquals("gemini-2.5-flash", o.model());
+        assertEquals("gemini-3.5-flash-lite", o.model());
         assertNull(o.resumeId());
     }
 
     @Test
     void theModelComesFromTheFlagThenTheVariableThenTheDefault() throws Exception {
         String[] base = {"chat", "--graph", "g.rl", "--base-url", "http://127.0.0.1:8080"};
-        assertEquals("gemini-2.5-flash", parse(base).model());
+        assertEquals("gemini-3.5-flash-lite", parse(base).model());
         assertEquals("gemini-2.5-pro", parse(Map.of("DEVBUDDY_MODEL", "gemini-2.5-pro"), base).model());
         assertEquals("gemini-flash-latest", parse(Map.of("DEVBUDDY_MODEL", "gemini-2.5-pro"), "chat", "--graph", "g.rl",
                 "--base-url", "http://127.0.0.1:8080", "--model", "gemini-flash-latest").model());

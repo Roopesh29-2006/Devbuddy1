@@ -13,6 +13,7 @@
 <script src="telemetry.js" defer></script>
 <script src="repo.js" defer></script>
 <script src="proofcard.js" defer></script>
+<script src="questions.js" defer></script>
 </head>
 <body>
 <header class="bar" id="bar">
@@ -57,6 +58,7 @@
       <button type="button" class="btn" id="repo-stop-btn" disabled>Stop</button>
       <button type="button" class="btn btn-primary" id="repo-check-btn">Run Quick Check</button>
       <button type="button" class="btn" id="repo-check-all-btn">Check All Endpoints</button>
+      <button type="button" class="btn" id="repo-questions-btn" hidden title="Opens the pages, measures them and lets the AI ask questions. DevBuddy asks you first.">What could break my app?</button>
     </div>
   </div>
 </section>
@@ -91,6 +93,14 @@
     <div class="verdict" id="verdict">
       <span class="verdict-page mono" id="verdict-page"></span>
       <span class="verdict-text" id="verdict-text">Live telemetry active. Clone a repo or run a check to begin.</span>
+    </div>
+
+    <div class="panel" id="questions-panel" hidden>
+      <div class="panel-head"><span class="panel-title">What could break my app?</span><span class="panel-note mono" id="questions-note"></span></div>
+      <div class="panel-body">
+        <div class="secondary" id="questions-status" role="status" aria-live="polite"></div>
+        <div id="questions-body"></div>
+      </div>
     </div>
 
     <div class="panel" id="telemetry-panel">

@@ -15,6 +15,7 @@ import com.proofix.agent.polyglot.PoolSetting;
 import com.proofix.agent.polyglot.PoolTest;
 import com.proofix.agent.polyglot.RepoProof;
 import com.proofix.agent.proof.Git;
+import com.proofix.agent.questions.QuestionRun;
 import com.proofix.agent.proof.PrProofCard;
 import com.proofix.agent.settings.ExperimentKnobs;
 import com.proofix.runner.angio.AngioException;
@@ -857,6 +858,69 @@ public final class UiWorkbench implements AutoCloseable {
                 events.emit("busy", Map.of("busy", false, "text", ""));
             }
         }
+    }
+
+    /** How "What could break my app?" reaches the AI; tests put a scripted one here. */
+    private volatile java.util.function.Supplier<QuestionRun.Ai> questionAi = UiWorkbench::gemini;
+
+    void questionAi(java.util.function.Supplier<QuestionRun.Ai> ai) {
+        this.questionAi = ai;
+    }
+
+    private static QuestionRun.Ai gemini() {
+        String name = System.getenv(com.proofix.agent.ChatOptions.MODEL_ENV);
+        if (name == null || name.isBlank()) name = com.proofix.agent.Thresholds.DEFAULT_MODEL;
+        com.proofix.agent.ApiKey key = com.proofix.agent.ApiKey.read(System::getenv).orElse(null);
+        return new QuestionRun.Ai(key == null ? null : com.proofix.agent.DevBuddyAgent.geminiOnce(name.strip(), key), name.strip(),
+                com.proofix.agent.model.RetryingLlm.Sleeper.REAL, io.reactivex.rxjava3.schedulers.Schedulers.computation(),
+                new com.proofix.agent.chats.Redact(System.getenv(com.proofix.agent.ApiKey.ENV)));
+    }
+
+    /**
+     * "What could break my app?" for a Flask or Django app that DevBuddy started. {@code namesOnly} in {@code body}: sends
+     * no facts, only to compare (benchmark/questions.py).
+     */
+    Map<String, Object> startQuestions(JsonNode body) {
+        RepoAnalysis a = currentAnalysis;
+        if (a == null) return Map.of("accepted", false, "why", "Open your app first.");
+        if (!List.of("flask", "django").contains(a.primaryFramework())) return Map.of("accepted", false, "why", "This works for Flask and Django apps only so far.");
+        if (proving) return Map.of("accepted", false, "why", PROVING);
+        PolyglotRepoService.RunningApp app = repoService.activeApp().orElse(null);
+        if (app == null || !app.managed()) {
+            return Map.of("accepted", false, "why", "This works only for an app that DevBuddy started, because only then it can look inside. Press Start App first.");
+        }
+        if (!checkRunning.compareAndSet(false, true)) return Map.of("accepted", false, "why", "A check is already running.");
+        TestLogin known = login;
+        TestLogin account = known != null && !known.ended() && sameAddress(app.baseUrl(), known.baseUrl()) ? known : null;
+        boolean namesOnly = body.path("namesOnly").asBoolean(false);
+        runner.submit(() -> askQuestions(a, app, account, namesOnly));
+        return Map.of("accepted", true, "baseUrl", app.baseUrl());
+    }
+
+    private void askQuestions(RepoAnalysis a, PolyglotRepoService.RunningApp app, TestLogin account, boolean namesOnly) {
+        Map<String, Object> done;
+        if (events != null) events.emit("busy", Map.of("busy", true, "text", "Looking for what could break your app..."));
+        try {
+            String at = java.net.URI.create(app.baseUrl()).getAuthority();
+            Power.Source before = Power.now();
+            done = new QuestionRun(repoService, inside, account == null ? app.baseUrl() : account.baseUrl(), account, approver, questionAi.get(), java.time.Clock.systemDefaultZone(),
+                    () -> repoService.activeApp().isEmpty() || account != null && account.ended(),
+                    text -> !withoutSecrets(text).equals(text) || text.contains(at) || text.contains("127.0.0.1") || text.contains("localhost"),
+                    (type, fields) -> {
+                        if (events != null) events.emit(type, fields);
+                    }).run(a.endpoints(), namesOnly);
+            String power = done.containsKey("pages") ? Power.note(before, Power.now()) : null;
+            if (power != null) done.put("power", power);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            done = Map.of("trouble", "DevBuddy was stopped.");
+        } catch (RuntimeException e) {
+            done = Map.of("trouble", "DevBuddy couldn't finish (" + e.getClass().getSimpleName() + ").");
+        } finally {
+            checkRunning.set(false);
+            if (events != null) events.emit("busy", Map.of("busy", false, "text", ""));
+        }
+        if (events != null) events.emit("questions_done", done);
     }
 
     /**

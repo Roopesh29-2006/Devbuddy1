@@ -1,3 +1,4 @@
 # every raw answer, with folder paths of the computer it ran on
 results/results.json
+results/QUESTIONS.json
 __pycache__/

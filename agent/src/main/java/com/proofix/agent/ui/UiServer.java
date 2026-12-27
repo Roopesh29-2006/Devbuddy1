@@ -50,7 +50,7 @@ public final class UiServer implements AutoCloseable {
         Map<String, String[]> m = new LinkedHashMap<>();
         m.put("/", new String[] {"index.html", "text/html; charset=utf-8"});
         for (String css : new String[] {"app.css"}) m.put("/" + css, new String[] {css, "text/css; charset=utf-8"});
-        for (String js : new String[] {"events.js", "chat.js", "flow.js", "charts.js", "cards.js", "telemetry.js", "repo.js", "proofcard.js"}) {
+        for (String js : new String[] {"events.js", "chat.js", "flow.js", "charts.js", "cards.js", "telemetry.js", "repo.js", "proofcard.js", "questions.js"}) {
             m.put("/" + js, new String[] {js, "text/javascript; charset=utf-8"});
         }
         return Map.copyOf(m);

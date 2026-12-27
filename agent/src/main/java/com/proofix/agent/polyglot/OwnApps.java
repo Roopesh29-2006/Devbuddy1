@@ -1,5 +1,8 @@
 package com.proofix.agent.polyglot;
 
+import com.proofix.agent.app.AppEnv;
+import com.proofix.agent.app.DockerApp;
+
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
@@ -21,11 +24,12 @@ import java.util.stream.Stream;
  * start times) lets the next DevBuddy stop an app that outlived the one that started it; and the owner of a port is
  * checked, so that an answer from another program is never taken for the app's.
  */
-final class OwnApps {
+public final class OwnApps {
     private OwnApps() {}
 
     private static final String HEAD = "devbuddy ";
     private static final String APP = "app ";
+    private static final String CONTAINER = "container ";
 
     private static String line(String what, ProcessHandle p) {
         return p.info().startInstant().map(t -> what + p.pid() + " " + t.toEpochMilli()).orElse(null);
@@ -33,11 +37,17 @@ final class OwnApps {
 
     /** Notes the app's programs as they are now. */
     static void note(Path dir, String id, ProcessHandle app) {
+        note(dir, id, app, null);
+    }
+
+    /** {@code container}: the app's, when it was started with Docker, else null. */
+    static void note(Path dir, String id, ProcessHandle app, DockerApp container) {
         List<String> lines = new ArrayList<>();
         String me = line(HEAD, ProcessHandle.current());
         if (me == null) return;
         lines.add(me);
         Stream.concat(Stream.of(app), app.descendants()).map(p -> line(APP, p)).filter(java.util.Objects::nonNull).forEach(lines::add);
+        if (container != null) lines.add(CONTAINER + container.id() + " " + container.program());
         try {
             Files.createDirectories(dir);
             Files.write(dir.resolve("app-" + id + ".txt"), lines);
@@ -67,7 +77,10 @@ final class OwnApps {
                     all.add(p);
                     p.descendants().forEach(all::add);
                 });
-                if (!all.isEmpty()) apps++;
+                List<DockerApp> containers = lines.stream().filter(l -> l.startsWith(CONTAINER)).map(l -> l.substring(CONTAINER.length()).split(" ", 2))
+                        .filter(w -> w.length == 2).map(w -> new DockerApp(w[0], w[1])).toList();
+                if (!all.isEmpty() || !containers.isEmpty()) apps++;
+                containers.forEach(c -> c.stop(AppEnv.forApp(System.getenv(), java.util.Map.of())));
                 stop(all);
                 if (all.stream().noneMatch(ProcessHandle::isAlive)) Files.deleteIfExists(note);
             }
@@ -118,6 +131,16 @@ final class OwnApps {
         return found;
     }
 
+    /** The program files of the app that answer at {@code port}; all of the app's when the port's owner can't be told. */
+    static List<Path> programs(int port, ProcessHandle app) {
+        List<ProcessHandle> all = Stream.concat(Stream.of(app), app.descendants()).toList();
+        List<Long> owners = listeners(port);
+        List<ProcessHandle> answer = all.stream().filter(p -> owners.contains(p.pid())).toList();
+        List<Path> out = new ArrayList<>();
+        for (ProcessHandle p : answer.isEmpty() ? all : answer) p.info().command().map(Path::of).ifPresent(out::add);
+        return out;
+    }
+
     private static List<Long> listeners(int port) {
         boolean windows = System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT).startsWith("windows");
         List<Long> out = new ArrayList<>();
@@ -145,5 +168,10 @@ final class OwnApps {
         String[] w = line.strip().split("\\s+");
         if (w.length < 5 || !w[0].equalsIgnoreCase("TCP") || !w[1].endsWith(":" + port) || !w[2].endsWith(":0")) return -1;
         return w[w.length - 1].matches("\\d{1,18}") ? Long.parseLong(w[w.length - 1]) : -1;
+    }
+
+    /** The programs that answer at {@code port}; none when it can't be told. */
+    public static List<ProcessHandle> answering(int port) {
+        return listeners(port).stream().map(ProcessHandle::of).flatMap(Optional::stream).toList();
     }
 }

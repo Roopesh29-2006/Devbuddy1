@@ -45,7 +45,7 @@ public final class Thresholds {
     public static final int LAST_DIGIT_RULE_MIN_SIGNIFICANT_DIGITS = 2;
 
     // --- model calls (model.RetryingLlm, ChatSession) ----------------------------------------------
-    public static final String DEFAULT_MODEL = "gemini-2.5-flash";
+    public static final String DEFAULT_MODEL = "gemini-3.5-flash-lite";
     public static final int MODEL_RETRIES = 3;
     public static final List<Duration> MODEL_RETRY_WAITS = List.of(Duration.ofSeconds(2), Duration.ofSeconds(4), Duration.ofSeconds(8));
     public static final Duration MODEL_CALL_TIMEOUT = Duration.ofSeconds(90);

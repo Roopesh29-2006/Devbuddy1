@@ -313,6 +313,7 @@ public final class RepoProof {
                     break;
                 }
                 ownCode(code, OwnCode.STARTED, name);
+                if (app.primaryLanguage().equals("go")) goCode(app, q, name, fix ? copies.afterRoot() : copies.beforeRoot());
                 account = logIn(q, name, out);
                 try {
                     side = side(q, addresses, s, fix, !broke, account, () -> ownCode(code, OwnCode.OPENED, name));
@@ -444,6 +445,14 @@ public final class RepoProof {
         if (code == null) return;
         String why = code.ask(question, x -> say.accept("Proof: " + name + " loaded " + x.module() + " from " + x.file() + ", not from its copy."));
         if (why != null) throw new Refused(why);
+    }
+
+    /** The same for Go, whose code is built into the program before it starts: one look is enough. */
+    private void goCode(RepoAnalysis app, Request q, String name, Path copy) throws Refused {
+        GoCode.Seen seen = GoCode.look(service.programs(q.baseUrl()), copy, GoCode.advice(app.startCommandDisplay()));
+        if (seen.why() == null) return;
+        if (seen.from() != null) say.accept("Proof: " + name + " was built with " + seen.from() + ", which is not in its copy.");
+        throw new Refused(seen.why());
     }
 
     /** The one login after a start of a copy; null when nobody logs in. What the app prints is cleaned of it until its last line. */

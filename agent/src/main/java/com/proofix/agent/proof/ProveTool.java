@@ -199,6 +199,8 @@ public final class ProveTool extends AgentTool {
                 made.close();
             }, "devbuddy-remove-copies");
             setup.addHook().accept(hook);
+            java.util.Set<Path> givenBefore = JavaCode.committed(copies.beforeRoot());
+            java.util.Set<Path> givenAfter = JavaCode.committed(copies.afterRoot());
             out.println(PREFIX + "made two copies of your code (" + Path.of("worktrees", setup.chatId() + "-before") + " and -after in "
                     + "the DevBuddy data folder).");
             if (events != null) {
@@ -232,7 +234,7 @@ public final class ProveTool extends AgentTool {
                 if (!s.ready()) {
                     stopped = "your current code did not start from its copy (" + s.why() + ")";
                     out.println(PREFIX + stopped + ".");
-                } else {
+                } else if ((stopped = foreignCode(copies.beforeRoot(), givenBefore, "before")) == null) {
                     out.println(PREFIX + "before is ready (" + s.took().toSeconds() + " s); checking its answers...");
                     ab = AnswerCheck.settled(setup.baseUrl(), page.method(), page.path(), page.method().equals("GET") ? null : setup.body(),
                             AnswerCheck.ignoredFromEnv(setup.env()), AnswerCheck.SETTLE);
@@ -253,7 +255,7 @@ public final class ProveTool extends AgentTool {
                     if (!s2.ready()) {
                         afterProblem = "the app did not start from " + what + " (" + s2.why() + ")";
                         out.println(PREFIX + afterProblem + ".");
-                    } else {
+                    } else if ((stopped = foreignCode(copies.afterRoot(), givenAfter, "after")) == null) {
                         out.println(PREFIX + "after is ready (" + s2.took().toSeconds() + " s); checking its answers...");
                         aa = AnswerCheck.settled(setup.baseUrl(), page.method(), page.path(),
                                 page.method().equals("GET") ? null : setup.body(), AnswerCheck.ignoredFromEnv(setup.env()), AnswerCheck.SETTLE);
@@ -304,8 +306,8 @@ public final class ProveTool extends AgentTool {
             result.put("ran", false);
             result.put("result", "NOT RUN");
             result.put("why", stopped);
-            result.put("note", "The proof stopped before any load test (nothing was counted). Tell the person why; the fix is "
-                    + "not proven.");
+            result.put("note", (runBefore == null ? "The proof stopped before any load test (nothing was counted)." : "The proof stopped before the load test of the fix.")
+                    + " Tell the person why; the fix is not proven.");
             result.put("budget", budgetJson());
             return result;
         }
@@ -339,6 +341,14 @@ public final class ProveTool extends AgentTool {
                 + "result is PROVEN; the proof is about " + what + ", not about any fix a report proposed.");
         result.put("budget", budgetJson());
         return result;
+    }
+
+    /** Null when the started copy runs its own classes, else why there is no verdict ({@link JavaCode}). A stand-in without a process is not asked. */
+    private String foreignCode(Path copy, java.util.Set<Path> given, String side) {
+        if (app.pid() < 0) return null;
+        JavaCode.Seen seen = JavaCode.check(java.net.URI.create(setup.baseUrl()).getPort(), app.pid(), copy, given);
+        if (seen.why() != null) out.println(PREFIX + side + (seen.from() == null ? " can't be compared." : " runs " + seen.from() + ".")); // folders are for the terminal only
+        return seen.why();
     }
 
     private Path log(String what) {
