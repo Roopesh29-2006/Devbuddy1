@@ -53,7 +53,7 @@ final class QuestionCheck {
     private static final Pattern USERS = Pattern.compile("(?i)\\b(?:users?|people|persons?|visitors?)$");
     private static final Pattern REQUESTS = Pattern.compile("(?i)\\brequests?$");
     private static final Pattern CONNECTIONS = Pattern.compile("(?i)^\\s+(?:[a-z]+\\s+){0,2}connections?\\b");
-    /** What a number to try counts: "100 cart lines", "500 items". */
+    /** What a number to try counts: "100 order lines", "500 records". */
     private static final Pattern THINGS = Pattern.compile("(?i)^\\s+(?:(?!(?:in|on|at|of|to|for|from|with|per|and|or|is|are|the|a|an|as|by|then|than)\\b)[a-z]+\\s+){0,2}?[a-z]{2,}s\\b(?<!\\b(?:is|as|has|was))");
 
     static Judged question(JsonNode q, String id, FactSheet page, boolean namesOnly) {
