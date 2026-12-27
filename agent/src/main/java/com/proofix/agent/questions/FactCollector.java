@@ -181,9 +181,11 @@ public final class FactCollector {
             if (one == many) break; // both null
         }
         add(f, id, Fact.Kind.DB_TIME, "in the database, per request" + with(USERS.get(1)), many == null || many.dbMs() == null ? Map.of() : values("ms", round(many.dbMs())), null);
+        // the visitor's time, not the app's: a request that waits until the app begins with it leaves no trace of that wait
+        PolyglotRepoService.LevelSummary crowd = levels.stream().filter(x -> x.users() == USERS.get(1) && x.requests() > x.rateLimited()).findFirst().orElse(null);
         add(f, id, Fact.Kind.OTHER_TIME, "waiting for anything else, such as its turn or another service, per request" + with(USERS.get(1)),
-                many == null || many.cpuMs() == null || many.dbMs() == null ? Map.of()
-                        : values("ms", round(Math.max(0, many.serverMs() - many.cpuMs() - many.dbMs() - (many.waitMs() == null ? 0 : many.waitMs())))), null);
+                crowd == null || many == null || many.cpuMs() == null || many.dbMs() == null ? Map.of()
+                        : values("ms", round(Math.max(0, crowd.avgMs() - many.cpuMs() - many.dbMs() - (many.waitMs() == null ? 0 : many.waitMs())))), null);
         add(f, id, Fact.Kind.SIZE, "answer size", values("bytes", look.bytes()), null);
         add(f, id, Fact.Kind.NAMES, "names of values in the address", values("names", SafeNames.values(page.path())), null);
         add(f, id, Fact.Kind.LOGIN, "opened with a login", values("value", login), null);
@@ -206,7 +208,7 @@ public final class FactCollector {
 
     /** 141 and 3.4: whole milliseconds from 10 on. */
     static Number round(double ms) {
-        if (ms >= 10) return Math.round(ms);
+        if (ms >= 10 || ms < 0.05) return Math.round(ms);
         return Math.round(ms * 10) / 10.0;
     }
 }

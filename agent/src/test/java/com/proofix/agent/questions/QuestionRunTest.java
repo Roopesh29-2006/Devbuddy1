@@ -145,7 +145,7 @@ class QuestionRunTest {
                 "database calls per request: 52", "calls of the same query again and again in one request: 50 in cart_lines (app.py line 37)",
                 "waiting for a free database connection, per request with 10 users: 200 ms", "calculating, per request with 1 user: 12 ms (from 20 requests)",
                 "calculating, per request with 10 users: 15 ms (from 3 requests, too few to rely on)", "in the database, per request with 10 users: 300 ms",
-                "waiting for anything else, such as its turn or another service, per request with 10 users: 85 ms", "answer size: 4100 bytes",
+                "waiting for anything else, such as its turn or another service, per request with 10 users: 105 ms", "answer size: 4100 bytes",
                 "names of values in the address: cart_id", "opened with a login: yes"), s.facts().stream().map(Fact::text).toList());
         assertFalse(s.json().toString().contains("app.py"), "the place in the code stays here");
         FactSheet none = FactCollector.sheet(1, page("GET", "/a"), new PageLook(200, false, false, 1, 1), List.of(), null, null, false);

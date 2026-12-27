@@ -76,6 +76,18 @@ class QuestionAgentTest {
         assertTrue(o.rejected().stream().anyMatch(r -> r.reason().contains("not one JSON object")));
     }
 
+    /** The AI may name a page as it reads it; a page that doesn't exist, or a name two pages share, is refused. */
+    @Test
+    void aPageMayBeGivenByItsName() {
+        String name = "{\"suspicious\":[{\"page\":\"GET /carts/<cart_id>/summary\",\"fact\":\"P1.F3\",\"why\":\"It makes 52 database calls.\"}],\"healthy\":[]}";
+        ai.reply(name).reply(ask(1, 1)).reply("{\"best\":[\"Q1\"]}");
+        assertEquals(1, run(pages(1), false).questions().size());
+        ai.reply(name);
+        QuestionAgent.Outcome two = run(pages(2), false);
+        assertEquals(0, two.picked().size());
+        assertEquals("GET /carts/<cart_id>/summary", two.rejected().get(0).page());
+    }
+
     @Test
     void anInventedFactGetsOneMoreTryAndIsListed() {
         ai.reply(pick(1)).reply(ask(9, 1)).reply(ask(1, 1)).reply("{\"best\":[\"Q1\"]}");

@@ -37,6 +37,8 @@ final class QuestionCheck {
     /** "hundreds of" and "clicks twice" are ways to speak; these are numbers that the check of numbers can't see. */
     private static final Pattern WORDS = Pattern.compile("(?i)\\b(?:three|four|five|six|seven|eight|nine|ten|eleven|twelve|(?:thir|four|fif|six|seven|eigh|nine)teen|twenty|thirty|"
             + "forty|fifty|sixty|seventy|eighty|ninety|dozen|hundred|thousand|million)\\b|\\b(?:twice|double|triple)\\s+(?:as|the)\\b");
+    /** After "50 times": a comparison, which needs two times of the page. */
+    private static final Pattern COMPARED = Pattern.compile("(?i)^\\s+(?:as|the|more|less|\\w+er)\\b");
     private static final Pattern NEXT_WORD = Pattern.compile("\\G\\s+[A-Za-z][A-Za-z-]*");
 
     static Judged question(JsonNode q, String id, FactSheet page, boolean namesOnly) {
@@ -93,6 +95,7 @@ final class QuestionCheck {
         StringBuilder out = new StringBuilder();
         int at = 0;
         for (NumberCheck.Found f : NumberCheck.find(text)) {
+            if (counted(f, text, ledger)) continue;
             boolean marked = toTry.contains(f.written().value());
             if (!marked) {
                 if (!NumberCheck.backed(f.written(), ledger)) unknown.add(f.written().text());
@@ -106,6 +109,14 @@ final class QuestionCheck {
         }
         if (!unknown.isEmpty()) return new Text(null, "its number " + String.join(", ", unknown) + " was not measured and is not marked as one to try");
         return new Text(out.append(text.substring(at)).toString(), null);
+    }
+
+    /** "52 calls", "10 users" and "50 times" as counted on this page: measured, also when the AI lists it as one to try. */
+    private static boolean counted(NumberCheck.Found f, String text, Ledger ledger) {
+        NumberCheck.Written w = f.written();
+        boolean times = w.unit() == NumberCheck.Unit.RATIO && w.text().toLowerCase(Locale.ROOT).endsWith("times") && !COMPARED.matcher(text.substring(f.end())).find();
+        if (w.unit() != NumberCheck.Unit.NONE && !times) return false;
+        return ledger.values().stream().anyMatch(v -> v.value() == w.value() && (v.key().equals("count") || !times && v.key().equals("users")));
     }
 
     /** What a sentence says as true needs a fact; a question may ask about anything, but not as if it had happened. */

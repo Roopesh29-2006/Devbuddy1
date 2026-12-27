@@ -71,6 +71,17 @@ class QuestionCheckTest {
         assertNotNull(judge(q("question", "Why does it take 610 ms with 10 users, and what comes next?")).question());
     }
 
+    /** A count is measured, also when the AI says "50 times" or lists it as a number to try; a comparison is not a count. */
+    @Test
+    void aMeasuredCountIsNotOneToTry() {
+        assertEquals("What if the same call comes 52 times?", judge(q("question", "What if the same call comes 52 times?", "try", List.of(52))).question().text());
+        assertEquals("What if more than 10 users come?", judge(q("question", "What if more than 10 users come?", "try", List.of(10))).question().text());
+        assertEquals("What if 80 users (to try) come?", judge(q("question", "What if 80 users come?", "try", List.of(80))).question().text(), "80 requests were counted, not 80 users");
+        assertTrue(no("question", "Why is it 52 times slower?", "try", List.of()).contains("52 times"));
+        assertTrue(no("question", "Why is it 52 times as long?", "try", List.of()).contains("52 times"));
+        assertTrue(no("question", "Why does it repeat 51 times?", "try", List.of()).contains("51 times"));
+    }
+
     /** Nothing was tested, so nothing broke, held or is safe. */
     @Test
     void aResultIsNeverClaimed() {

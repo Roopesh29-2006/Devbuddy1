@@ -91,7 +91,8 @@ public final class QuestionAgent {
             """;
 
     private static final String NAMES_ONLY = """
-            This time there are no facts: you only get the names of the pages. Leave "fact" and "why" empty strings.
+            This time there are no facts: you only get the names of the pages. Judge by the names alone: which pages could \
+            get into trouble with more users or more data? Leave "fact" and "why" empty strings.
             """;
 
     /** Why the run ended early: {@code offline}: no question of the AI may be there; {@code busy}: Google turned requests away. */
@@ -198,11 +199,12 @@ public final class QuestionAgent {
                 for (String list : List.of("suspicious", "healthy")) {
                     List<Picked> into = list.equals("healthy") ? healthy : picked;
                     for (JsonNode p : a.path(list)) {
-                        FactSheet page = sheets.stream().filter(s -> s.id().equals(p.path("page").asText())).findFirst().orElse(null);
+                        String given = QuestionCheck.plain(p.path("page").asText(""));
+                        FactSheet page = page(sheets, given);
                         String why = QuestionCheck.plain(p.path("why").asText(""));
                         String fact = p.path("fact").asText("").strip();
                         if (page == null) {
-                            rejected.add(new Question.Rejected(list + " page", "", why, fact, "this page doesn't exist"));
+                            rejected.add(new Question.Rejected(given.substring(0, Math.min(given.length(), 80)), list + " page", why, fact, "this page doesn't exist"));
                             continue;
                         }
                         if (into == picked && picked.size() == MOST_PAGES || !seen.add(page.id())) continue;
@@ -218,6 +220,13 @@ public final class QuestionAgent {
                 note = "\n(DevBuddy check: your last answer can't be used: " + e.getMessage() + ". Answer again.)";
             }
         }
+    }
+
+    /** By its id, or by the name the AI got when only one page has it. */
+    private static FactSheet page(List<FactSheet> sheets, String given) {
+        List<FactSheet> fit = sheets.stream().filter(s -> s.id().equals(given)).toList();
+        if (fit.isEmpty()) fit = sheets.stream().filter(s -> s.name().equals(given) || s.name().equals("GET " + given)).toList();
+        return fit.size() == 1 ? fit.get(0) : null;
     }
 
     private void ask(FactSheet page, boolean namesOnly, int pagesLeft, List<Question> questions, Consumer<Question> live) throws Stop {
