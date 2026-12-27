@@ -417,8 +417,7 @@ nothing, and it never says that something broke, held or is safe.
    time limit cuts off the fast ones. Then 1 user and 10 users open it for 5 s each. Every time says how many requests it
    comes from; fewer than 5 is called "too few to rely on". "Not measured" is never written as 0. "Where the time goes with
    1 user" gives the measured shares for every page: calculating, database, waiting for a connection, other. It is a
-   measurement, not a cause. The shares can overlap (reading the database's answer is both database and calculating), so
-   together they can be more than 100%.
+   measurement, not a cause. Every moment is counted once, so together they are 100%.
 3. **The AI** picks at most 5 pages (1 call), asks at most 3 questions about each (1 call per page) and marks the best 5
    (1 call). At most 10 calls, 15 minutes in all. Google's own library would repeat a failed call without telling; that is
    switched off here, so 10 means 10.
@@ -437,8 +436,17 @@ nothing, and it never says that something broke, held or is safe.
 - **No look inside the app** (for example when the tracing packages are missing): the approval says so first, and that the
   questions will be weak.
 - Each run is saved in DevBuddy's data folder under `questions`, with the model's name, the instruction and every text sent.
-- **Calculating time** is the processor time of the request's own thread. Windows counts it in steps of about 16 ms, so only
-  the average of several requests says something. It is not measured for async apps.
+- **Calculating time** is the processor time of the request's own thread, without the time inside database calls (SQLite works
+  inside the app's process) and without DevBuddy's own tracing. Windows counts it in steps of about 16 ms, so only the average
+  of several requests says something. It is not measured for async apps, nor when DevBuddy can't time the database driver.
+- **What tracing costs.** Measured on 27 Dec 2026 with 1 user: a page with 52 database calls needs 18 ms of processor time
+  without tracing and 39 ms with it, a page with 6 calls 18 and 20 ms. Most of that is taken out of the facts; about 0.1 ms per
+  database call stays in "calculating".
+- **With 10 users**, a database call also includes the wait until Python lets the request go on; the fact says so. How many of
+  the app's processes answered is a fact too: one process calculates one request at a time.
+- **Known weakness: a long calculation.** On a page that mostly calculates, the AI (gemini-3.5-flash-lite) should ask about that
+  calculation with several users. It named the calculation in 1 of 10 runs, although the measured share is in its facts. Mostly
+  it only asks what happens with more users. This is accepted, and DevBuddy writes no question of its own instead.
 
 `POST /repo/questions` starts it; `benchmark/questions.py` judges it.
 
