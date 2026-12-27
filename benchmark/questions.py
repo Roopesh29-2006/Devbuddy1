@@ -1,7 +1,7 @@
 """Judges "What could break my app?" on the practice shops and prints every question (see README.md). Needs GOOGLE_API_KEY.
 
     python benchmark/questions.py [--rounds 5] [--shops flask,django] [--port 19191]
-    python benchmark/questions.py --repo <folder> --start "<command>" --url http://127.0.0.1:5000 [--health /]
+    python benchmark/questions.py --repo <folder> --start "<command>" --url http://127.0.0.1:5000 [--health /] [--install]
 
 The first form judges; the second only prints the questions about one app of yours, once.
 """
@@ -32,7 +32,7 @@ NUMBER = re.compile(r"(?<![\w.])\d+(?:[.,]\d+)*(?![\w])")
 class Asker(run.DevBuddy):
     """DevBuddy's page with the AI's key, on a practice shop or (repo, start, url) on another app."""
 
-    approves = {"questions"}
+    approves = {"questions"}  # with --install also DevBuddy's tracing packages, in DevBuddy's own folder
     keeps_key = True
 
     def __init__(self, shop, repo, database, port, start=None, url=None, health=None):
@@ -64,6 +64,15 @@ def misplaced(text, facts):
     for part in re.split(r"[,;:?!]|\b(?:and|but|because|since|while|when|if|although)\b", text):
         kinds = (("CALCULATING",) if CALCULATION.search(part) else ("WAITING", "OTHER_TIME", "TIME") if re.search(r"\bwait", part, re.I)
                  else ("DB_TIME", "WAITING") if re.search(r"\b(?:database|query|queries)\b", part, re.I) else None)
+        if kinds and re.search(r"\b(?:time|page|takes?|took)\b.*\bms|\bmilliseconds", part) and re.search(r"(?:ms|milliseconds) with (?:only |just )?\d+ database calls?\b", part) \
+                and not re.search(r"\b(?:database|quer\w+|calls?|spen[dt]s?|goes?|used?)\b", re.sub(r"with (?:only |just )?\d+ database calls?\b", "", part), re.I):
+            kinds = ("TIME",)  # "the page takes 7 ms with only 1 database call"
+        for n in re.findall(r"(\d[\d.]*) ?(?:%|percent)(?! \(to try\))", part):
+            named = [w for w, p in (("calculating", CALCULATION.pattern), ("waiting", r"\bwait"), ("database", r"\b(?:database|query|queries)\b"), ("other", r"\b(?:other|else)\b"))
+                     if re.search(p, part, re.I)]
+            shares = [f["text"] for f in facts if f["kind"] == "SHARES"]
+            if not any(re.search(rf"\b{w}[a-z ]* {round(float(n))}%", s) for w in named for s in shares):
+                wrong.append(f"{n}%")
         if kinds:
             real = [n for f in facts if f["kind"] in kinds for n in numbers(f["text"])]
             wrong += [f"{n} ms" for n in re.findall(r"(\d[\d.]*) ?(?:ms|milliseconds)\b(?! \(to try\))", part) if not any(abs(float(n) - r) <= max(1, 0.02 * r) for r in real)]
@@ -154,9 +163,12 @@ def main():
     for name in ("--repo", "--start", "--url"):
         o.add_argument(name)
     o.add_argument("--health", default="/")
+    o.add_argument("--install", action="store_true", help="say yes when DevBuddy asks to install its tracing packages")
     a = o.parse_args()
     if not os.environ.get("GOOGLE_API_KEY"):
         sys.exit("Set GOOGLE_API_KEY first.")
+    if a.install:
+        Asker.approves = Asker.approves | {"install"}
     run.stay_awake()
     out, seen, began = [], [], time.time()
 
