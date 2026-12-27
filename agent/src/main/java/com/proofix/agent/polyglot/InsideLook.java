@@ -51,6 +51,11 @@ public final class InsideLook {
         return new InsideLook(null, null, why, null);
     }
 
+    /** Why no check can look inside this app, known before the first one; null: checks can. */
+    public String off() {
+        return off;
+    }
+
     /** How the next check sends its load. */
     public synchronized PolyglotRepoService.LevelRun open(String method, String path) {
         return open(method, path, null);

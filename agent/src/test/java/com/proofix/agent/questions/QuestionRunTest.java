@@ -70,6 +70,10 @@ class QuestionRunTest {
             assertTrue(facts.contains("database calls per request: not measured"), facts);
             assertTrue(facts.matches("(?s).*time with 10 users: usually .* ms \\(from \\d+ requests\\).*"), facts);
             assertEquals(QuestionRun.BLIND, done.get("blind"), "no look inside: said, not hidden");
+            assertTrue(asked.get(0).startsWith("The questions will be weak: DevBuddy can't look inside your app"), "said before the run");
+            assertEquals(1, asked.size(), "asked once");
+            assertTrue(((String) done.get("trouble")).startsWith("The AI picked no suspicious page"), "never an empty result");
+            assertEquals(3, ((List<Map<String, Object>>) done.get("fixed")).stream().filter(q -> q.get("fixed").equals(true) && q.get("fact").equals(FixedQuestions.NOTE)).count());
             assertEquals("some-model", done.get("model"));
             assertTrue(Files.readString(Path.of((String) done.get("saved"))).contains("\"model\" : \"some-model\""));
         }
@@ -108,10 +112,31 @@ class QuestionRunTest {
             login.logIn(List.of("/accounts/login/"), List.of("/orders/A7/"));
             app.forgetsAfter = app.opened.get() + 12;
             Map<String, Object> done = run(app, login, true, false);
-            assertEquals("The login was lost. Nothing was sent to the AI.", done.get("trouble"));
+            assertTrue(((String) done.get("trouble")).startsWith("The login was lost. Nothing was sent to the AI."));
             assertEquals(0, ai.requests.size());
             assertEquals(1, app.posts(), "never logged in again");
         }
+    }
+
+    /** Seen on FlaskBB: five suspicious pages, and not one question. */
+    @Test
+    void whenNoQuestionIsAcceptedItSaysWhy() throws Exception {
+        try (LoginApp app = new LoginApp()) {
+            ai.reply("{\"suspicious\":[{\"page\":\"P1\",\"fact\":\"P1.F1\",\"why\":\"It takes time.\"}],\"healthy\":[]}").reply("{\"questions\":[]}");
+            Map<String, Object> done = run(app, null, true, false);
+            assertEquals(List.of(), done.get("questions"));
+            assertEquals("The AI picked 1 page, but no question of it could be used. Most often: the AI wrote no question for this page. Here are 3 fixed questions. They are the same for every app.",
+                    done.get("trouble"));
+            assertEquals(3, ((List<?>) done.get("fixed")).size());
+        }
+    }
+
+    @Test
+    void missingPackagesAreSaidInTheOneQuestion() {
+        String no = new QuestionRun.Proposal(3, 0, false, "m", java.time.Duration.ofMinutes(1), false, InsideLook.off("you said no to installing the tracing packages").off()).question();
+        assertTrue(no.startsWith("The questions will be weak: DevBuddy can't look inside your app, because you said no to installing the tracing packages."), no);
+        assertTrue(no.contains("start the app again and say yes to installing the tracing packages") && no.contains("Is this a test database"), no);
+        assertTrue(new QuestionRun.Proposal(3, 0, false, "m", java.time.Duration.ofMinutes(1), false, null).question().startsWith("What could break your app?"));
     }
 
     @Test
@@ -143,13 +168,19 @@ class QuestionRunTest {
         FactSheet s = FactCollector.sheet(2, page("GET", "/carts/<int:cart_id>/summary"), new PageLook(200, false, false, 4100, 90), levels, one, many, true);
         assertEquals(List.of("time with 1 user: usually 95 ms, the slowest 5% 120 ms (from 3 requests, too few to rely on)",
                 "time with 10 users: usually 610 ms, the slowest 5% 900 ms (from 80 requests)", "failed requests with 10 users: 2 of 80 requests",
+                "where the time goes with 1 user: calculating 14%, database 67%, waiting for a connection 0%, other 20% (from 20 requests)",
                 "database calls per request: 52", "calls of the same query again and again in one request: 50 in cart_lines (app.py line 37)",
                 "waiting for a free database connection, per request with 10 users: 200 ms", "calculating, per request with 1 user: 12 ms (from 20 requests)",
                 "calculating, per request with 10 users: 15 ms (from 3 requests, too few to rely on)", "in the database, per request with 10 users: 300 ms",
                 "waiting for anything else, such as its turn or another service, per request with 10 users: 105 ms", "answer size: 4100 bytes",
                 "names of values in the address: cart_id", "opened with a login: yes"), s.facts().stream().map(Fact::text).toList());
         assertFalse(s.json().toString().contains("app.py"), "the place in the code stays here");
+        assertFalse(s.json().toString().contains("cause"), "shares, never a cause");
+        FactSheet half = FactCollector.sheet(1, page("GET", "/a"), new PageLook(200, false, false, 1, 1), List.of(), new InsideLook.Inside(6, null, null, null, 45.0, 6, null, 50), null, false);
+        assertTrue(half.facts().stream().map(Fact::text).toList().contains("where the time goes with 1 user: calculating 90%, database not measured, waiting for a connection not measured, "
+                + "other not measured (from 6 requests)"), half.facts().toString());
         FactSheet none = FactCollector.sheet(1, page("GET", "/a"), new PageLook(200, false, false, 1, 1), List.of(), null, null, false);
+        assertTrue(none.facts().stream().map(Fact::text).toList().contains("where the time goes with 1 user: not measured"));
         assertTrue(none.facts().stream().filter(f -> f.kind() == Fact.Kind.CALCULATING).noneMatch(Fact::measured), "not measured is not 0");
     }
 }

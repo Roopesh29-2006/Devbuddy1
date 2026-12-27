@@ -34,13 +34,18 @@ import java.util.function.Predicate;
 public final class QuestionRun {
 
     static final Duration MOST = Duration.ofMinutes(15);
-    static final String NO_KEY = "There is no key for Google's AI (" + com.proofix.agent.ApiKey.ENV + " is not set), so nothing was opened and nobody was asked. Here are 3 fixed questions.";
+    static final String NO_KEY = "There is no key for Google's AI (" + com.proofix.agent.ApiKey.ENV + " is not set), so nothing was opened and nobody was asked.";
 
-    /** The one approval. The person also says that the app uses a test database. */
-    public record Proposal(int pages, int closed, boolean login, String model, Duration estimate, boolean namesOnly) implements Approver.Ask {
+    /**
+     * The one approval. The person also says that the app uses a test database. {@code blind}: why DevBuddy can't look inside
+     * the app, said before anything runs; null when it can.
+     */
+    public record Proposal(int pages, int closed, boolean login, String model, Duration estimate, boolean namesOnly, String blind) implements Approver.Ask {
         @Override
         public String question() {
-            return "What could break your app? DevBuddy opens up to " + pages + (pages == 1 ? " page" : " pages") + " of your app"
+            return (blind == null ? "" : "The questions will be weak: DevBuddy can't look inside your app, because " + blind + ". It will only know how long the pages take."
+                    + (blind.contains("tracing packages") ? " For better questions say no, start the app again and say yes to installing the tracing packages." : "") + " ")
+                    + "What could break your app? DevBuddy opens up to " + pages + (pages == 1 ? " page" : " pages") + " of your app"
                     + (namesOnly ? ", twice each" : ", each with " + FactCollector.USERS.get(0) + " user and then with " + FactCollector.USERS.get(1) + " users for " + FactCollector.SECONDS + " s")
                     + (login ? ", with the test login that is open" : ", without a login") + ". This takes about " + Approver.roughly(estimate) + ", at most " + MOST.toMinutes()
                     + " min. Then page names" + (namesOnly ? "" : ", function names and numbers") + " go to Google's AI (" + model + ", at most " + CallLimit.MOST
@@ -78,19 +83,21 @@ public final class QuestionRun {
         this.events = events;
     }
 
-    /** What the {@code questions_done} event says; also saved, with the model's name. */
     static final String BLIND = "DevBuddy couldn't look inside your app, so it knows only how long the pages take: no database calls, no calculating time. "
-            + "The questions will be weaker. When you started the app, did you say no to installing DevBuddy's tracing packages?";
+            + "So the questions are weak.";
+    private static final String FIXED = " Here are 3 fixed questions. They are the same for every app.";
 
+    /** What the {@code questions_done} event says; also saved, with the model's name. */
     public Map<String, Object> run(List<PolyglotEndpoint> pages, boolean namesOnly) throws InterruptedException {
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("model", ai.name());
         out.put("namesOnly", namesOnly);
         if (ai.model() == null) return without(out, NO_KEY, true);
         int open = FactCollector.openable(pages).size();
-        if (open == 0) return without(out, "DevBuddy found no page that it may open.", false);
+        if (open == 0) return without(out, "DevBuddy found no page that it may open.", true);
+        String blindBefore = namesOnly ? null : inside == null ? "it has no tracing for this start" : inside.off();
         Duration estimate = Duration.ofSeconds(Math.min(MOST.toSeconds(), 60 + (namesOnly ? 1 : FactCollector.ONE_PAGE.toSeconds()) * open));
-        if (approver == null || !approver.approve(new Proposal(open, FactCollector.reading(pages).size() - open, login != null, ai.name(), estimate, namesOnly))) {
+        if (approver == null || !approver.approve(new Proposal(open, FactCollector.reading(pages).size() - open, login != null, ai.name(), estimate, namesOnly, blindBefore))) {
             return without(out, "You said no, so nothing was opened and nothing was sent.", false);
         }
         Instant begun = clock.instant();
@@ -98,20 +105,20 @@ public final class QuestionRun {
         try {
             facts = new FactCollector(service, inside, baseUrl, login, Budget.of(clock, 1, FactCollector.MOST), stopped, this::progress).collect(pages, namesOnly);
         } catch (LoginLostException e) {
-            return without(out, TestLogin.LOST + ". Nothing was sent to the AI.", false);
+            return without(out, TestLogin.LOST + ". Nothing was sent to the AI.", true);
         } catch (FactCollector.StoppedException e) {
             return without(out, "You pressed Stop, so DevBuddy stopped too. Nothing was sent to the AI.", false);
         } catch (AngioException e) {
-            return without(out, "DevBuddy couldn't open the pages: " + e.getMessage(), false);
+            return without(out, "DevBuddy couldn't open the pages: " + e.getMessage(), true);
         }
         out.put("pages", facts.sheets().stream().map(s -> Map.of("id", s.id(), "page", s.page(), "sentAs", s.name(), "facts", s.facts().stream().map(f -> Map.of("id", f.id(), "kind", f.kind().name(), "text", f.text())).toList())).toList());
         out.put("notLooked", facts.notLooked().stream().map(n -> Map.of("page", n.page(), "why", n.why())).toList());
-        if (facts.sheets().isEmpty()) return without(out, "No page could be opened, so nothing was sent to the AI.", false);
+        if (facts.sheets().isEmpty()) return without(out, "No page could be opened, so nothing was sent to the AI.", true);
         boolean blind = !namesOnly && facts.sheets().stream().flatMap(s -> s.facts().stream())
                 .noneMatch(f -> f.measured() && (f.kind() == Fact.Kind.DB_CALLS || f.kind() == Fact.Kind.CALCULATING));
         if (blind) {
             out.put("blind", BLIND);
-            events.accept("notice", Map.of("text", BLIND));
+            if (blindBefore == null) events.accept("notice", Map.of("text", BLIND)); // else the approval said it
         }
         progress("Asking the AI about " + facts.sheets().size() + " pages...");
         QuestionAgent.Outcome o = new QuestionAgent(ai.model(), ai.name(), ai.sleeper(), ai.timer(), clock, begun.plus(MOST), line -> events.accept("notice", Map.of("text", line)), secret, ai.redact())
@@ -129,10 +136,25 @@ public final class QuestionRun {
         out.put("busyAnswers", o.busyAnswers());
         out.put("busy", o.busy());
         out.put("seconds", Duration.between(begun, clock.instant()).toSeconds());
-        if (o.trouble() != null) out.put("trouble", o.trouble() + (o.questions().isEmpty() ? " Here are 3 fixed questions." : " The questions are not complete."));
-        if (o.trouble() != null && o.questions().isEmpty()) out.put("fixed", FixedQuestions.ALL);
+        if (o.questions().isEmpty()) fixed(out, o.trouble() != null ? o.trouble() : nothing(o));
+        else if (o.trouble() != null) out.put("trouble", o.trouble() + " The questions are not complete.");
         save(out, o.sent(), begun);
         return out;
+    }
+
+    /** Why the AI answered and still no question can be shown. */
+    private static String nothing(QuestionAgent.Outcome o) {
+        if (o.picked().isEmpty()) return "The AI picked no suspicious page, so it wrote no question. That doesn't mean that nothing can break.";
+        Map<String, Long> why = new java.util.TreeMap<>();
+        o.rejected().forEach(r -> why.merge(r.reason(), 1L, Long::sum));
+        String most = why.entrySet().stream().max(Map.Entry.comparingByValue()).map(Map.Entry::getKey).orElse("");
+        return "The AI picked " + o.picked().size() + (o.picked().size() == 1 ? " page" : " pages") + ", but no question of it could be used"
+                + (most.isEmpty() ? "." : ". Most often: " + most + ".");
+    }
+
+    private static void fixed(Map<String, Object> out, String why) {
+        out.put("trouble", why + FIXED);
+        out.put("fixed", FixedQuestions.ALL);
     }
 
     private void progress(String text) {
@@ -140,11 +162,11 @@ public final class QuestionRun {
     }
 
     private static Map<String, Object> without(Map<String, Object> out, String why, boolean fixed) {
-        out.put("trouble", why);
+        if (fixed) fixed(out, why);
+        else out.put("trouble", why);
         out.put("questions", List.of());
         out.put("calls", 0);
         out.put("tokens", 0);
-        if (fixed) out.put("fixed", FixedQuestions.ALL);
         return out;
     }
 
