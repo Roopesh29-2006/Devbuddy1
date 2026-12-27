@@ -204,4 +204,13 @@ class PolyglotAnalyzerTest {
     private static com.proofix.runner.detect.model.Stack stack(String path) {
         return new com.proofix.runner.detect.model.Stack("node@" + path, "node", path, "backend", null, java.util.List.of(), null);
     }
+
+    /** One number of pages everywhere: GET and POST of one path are one page, and none found in the code isn't "0 pages". */
+    @Test
+    void aPathIsOnePageAndNoneFoundIsSaid(@TempDir java.nio.file.Path empty) throws Exception {
+        RepoAnalysis a = PolyglotAnalyzer.analyze(empty);
+        assertEquals("no pages found in the code yet", a.withPages(java.util.List.of(), RepoAnalysis.FROM_CODE).pagesText());
+        java.util.List<PolyglotEndpoint> two = java.util.List.of(new PolyglotEndpoint("GET", "/a", "", 0, "flask", "a"), new PolyglotEndpoint("POST", "/a", "", 0, "flask", "a"));
+        assertEquals("1 page (from the running app)", a.withPages(two, RepoAnalysis.FROM_RUNNING_APP).pagesText());
+    }
 }

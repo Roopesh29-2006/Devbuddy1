@@ -88,9 +88,15 @@ public record RepoAnalysis(
                 hasJavaCodeMapSupport, warnings, appPath, database, testCommand, pagesFrom);
     }
 
+    /** One path is one page, however many methods it takes: the one number of pages that DevBuddy shows. */
+    public long pages() {
+        return endpoints.stream().map(PolyglotEndpoint::path).distinct().count();
+    }
+
     /** "12 pages (from the running app)": one path is one page, however many methods it takes. */
     public String pagesText() {
-        long n = endpoints.stream().map(PolyglotEndpoint::path).distinct().count();
+        long n = pages();
+        if (n == 0 && pagesFrom.equals(FROM_CODE)) return "no pages found in the code yet";
         return n + (n == 1 ? " page (" : " pages (") + pagesFrom + ")";
     }
 
