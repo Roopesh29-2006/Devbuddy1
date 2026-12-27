@@ -114,4 +114,12 @@ class UiChatTest {
             }
         }
     }
+
+    /** Seen on the page: "set GOOGLE_API_KEY" at the top, while the question said that Google's AI will be used. */
+    @Test
+    void theTopSaysWhetherTheAiIsUsed() {
+        assertEquals("no AI: GOOGLE_API_KEY is not set", UiCommand.ai(name -> null));
+        String with = UiCommand.ai(name -> name.equals("GOOGLE_API_KEY") ? "canary-key" : null);
+        assertEquals("AI only for \"What could break my app?\": " + com.proofix.agent.Thresholds.DEFAULT_MODEL, with);
+    }
 }

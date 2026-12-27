@@ -101,7 +101,7 @@ public final class UiCommand {
             config.put("standalone", true);
             config.put("baseUrl", baseUrl == null ? "" : baseUrl);
             config.put("map", "Any-Repo mode");
-            config.put("model", "Offline Dashboard (set GOOGLE_API_KEY for AI chat)");
+            config.put("ai", ai(System::getenv));
             config.put("target", "p95 < 1000 ms");
             config.put("targetP95Ms", 1000);
             config.put("appStarted", false);
@@ -148,5 +148,11 @@ public final class UiCommand {
                 // JVM already shutting down
             }
         }
+    }
+
+    /** What the top of the page says about the AI: this page has no AI chat, but its questions go to the AI when there is a key. */
+    static String ai(java.util.function.UnaryOperator<String> env) {
+        return com.proofix.agent.ApiKey.read(env).isEmpty() ? "no AI: " + com.proofix.agent.ApiKey.ENV + " is not set"
+                : "AI only for \"What could break my app?\": " + com.proofix.agent.questions.QuestionRun.model(env);
     }
 }
