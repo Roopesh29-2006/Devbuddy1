@@ -73,9 +73,11 @@ public final class QuestionAgent {
             Here is the fact sheet of one suspicious page.
             Think about it from five sides: input (what a person or an address gives to the page), database, other services, \
             other users (several at the same time), order of steps. Skip a side when no fact points to it.
-            First find out where the page's time goes. Compare its time with 1 user with "calculating" and "in the database" \
-            with 1 user or 10 users. When calculating is a big part of the time with 1 user, the processor is busy with this \
-            page, and several users wait for each other's calculation: then ask about the calculation, not only about waiting.
+            First find the cause. Waiting for "its turn" is a result, not a cause: a request waits because the requests of \
+            other users are calculating. So compare two facts: "calculating" with 1 user, and the time with 1 user.
+            - Calculating is more than half of that time: your first question is about the calculation. It says "calculation" \
+            or "calculating", it asks about several users at the same time, and its fact is "calculating" with 1 user.
+            - Calculating is less than half: don't ask about the calculation. Look at the database and the repeated calls.
             Then write at most 3 questions, the most important first. Each question asks what happens when something grows \
             or changes, and it must follow from its fact: what makes this fact worse for people?
             What was measured is known already, so don't ask what happens with 10 users or at the measured time. Ask about \
