@@ -10,7 +10,7 @@ diagnose (DevBuddy) → compile (CTX) → fix (agent) → prove (DevBuddy) → p
 | Setup | `scripts/cloud-setup.sh` | Clones DevBuddy (`version_2_Mukesh`, read-only) next to CTXbuddy, builds both and the QuickCart demo. |
 | Driver | `scripts/nightly.mjs` | Talks to the CTX MCP server over stdio (`diagnose`, `prove_fix`, `job_status`), so the nightly path is the same code an editor uses. Writes its own 3-hour approval for exactly the endpoints it loads. |
 | Results | branch `perf-results` | `evidence/*.json` (contract v1) + `index.json`. The dashboard's **Cloud** source reads it from raw GitHub, so the hosted dashboard works with the laptop off. |
-| Dashboard | `apps/web` → Performance | Local (router `GET /api/perf/evidence`), Cloud (`perf-results`), or Demo. Override the Cloud URL with `VITE_PERF_RESULTS_URL`. |
+| Dashboard | `apps/web` → Performance | Local (router `GET /api/perf/evidence`), Cloud (`perf-results`), or Demo. Override the Cloud URL with `VITE_PERF_RESULTS_URL`, both when you build the dashboard and when you start the server. |
 
 ## Run it by hand
 

@@ -1,6 +1,8 @@
 # Combined dashboard (CTXbuddy × DevBuddy)
 
-The top bar has three buttons: **Home** (intro page with the loop and measured results), **CTXbuddy** (the CTX//COMPILE dashboard, unchanged) and **DevBuddy**. Links: `#ctxbuddy`, `#devbuddy`.
+The top bar has **Home** (intro page with the loop and measured results), **CTXbuddy** (the CTX//COMPILE dashboard, unchanged), **DevBuddy** and **SafeBuddy**. Links: `#ctxbuddy`, `#devbuddy`, `#safebuddy`.
+
+The SafeBuddy page shows the saved security results of the project that the server was started for: holes with their proof, what a person has to look at, what was not checked, and the fixes that were tried. It reads `GET /api/security`, which answers only to this computer, also when the dashboard is hosted. More: [SAFEBUDDY.md](SAFEBUDDY.md).
 
 The DevBuddy page has two tabs:
 - **Live dashboard**: DevBuddy's own page, unchanged, with only the chat hidden. It includes the telemetry tiles (OS CPU, process CPU, RAM, JVM heap, RPS, p95, errors), the CPU and memory chart, the request flow, response time per level, the all-endpoints sweep, the live math, the PR proof card and the report.

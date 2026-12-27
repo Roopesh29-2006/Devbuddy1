@@ -62,6 +62,10 @@ export interface GitHubCommentOptions {
   repository: string;
   prNumber: number;
   apiBaseUrl?: string;
+  /** What the comment starts with, to find it again. */
+  marker?: string;
+  /** Changes an older comment, but writes no new one. */
+  onlyUpdate?: boolean;
 }
 
 export interface GitHubCommentResult {
@@ -308,8 +312,16 @@ export async function analyzePullRequest(
  */
 export async function postOrUpdateGitHubComment(
   markdown: string,
+  opts: GitHubCommentOptions & { onlyUpdate?: false }
+): Promise<GitHubCommentResult>;
+export async function postOrUpdateGitHubComment(
+  markdown: string,
   opts: GitHubCommentOptions
-): Promise<GitHubCommentResult> {
+): Promise<GitHubCommentResult | null>;
+export async function postOrUpdateGitHubComment(
+  markdown: string,
+  opts: GitHubCommentOptions
+): Promise<GitHubCommentResult | null> {
   const apiBase = (opts.apiBaseUrl ?? "https://api.github.com").replace(
     /\/+$/,
     ""
@@ -334,10 +346,15 @@ export async function postOrUpdateGitHubComment(
     id: number;
     body?: string;
     html_url?: string;
+    user?: { type?: string };
   }>;
 
-  const existing = existingComments.find((c) =>
-    c.body?.includes(PR_COMMENT_MARKER)
+  // On GitHub, the comment is a bot's. Somebody else's with the same marker could be changed back by its writer.
+  const onGitHub = process.env.GITHUB_ACTIONS === "true";
+  const existing = existingComments.find(
+    (c) =>
+      c.body?.startsWith(opts.marker ?? PR_COMMENT_MARKER) &&
+      !(onGitHub && c.user?.type === "User")
   );
 
   if (existing) {
@@ -363,6 +380,7 @@ export async function postOrUpdateGitHubComment(
     };
   }
 
+  if (opts.onlyUpdate) return null;
   const postUrl = `${apiBase}/repos/${opts.repository}/issues/${opts.prNumber}/comments`;
   const postRes = await fetch(postUrl, {
     method: "POST",

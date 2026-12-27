@@ -63,6 +63,9 @@ const KIND: Record<string, string> = {
   list: "File lists",
   table: "Container lists",
   logs: "Logs",
+  connector: "Connector answers",
+  repeat: "Already shown in the chat",
+  file: "Files read again",
 };
 
 const compact = (v: number) => new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 }).format(v);
@@ -179,6 +182,135 @@ function CostByChat({ sessions }: { sessions: Savings["sessions"] }) {
   );
 }
 
+interface Part {
+  id: string;
+  name: string;
+  kind: string;
+  tokens: number;
+  advice: "off" | "off-too" | "keep";
+  why: string;
+}
+/** GET /api/audit; the same data as `ctx-compile audit`. */
+interface Audit {
+  root: string;
+  parts: Part[];
+  newestFirst: number;
+  /** Real tokens for each counted one. */
+  scale: number;
+  total: {
+    requests: number;
+    sent: number;
+    made: { startup: number; loaded: number; results: number; other: number };
+    removed: { startup: number; startupMore: number; rules: number; repeats: number };
+  };
+}
+
+function ShareTable({ rows, all }: { rows: [string, number][]; all: number }) {
+  return (
+    <table className="w-full table-fixed text-sm">
+      <tbody className="text-zinc-300">
+        {rows.map(([name, tokens]) => (
+          <tr key={name} className="border-t border-zinc-800/70 first:border-0">
+            <td className="w-[46%] py-1.5 pr-3">{name}</td>
+            <td className="py-1.5 pr-3">
+              <div className="h-3 min-w-[2px] rounded-r" style={{ width: `${(100 * tokens) / all}%`, background: MAIN }} />
+            </td>
+            <td className="w-16 py-1.5 text-right tabular-nums">{compact(tokens)}</td>
+            <td className="w-16 py-1.5 text-right tabular-nums">{((100 * tokens) / all).toFixed(1)}%</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+/** Where the tokens of the last 30 days went, and what this project could switch off. */
+function AuditPanel({ repoPath }: { repoPath: string }) {
+  const [data, setData] = useState<Audit | null>(null);
+  const [state, setState] = useState<"loading" | "ready" | "error">("loading");
+
+  useEffect(() => {
+    const stop = new AbortController();
+    setState("loading");
+    fetch(`${API_BASE_URL}/api/audit?${new URLSearchParams({ days: "30", ...(repoPath ? { repoPath } : {}) })}`, { cache: "no-store", signal: stop.signal })
+      .then(async (res) => {
+        if (!res.ok) throw new Error(res.statusText);
+        setData((await res.json()) as Audit);
+        setState("ready");
+      })
+      .catch(() => stop.signal.aborted || setState("error"));
+    return () => stop.abort();
+  }, [repoPath]);
+
+  if (state === "loading") {
+    return (
+      <div className={`${card} flex items-center gap-2 text-sm text-zinc-400`}>
+        <Loader2 className="h-4 w-4 animate-spin" /> Reading the chats of the last 30 days. This takes a few seconds.
+      </div>
+    );
+  }
+  if (state === "error" || !data) return <div className={`${card} text-sm text-zinc-400`}>The audit could not be read. Run <code>ctx-compile audit</code> in a terminal to see why.</div>;
+  if (data.total.requests === 0) return null;
+  const { made, removed, sent } = data.total;
+  const off = data.parts.filter((p) => p.advice === "off");
+  const offTokens = off.reduce((t, p) => t + p.tokens, 0) * data.scale;
+  return (
+    <div className="grid gap-3 lg:grid-cols-2">
+      <div className={card}>
+        <h3 className="text-sm font-semibold text-zinc-200">Where {compact(sent)} tokens went, last 30 days</h3>
+        <ShareTable
+          all={sent}
+          rows={[
+            ["Start-up text, sent with every request", made.startup],
+            ["Skills and tools loaded on the way", made.loaded],
+            ["Results of commands and files", made.results],
+            ["Talk, code written, thinking", made.other],
+          ]}
+        />
+        <h3 className="pt-2 text-sm font-semibold text-zinc-200">What CTXbuddy would have taken out</h3>
+        <ShareTable
+          all={sent}
+          rows={[
+            ["Connectors and plugins never used here", removed.startup],
+            ["Claude's own extras never used here", removed.startupMore],
+            ["Noise in command output", removed.rules],
+            ["Text the chat already showed", Math.max(0, removed.repeats)],
+          ]}
+        />
+        <p className="text-xs text-zinc-500">If Claude had made the same steps. The size of each request is exact; how it splits up is estimated.</p>
+      </div>
+      <div className={card}>
+        <h3 className="flex items-center gap-1.5 text-sm font-semibold text-zinc-200">
+          {off.length ? <AlertTriangle className="h-4 w-4 text-amber-400" /> : <CheckCircle2 className="h-4 w-4 text-emerald-400" />}
+          {off.length ? `${compact(offTokens)} unused tokens in every request` : "No unused connectors or plugins"}
+        </h3>
+        {off.length > 0 && (
+          <>
+            <table className="w-full text-sm">
+              <tbody className="text-zinc-300">
+                {off.slice(0, 8).map((p) => (
+                  <tr key={p.id} className="border-t border-zinc-800/70 first:border-0">
+                    <td className="py-1.5 pr-3">
+                      {p.name} <span className="text-zinc-500">{p.kind}</span>
+                    </td>
+                    <td className="py-1.5 pr-3 text-zinc-500">{p.why}</td>
+                    <td className="py-1.5 text-right tabular-nums">{compact(p.tokens * data.scale)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            {off.length > 8 && <p className="text-xs text-zinc-500">and {off.length - 8} smaller ones</p>}
+            <p className="text-sm text-zinc-400">To switch them off in this project only:</p>
+            <code className="block break-words rounded-lg bg-zinc-900/60 p-2 text-xs text-zinc-200">ctx-compile slim "{data.root}" --apply</code>
+            <p className="text-xs text-zinc-500">Take it back with --undo. Keep some on with --keep "Gmail,Vercel".</p>
+          </>
+        )}
+        <p className="text-xs text-zinc-500">The newest chat started with {data.newestFirst.toLocaleString("en-US")} tokens.</p>
+      </div>
+    </div>
+  );
+}
+
 const card = "rounded-2xl border border-zinc-800 bg-sheet p-4 space-y-3";
 
 function SavingsPanel({ repoPath }: { repoPath: string }) {
@@ -259,6 +391,8 @@ function SavingsPanel({ repoPath }: { repoPath: string }) {
           </div>
 
           {data.recent && <RecentTiles recent={data.recent} />}
+
+          <AuditPanel repoPath={repoPath} />
 
           {data.sessions.length > 0 ? (
             <div className={card}>

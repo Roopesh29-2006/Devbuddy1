@@ -80,7 +80,7 @@ export class CodeGraph {
         const baseName = mount.targetName.split(".")[0] ?? mount.targetName;
         let resolvedTarget: string | null = null;
 
-        const boundSpec = bindings[baseName];
+        const boundSpec = mount.spec ?? bindings[baseName];
         if (boundSpec) {
           resolvedTarget = this.resolveImportPath(filePath, boundSpec);
           if (!resolvedTarget && boundSpec.includes(".")) {

@@ -199,6 +199,8 @@ test("setup keeps the project's own settings, is repeatable, and covers every ru
   assert.equal(await read(".claude/agents/ctx-scout.md"), "my own agent");
   for (const { agent } of RUNGS.slice(1)) assert.match(await read(`.claude/agents/${agent}.md`), new RegExp(`name: ${agent}\\n`));
 
+  assert.match(await read(".claude/agents/safebuddy.md"), /^---\nname: safebuddy\ndescription: .*\nmodel: inherit\n---\n[\s\S]*Only CLOSED means fixed/);
+
   // Code is written by the chat's own model.
   assert.match(await read(".claude/agents/ctx-builder.md"), /\nmodel: inherit\n(?!effort)/);
   assert.match(await read(".claude/agents/ctx-builder-high.md"), /\nmodel: inherit\neffort: high\n/);

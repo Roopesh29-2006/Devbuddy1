@@ -1,0 +1,95 @@
+[
+ {
+  "name": "Bash",
+  "input": {
+   "command": "git log --oneline -10 && git status --short && ls packages"
+  }
+ },
+ {
+  "name": "Glob",
+  "input": {
+   "pattern": "packages/mcp-server/src/**/*.ts"
+  }
+ },
+ {
+  "name": "Grep",
+  "input": {
+   "pattern": "runDoctor|formatChecks",
+   "output_mode": "content"
+  }
+ },
+ {
+  "name": "Read",
+  "input": {
+   "file_path": "{project}/packages/mcp-server/src/doctor.ts"
+  }
+ },
+ {
+  "name": "Bash",
+  "input": {
+   "command": "grep -rn \"recordSaving\" packages --include=*.ts"
+  }
+ },
+ {
+  "name": "Read",
+  "input": {
+   "file_path": "{project}/packages/mcp-server/src/store.ts"
+  }
+ },
+ {
+  "name": "Bash",
+  "input": {
+   "command": "cat packages/mcp-server/src/report.ts"
+  }
+ },
+ {
+  "name": "Bash",
+  "input": {
+   "command": "sed -n 1,140p packages/mcp-server/src/claudeCode.test.ts"
+  }
+ },
+ {
+  "name": "Edit",
+  "input": {
+   "file_path": "{project}/packages/mcp-server/src/doctor.ts",
+   "old_string": "\"fail\" stops a feature from working",
+   "new_string": "\"fail\" keeps a feature from working"
+  }
+ },
+ {
+  "name": "Bash",
+  "input": {
+   "command": "git diff"
+  }
+ },
+ {
+  "name": "Bash",
+  "input": {
+   "command": "sed -n 1,40p packages/mcp-server/src/doctor.ts"
+  }
+ },
+ {
+  "name": "Bash",
+  "input": {
+   "command": "node --test packages/contract/dist/*.test.js"
+  }
+ },
+ {
+  "name": "Bash",
+  "input": {
+   "command": "grep -n \"doctor\" README.md docs/*.md"
+  }
+ },
+ {
+  "name": "Bash",
+  "input": {
+   "command": "sed -n 150,230p packages/mcp-server/src/claudeCode.test.ts"
+  }
+ },
+ {
+  "name": "Bash",
+  "input": {
+   "command": "git status && git diff --stat"
+  }
+ }
+]

@@ -54,6 +54,10 @@ export type Totals = {
   shortensAt: number | null
   fiveHour: Limit | null
   week: Limit | null
+  /** Until when Claude keeps this chat in its memory, `null` when that is unknown. */
+  keptUntil: number | null
+  /** Tokens that the next message sends again at the full price once that time is over. */
+  sentAgain: number
   /** When these numbers were read. */
   at: number
 }

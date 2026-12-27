@@ -10,12 +10,19 @@ export interface HookInput {
   tool_name?: string;
   tool_input?: Record<string, unknown>;
   tool_response?: unknown;
+  session_id?: string;
+  /** Only inside a helper agent. */
+  agent_id?: string;
+  /** Why the chat started: startup, resume, clear, compact or fork. */
+  source?: string;
 }
 
 type HookOutput = { hookSpecificOutput: Record<string, unknown> } | null;
 
 const HOOK_PATH = fileURLToPath(new URL("./hook.js", import.meta.url));
 const MAX_HINT_SYMBOLS = 6;
+/** The path in front of a match; the code after it keeps its backslashes. */
+const MATCHED_PATH = /^(?:[A-Za-z]:)?[^:\n]+(?=[:-]\d+[:-])/gm;
 
 /** The user names a tool, or pastes a command: there is nothing left to route. */
 const DIRECT_ORDER = new RegExp(
@@ -83,10 +90,18 @@ export async function handleHook(input: HookInput): Promise<HookOutput> {
       : null;
   }
 
-  const command = input.tool_input?.command;
-  if (typeof command !== "string") return null;
+  if (event === "SessionStart") {
+    if (input.session_id && (input.source === "compact" || input.source === "clear")) {
+      const { forgetChat } = await import("./chatMemory.js");
+      await forgetChat(input.session_id);
+    }
+    return null;
+  }
 
-  if (event === "PreToolUse") {
+  if (event === "PostToolUse") return afterTool(input, cwd);
+
+  const command = input.tool_input?.command;
+  if (event === "PreToolUse" && typeof command === "string") {
     if (input.tool_input?.run_in_background) return null;
     const [{ ownFilters }, { wrapCommand }] = await Promise.all([import("./filters.js"), import("./wrapScript.js")]);
     const wrapped = wrapCommand(command, input.tool_name, await ownFilters(cwd).catch(() => []));
@@ -100,21 +115,42 @@ export async function handleHook(input: HookInput): Promise<HookOutput> {
         }
       : null;
   }
-
-  if (event === "PostToolUse") {
-    const response = input.tool_response as Record<string, unknown> | null;
-    if (!response || typeof response !== "object") return null;
-    if (typeof response.stdout !== "string" || response.persistedOutputPath) return null;
-    const { shrinkOutput } = await import("./shrink.js");
-    const short = await shrinkOutput(command, response.stdout, cwd);
-    return short
-      ? {
-          hookSpecificOutput: {
-            hookEventName: event,
-            updatedToolOutput: { ...response, stdout: short },
-          },
-        }
-      : null;
-  }
   return null;
+}
+
+/** The answer of a tool, in the same shape as Claude Code gave it, with less in it. */
+async function afterTool(input: HookInput, cwd: string): Promise<HookOutput> {
+  const tool = input.tool_name ?? "";
+  const response = input.tool_response as Record<string, unknown> | unknown[] | null;
+  if (!response || typeof response !== "object") return null;
+  const { shrinkFile, shrinkResult } = await import("./shrink.js");
+  const call = { tool, input: input.tool_input ?? {}, cwd, session: input.session_id, agent: input.agent_id };
+  const answer = (updatedToolOutput: unknown, additionalContext?: string): HookOutput => ({
+    hookSpecificOutput: { hookEventName: "PostToolUse", updatedToolOutput, ...(additionalContext ? { additionalContext } : {}) },
+  });
+
+  // A connector: a list of blocks, of which only a single text is touched.
+  if (Array.isArray(response)) {
+    const only = response.length === 1 ? (response[0] as { type?: string; text?: unknown }) : null;
+    if (only?.type !== "text" || typeof only.text !== "string") return null;
+    const text = await shrinkResult(call, only.text);
+    return text === null ? null : answer([{ ...only, text }]);
+  }
+  if (tool === "Read") {
+    const file = response.file as { filePath?: string; content?: unknown; startLine?: number; numLines?: number } | undefined;
+    if (response.type !== "text" || typeof file?.content !== "string" || !file.filePath) return null;
+    const less = await shrinkFile(call, { ...file, filePath: file.filePath, content: file.content, startLine: file.startLine ?? 1, numLines: file.numLines ?? 0 });
+    return less && answer({ ...response, file: less.file }, less.note);
+  }
+  if (tool === "Grep" && typeof response.content === "string") {
+    const text = await shrinkResult(call, response.content.replace(MATCHED_PATH, (path) => path.replace(/\\/g, "/")));
+    return text === null ? null : answer({ ...response, content: text });
+  }
+  if (tool === "Glob" && Array.isArray(response.filenames)) {
+    const text = await shrinkResult(call, response.filenames.join("\n").replace(/\\/g, "/"));
+    return text === null ? null : answer({ ...response, filenames: [text] });
+  }
+  if (typeof response.stdout !== "string" || response.persistedOutputPath) return null;
+  const text = await shrinkResult(call, response.stdout);
+  return text === null ? null : answer({ ...response, stdout: text });
 }

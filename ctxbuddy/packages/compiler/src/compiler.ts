@@ -6,6 +6,7 @@ import { loadCtxIgnore, type CtxIgnoreMatcher } from "./ignore.js";
 import { packContext } from "./packer.js";
 import { rankSymbols } from "./rank.js";
 import { applyEdits, type RenameResult } from "./rename.js";
+import { guardsOf, type FileGuards } from "./guards.js";
 import { listPages, type LoopedCall, type PageInfo } from "./pages.js";
 import { detectLanguage } from "./languages.js";
 import { AstParser, type ParsedFileResult } from "./parser.js";
@@ -52,7 +53,7 @@ const GIT_COCHANGE_TTL_MS = 30_000;
 
 const DISK_CACHE_DIR = ".ctx-compile";
 /** Raise this when the parser's output changes, so old caches are dropped. */
-const DISK_CACHE_VERSION = 3;
+const DISK_CACHE_VERSION = 4;
 
 export interface IncrementalIndexStats {
   parsedFiles: number;
@@ -338,6 +339,20 @@ export class ContextCompiler {
   async listPages(repoRoot: string): Promise<PageInfo[]> {
     await this.indexRepo(repoRoot);
     return listPages(this.graph.nodes.values());
+  }
+
+  /** The pages, each with its code and the names of the checks in front of it (`requireLogin`, `Depends(...)`). */
+  async listGuardedPages(repoRoot: string): Promise<Array<PageInfo & { guards: string[]; code: string }>> {
+    const pages = await this.listPages(repoRoot);
+    const withPages = new Set(pages.map((p) => p.filePath));
+    const files = new Map<string, FileGuards>();
+    for (const file of this.fileMtimes.keys()) {
+      const language = detectLanguage(file);
+      if (!language) continue;
+      const source = await fs.readFile(path.join(path.resolve(repoRoot), file), "utf-8").catch(() => "");
+      if (withPages.has(file) || /\.use\(/.test(source)) files.set(file, await this.parser.guards(source, language));
+    }
+    return pages.map((p) => ({ ...p, guards: guardsOf(p, files), code: this.graph.nodes.get(p.symbolId)?.body ?? "" }));
   }
 
   /**

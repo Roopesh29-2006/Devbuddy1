@@ -4,6 +4,7 @@ import { lerp, n, range } from "./motion";
 import proof from "./proof.json";
 import { createProofPainter } from "./proofPainter";
 import run from "./run.json";
+import { createSafetyPainter } from "./safetyPainter";
 import { createWallPainter, LINES, PIECES, STILL } from "./wallPainter";
 
 /** One thing the product can do: its words, how long it shows, and which part of the drawing plays meanwhile. */
@@ -123,9 +124,8 @@ const DEV: Ability[] = [
   { text: `Tests every fix with ${proof.users} users`, ms: 4200, progress: (t) => lerp(0.4, 0.6, range(t, [0, 1300])) },
   { text: "Catches the fix that loses data", ms: 6000, progress: (t) => lerp(0.62, 0.9, range(t, [0, 3400])) },
 ];
-const paintProof: HalfProps["paint"] = (_, canvas, reduced) => {
-  const c = canvas.getContext("2d")!;
-  const scene = createProofPainter(c, reduced, SLOWER, 0);
+/** A painter that is told the size with every frame. */
+function sized(canvas: HTMLCanvasElement, c: CanvasRenderingContext2D, draw: (p: number, now: number, w: number, h: number) => void): Painter {
   let size = [0, 0];
   return {
     resize: (w, h) => {
@@ -135,17 +135,35 @@ const paintProof: HalfProps["paint"] = (_, canvas, reduced) => {
       canvas.height = Math.round(h * dpr);
       c.setTransform(dpr, 0, 0, dpr, 0, 0);
     },
-    draw: (p, now) => scene.draw(p, now, size[0], size[1]),
+    draw: (p, now) => draw(p, now, size[0], size[1]),
+  };
+}
+const paintProof: HalfProps["paint"] = (_, canvas, reduced) => {
+  const c = canvas.getContext("2d")!;
+  const scene = createProofPainter(c, reduced, SLOWER, 0);
+  return {
+    ...sized(canvas, c, scene.draw),
     begin: (step, now) => {
       if (step === 0) scene.restart(now);
     },
   };
 };
 
+const SAFE: Ability[] = [
+  { text: "Tries every private page as the wrong person", ms: 7000, progress: (t) => lerp(0, 0.34, range(t, [200, 5600])) },
+  { text: "Shows the request that got in, and the answer", ms: 5200, progress: (t) => lerp(0.36, 0.6, range(t, [0, 4600])) },
+  { text: "Repeats the attack on every fix", ms: 9600, progress: (t) => lerp(0.6, 0.999, range(t, [0, 8000])) },
+];
+const paintSafety: HalfProps["paint"] = (_, canvas) => {
+  const c = canvas.getContext("2d")!;
+  const scene = createSafetyPainter(c);
+  return sized(canvas, c, (p, _now, w, h) => scene.draw(p, w, h));
+};
+
 export function Hero({ reduced, onOpen }: { reduced: boolean; onOpen: (p: Product) => void }) {
   return (
     <div className="hero">
-      <h1 className="sr-only">CTXbuddy and DevBuddy</h1>
+      <h1 className="sr-only">CTXbuddy, DevBuddy and SafeBuddy</h1>
       <Half
         className="half-ctx"
         name="CTXbuddy"
@@ -187,6 +205,27 @@ export function Hero({ reduced, onOpen }: { reduced: boolean; onOpen: (p: Produc
         }
       >
         It tests your app on your own computer, shows your AI the slow line, and checks the fix before you merge it.
+      </Half>
+      <Half
+        className="half-safe"
+        name="SafeBuddy"
+        title="Find who can get in, and prove the fix"
+        abilities={SAFE}
+        still={0.5}
+        reduced={reduced}
+        paint={paintSafety}
+        actions={
+          <>
+            <button type="button" className="btn" onClick={() => onOpen("safebuddy")}>
+              Open SafeBuddy
+            </button>
+            <a className="btn-quiet" href="#safebuddy-story">
+              See how it works
+            </a>
+          </>
+        }
+      >
+        It attacks a copy of your app on your own computer, shows your AI the request that got in, and attacks the fix too.
       </Half>
     </div>
   );

@@ -29,11 +29,11 @@ jobs:
           node-version: "22"
           cache: npm
 
-      # The Flask and FastAPI tracing test is skipped without these.
+      # The tests for Flask, FastAPI and Django apps are skipped without these.
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: python -m pip install --quiet flask fastapi uvicorn
+      - run: python -m pip install --quiet flask fastapi uvicorn django
 
       - run: npm ci --no-audit --no-fund
       - run: npm run build

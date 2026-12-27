@@ -1,0 +1,10 @@
+target:
+  appDir: .
+  port: 3000
+start:
+  command: npm start
+ready:
+  healthUrl: /health
+  timeoutSeconds: 60
+test:
+  command: npm test

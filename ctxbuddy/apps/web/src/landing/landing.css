@@ -82,20 +82,23 @@
   padding: clamp(80px, 11vw, 160px) clamp(20px, 4vw, 56px);
 }
 
-/* ---- the first screen: both products, side by side ---- */
+/* ---- the first screen: the three products, side by side ---- */
 .hero {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-rows: auto auto minmax(220px, 1fr);
+  row-gap: clamp(16px, 2.6svh, 32px);
   min-height: max(calc(100svh - var(--bar)), 620px);
 }
 .half {
   display: grid;
-  grid-template-rows: auto auto minmax(220px, 1fr);
-  gap: clamp(20px, 3svh, 36px);
-  padding: clamp(24px, 5svh, 56px) clamp(20px, 4vw, 56px) clamp(20px, 3svh, 36px);
+  grid-row: span 3;
+  grid-template-rows: subgrid;
+  padding: clamp(24px, 4.4svh, 52px) clamp(20px, 2.8vw, 48px) clamp(20px, 3svh, 36px);
 }
 .half-text {
   display: grid;
+  grid-template-rows: auto auto 1fr auto;
   justify-items: start;
   gap: clamp(10px, 1.6svh, 18px);
 }
@@ -106,8 +109,8 @@
 }
 .landing .half h2 {
   max-width: 17ch;
-  font-size: clamp(1.75rem, min(3.4vw, 6.4svh), 4rem);
-  line-height: 1.02;
+  font-size: clamp(1.625rem, min(2.5vw, 5.4svh), 3.25rem);
+  line-height: 1.04;
 }
 .landing .half-about {
   max-width: 48ch;
@@ -115,6 +118,9 @@
 .half .btn-quiet {
   display: inline-flex;
   align-items: center;
+}
+.landing .half .actions > * {
+  padding: 0 17px;
 }
 .half-dev {
   background: #09090b;
@@ -127,10 +133,13 @@
   box-shadow: inset 0 0 0 1.5px #71717a;
   color: #fafafa;
 }
+.half-safe {
+  background: var(--sheet);
+}
 .half-steps {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 16px;
+  gap: 14px;
 }
 .half-steps button {
   position: relative;
@@ -189,14 +198,41 @@
   width: 100%;
   height: 100%;
 }
+/* two side by side, and the third below them in full width */
+@media (min-width: 768px) and (max-width: 1099px) {
+  .hero {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-rows: none;
+    row-gap: 0;
+  }
+  .half {
+    grid-template-rows: auto auto minmax(220px, 1fr);
+    row-gap: 20px;
+  }
+  .half-safe {
+    grid-column: 1 / -1;
+    grid-template-rows: auto 1fr;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 40px;
+  }
+  .half-safe .half-view {
+    grid-area: 1 / 2 / span 2 / auto;
+    min-height: 380px;
+  }
+}
 @media (max-width: 767px) {
   .hero {
     grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: none;
+    row-gap: 0;
   }
   .half {
     grid-template-rows: auto auto minmax(150px, 1fr);
-    gap: 12px;
+    row-gap: 12px;
     padding: 16px 20px;
+  }
+  .half-safe .half-view {
+    min-height: 260px;
   }
   .half-text {
     gap: 6px;
@@ -225,6 +261,90 @@
     padding-top: 9px;
     font-size: 0.8125rem;
     line-height: 1.25;
+  }
+}
+
+/* ---- SafeBuddy ---- */
+.safety {
+  background: var(--sheet);
+  scroll-margin-top: var(--bar);
+}
+.safety-head {
+  display: grid;
+  grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
+  gap: 28px clamp(32px, 6vw, 96px);
+  align-items: end;
+}
+.safety-head .btn {
+  margin-top: 24px;
+}
+.landing .safety table {
+  margin-top: 64px;
+}
+.landing .safety thead th:not(:first-child),
+.landing .safety td {
+  padding-left: 0;
+  text-align: left;
+}
+.landing .safety tbody th,
+.landing .safety tbody td {
+  padding: 18px 24px 18px 0;
+  vertical-align: top;
+}
+.safety tbody th {
+  width: 26%;
+  font-weight: 640;
+}
+.safety td {
+  color: var(--ink-2);
+}
+.safety code {
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.landing .safety .safety-result {
+  width: 30%;
+  padding-right: 0;
+  color: #b01c45;
+}
+.safety dl {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 32px clamp(24px, 4vw, 56px);
+  margin-top: 64px;
+}
+.safety dt {
+  font-weight: 640;
+}
+.safety dd {
+  margin-top: 6px;
+  color: var(--ink-2);
+}
+@media (max-width: 899px) {
+  .safety-head,
+  .safety dl {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .safety thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .safety tr,
+  .landing .safety tbody th,
+  .landing .safety tbody td,
+  .landing .safety .safety-result {
+    display: block;
+    width: auto;
+  }
+  .safety tbody tr {
+    padding: 16px 0;
+  }
+  .landing .safety tbody th,
+  .landing .safety tbody td {
+    padding: 2px 0;
   }
 }
 

@@ -62,10 +62,10 @@ export async function runDoctor(repo: string, options: { home?: string } = {}): 
 
   const local = json(at(".claude", "settings.local.json"));
   const hooks = local?.hooks ?? {};
-  const have = ["UserPromptSubmit", "PreToolUse", "PostToolUse"].filter((e) =>
+  const have = ["UserPromptSubmit", "PreToolUse", "PostToolUse", "SessionStart"].filter((e) =>
     JSON.stringify(hooks[e] ?? "").includes("mcp-server/dist/hook.js")
   );
-  add("Hooks", have.length === 3, have.length === 3 ? "installed" : `${have.length} of 3 installed; outputs are not shortened`, setup, "warn");
+  add("Hooks", have.length === 4, have.length === 4 ? "installed" : `${have.length} of 4 installed; run setup again`, setup, "warn");
   // The first of these files that has a setting decides.
   const settings = [local, json(at(".claude", "settings.json")), json(path.join(options.home ?? os.homedir(), ".claude", "settings.json"))];
   const line = settings.map((s) => s?.statusLine?.command).find(Boolean);
