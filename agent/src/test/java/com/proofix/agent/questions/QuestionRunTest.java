@@ -159,6 +159,17 @@ class QuestionRunTest {
         }
     }
 
+    /** Seen on FlaskBB's login page: 429 for most requests, and still facts and questions. */
+    @Test
+    void aPageThatMostlyRefusedIsNotReliable() {
+        PolyglotRepoService.LevelSummary good = new PolyglotRepoService.LevelSummary(1, 40, 40, 0, 0, 0, 8, 100, 95, 120, 130, 140);
+        assertTrue(FactCollector.mostRefused(List.of(good, new PolyglotRepoService.LevelSummary(10, 80, 39, 0, 41, 0, 16, 620, 610, 900, 950, 990))));
+        PolyglotRepoService.LevelSummary half = new PolyglotRepoService.LevelSummary(10, 80, 40, 0, 40, 0, 16, 620, 610, 900, 950, 990);
+        assertFalse(FactCollector.mostRefused(List.of(good, half)), "half is not most");
+        assertTrue(FactCollector.sheet(1, page("GET", "/a"), new PageLook(200, false, false, 1, 1), List.of(good, half), null, null, false).facts().stream().map(Fact::text).toList()
+                .contains("time with 10 users: usually 610 ms, the slowest 5% 900 ms (from 40 requests)"), "refused ones have no time");
+    }
+
     @Test
     void theFactsOfAPage() {
         InsideLook.Inside one = new InsideLook.Inside(20, 52.0, List.of(new InsideLook.Repeat("cart_lines", "app.py line 37", 50)), 0.0, 12.3, 20, 60.0, 90, 1);
@@ -174,6 +185,15 @@ class QuestionRunTest {
                 "calculating, per request with 10 users: 15 ms (from 3 requests, too few to rely on)", "in the database, with the wait for its turn after each call, per request with 10 users: 300 ms",
                 "waiting for anything else, such as its turn or another service, per request with 10 users: 105 ms", "processes of the app that answered: 2", "answer size: 4100 bytes",
                 "names of values in the address: cart_id", "opened with a login: yes"), s.facts().stream().map(Fact::text).toList());
+        assertEquals(List.of("the page usually takes 95 ms with 1 user, and the slowest 5% take 120 ms or more (from 3 requests, too few to rely on).",
+                "the page usually takes 610 ms with 10 users, and the slowest 5% take 900 ms or more (from 80 requests).", "2 of 80 requests failed with 10 users.",
+                "where the time of one request goes with 1 user: calculating 14%, database 67%, waiting for a connection 0%, other 19% (from 20 requests).",
+                "one request makes 52 database calls.", "one request runs the same query 50 times, in cart_lines (app.py line 37).",
+                "one request waits 200 ms for a free database connection with 10 users.", "one request calculates for 12 ms with 1 user (from 20 requests).",
+                "one request calculates for 15 ms with 10 users (from 3 requests, too few to rely on).",
+                "one request spends 300 ms in the database with 10 users, with the wait for its turn after each call.",
+                "one request waits 105 ms for anything else with 10 users, such as its turn or another service.", "2 processes of the app answered.", "the answer has 4100 bytes.",
+                "the address takes cart_id.", "the page was opened with a login."), s.facts().stream().map(Fact::said).toList());
         assertFalse(s.json().toString().contains("app.py"), "the place in the code stays here");
         assertFalse(s.json().toString().contains("cause"), "shares, never a cause");
         FactSheet half = FactCollector.sheet(1, page("GET", "/a"), new PageLook(200, false, false, 1, 1), List.of(), new InsideLook.Inside(6, null, null, null, 45.0, 6, null, 50, 0), null, false);

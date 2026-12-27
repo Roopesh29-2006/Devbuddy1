@@ -113,7 +113,7 @@ public final class QuestionRun {
         }
         out.put("pages", facts.sheets().stream().map(s -> Map.of("id", s.id(), "page", s.page(), "sentAs", s.name(), "facts", s.facts().stream().map(f -> Map.of("id", f.id(), "kind", f.kind().name(), "text", f.text())).toList())).toList());
         out.put("notLooked", facts.notLooked().stream().map(n -> Map.of("page", n.page(), "why", n.why())).toList());
-        if (facts.sheets().isEmpty()) return without(out, "No page could be opened, so nothing was sent to the AI.", true);
+        if (facts.sheets().isEmpty()) return without(out, "DevBuddy could measure no page, so nothing was sent to the AI. The list says why.", true);
         boolean blind = !namesOnly && facts.sheets().stream().flatMap(s -> s.facts().stream())
                 .noneMatch(f -> f.measured() && (f.kind() == Fact.Kind.DB_CALLS || f.kind() == Fact.Kind.CALCULATING));
         if (blind) {

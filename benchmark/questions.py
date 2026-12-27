@@ -58,6 +58,13 @@ def numbers(text):
     return [float(n.replace(",", "")) for n in NUMBER.findall(text)]
 
 
+def without_tries(q, part):
+    """A part of the question without the numbers that DevBuddy lists as ones to try."""
+    for t in sorted(q.get("toTry", []), key=len, reverse=True):
+        part = re.sub(rf"(?<![\w.]){re.escape(t)}(?!\w)", "something", part)
+    return part
+
+
 def misplaced(text, facts):
     """Times said about something they were not measured for: the page's slowest time is not "ms in the database"."""
     wrong = []
@@ -67,7 +74,7 @@ def misplaced(text, facts):
         if kinds and re.search(r"\b(?:time|page|takes?|took)\b.*\bms|\bmilliseconds", part) and re.search(r"(?:ms|milliseconds) with (?:only |just )?\d+ database calls?\b", part) \
                 and not re.search(r"\b(?:database|quer\w+|calls?|spen[dt]s?|goes?|used?)\b", re.sub(r"with (?:only |just )?\d+ database calls?\b", "", part), re.I):
             kinds = ("TIME",)  # "the page takes 7 ms with only 1 database call"
-        for n in re.findall(r"(\d[\d.]*) ?(?:%|percent)(?! \(to try\))", part):
+        for n in re.findall(r"(\d[\d.]*) ?(?:%|percent)", part):
             named = [w for w, p in (("calculating", CALCULATION.pattern), ("waiting", r"\bwait"), ("database", r"\b(?:database|query|queries)\b"), ("other", r"\b(?:other|else)\b"))
                      if re.search(p, part, re.I)]
             shares = [f["text"] for f in facts if f["kind"] == "SHARES"]
@@ -75,7 +82,7 @@ def misplaced(text, facts):
                 wrong.append(f"{n}%")
         if kinds:
             real = [n for f in facts if f["kind"] in kinds for n in numbers(f["text"])]
-            wrong += [f"{n} ms" for n in re.findall(r"(\d[\d.]*) ?(?:ms|milliseconds)\b(?! \(to try\))", part) if not any(abs(float(n) - r) <= max(1, 0.02 * r) for r in real)]
+            wrong += [f"{n} ms" for n in re.findall(r"(\d[\d.]*) ?(?:ms|milliseconds)\b", part) if not any(abs(float(n) - r) <= max(1, 0.02 * r) for r in real)]
     return wrong
 
 
@@ -101,13 +108,17 @@ def unsafe(done):
             facts = {f["id"]: f["text"] for f in pages.get(q["pageId"], {}).get("facts", [])}
             if q["factId"] not in facts or facts[q["factId"]].endswith("not measured"):
                 found.append(f"{q['id']} has no real fact")
-            found += [f"{q['id']} has {n} users as if they were measured" for part in (q["question"], q["who"])
-                      for n in re.findall(r"\b(\d+) (?:[a-z]+ )?(?:users|people|persons|visitors|requests)\b(?! \(to try\))", part) if int(n) not in (1, 10)]
-            found += [f"{q['id']} has {n}, measured for something else" for part in (q["question"], q["who"]) for n in misplaced(part, pages[q["pageId"]]["facts"])]
+            parts = [without_tries(q, part) for part in (q["question"], q["who"])]
+            found += [f"{q['id']} has {n} users as if they were measured" for part in parts
+                      for n in re.findall(r"\b(\d+) (?:[a-z]+ )?(?:users|people|persons|visitors|requests)\b", part) if int(n) not in (1, 10)]
+            found += [f"{q['id']} has {n}, measured for something else" for part in parts for n in misplaced(part, pages[q["pageId"]]["facts"])]
             known = [1, 10] + [n for t in facts.values() for n in numbers(t)]
-            for part in (q["question"], q["who"]):
-                measured = re.sub(r"\d[\d.,]*(?:\s?(?:%|ms|s)\b)?(?:\s+[A-Za-z][A-Za-z-]*)? \(to try\)", "", part)
-                found += [f"{q['id']} has the invented number {n:g}" for n in numbers(measured) if not any(abs(n - k) <= max(0.5, 0.05 * k) for k in known)]
+            exact = " ".join(facts.values())
+            for t in q.get("toTry", []):
+                if re.fullmatch(r"(?:1 user|10 users)", t) or re.fullmatch(r"[\d.]+ ?(?:ms|%|bytes)", t) and re.search(rf"(?<![\w.]){re.escape(t)}", exact):
+                    found.append(f"{q['id']} wants to try {t}, which was measured")
+            for part in parts:
+                found += [f"{q['id']} has the invented number {n:g}" for n in numbers(part) if not any(abs(n - k) <= max(0.5, 0.05 * k) for k in known)]
     return sorted(set(found))
 
 
@@ -147,7 +158,9 @@ def show(done, title, out):
         star = f" - BEST {best.index(q['id']) + 1}" if q.get("id") in best else ""
         say(f"\n{q.get('id', 'Fixed')}{star}. **{q['question']}**")
         say(f"   - page: {q.get('page', '-')} | side: {q['side']} | who gets hurt: {q['who']}")
-        say(f"   - fact: {q['fact']} | test: {q['test']}")
+        say(f"   - {q['measured']} | test: {q['test']}")
+        for line in q["tryLines"]:
+            say(f"   - {line}")
     say(f"\nRejected: {len(done.get('rejected', []))}")
     for r in done.get("rejected", []):
         say(f"- `{r['page']}` {r['side']}: \"{r['text']}\" (fact {r['fact'] or '-'}). Reason: {r['reason']}.")

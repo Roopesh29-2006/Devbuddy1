@@ -25,6 +25,7 @@ class QuestionCheckTest {
                 new Fact(id + ".F6", Fact.Kind.CALCULATING, "calculating, per request with 1 user", Map.of("ms", 75, "requests", 20), null),
                 new Fact(id + ".F7", Fact.Kind.SHARES, "where the time goes with 1 user", Map.of("calculatingPercent", 90, "databasePercent", 8, "waitingPercent", "not measured",
                         "otherPercent", 2, "requests", 20), null),
+                new Fact(id + ".F8", Fact.Kind.SIZE, "answer size", Map.of("bytes", 102330L), null),
                 new Fact(id + ".F4", Fact.Kind.WAITING, "waiting for a free database connection", Map.of(), null)));
     }
 
@@ -46,10 +47,13 @@ class QuestionCheckTest {
     }
 
     @Test
-    void aGoodQuestionIsTakenAndItsNumberToTryIsMarked() {
+    void aGoodQuestionIsTakenAndItsNumberToTryIsOnItsOwn() {
         Question q = judge(q()).question();
         assertNotNull(q);
-        assertEquals("What happens to the 52 database calls when a cart has 500 (to try) lines?", q.text());
+        assertEquals("What happens to the 52 database calls when a cart has 500 lines?", q.text());
+        assertEquals(List.of("500 lines"), q.json().get("toTry"));
+        assertEquals(List.of("To try, no test yet: 500 lines"), q.json().get("tryLines"));
+        assertEquals("We measured: one request makes 52 database calls.", q.json().get("measured"));
         assertEquals("P1.F3", q.fact().id());
         assertEquals("no test yet", q.move().text);
         assertEquals(Question.Move.MORE_USERS, judge(q("move", "More users")).question().move());
@@ -78,22 +82,44 @@ class QuestionCheckTest {
     /** A count is measured, also when the AI says "50 times" or lists it as a number to try; a comparison is not a count. */
     @Test
     void aMeasuredCountIsNotOneToTry() {
-        assertEquals("What if the same call comes 52 times?", judge(q("question", "What if the same call comes 52 times?", "try", List.of(52))).question().text());
-        assertEquals("What if more than 10 users come?", judge(q("question", "What if more than 10 users come?", "try", List.of(10))).question().text());
-        assertEquals("What if 80 (to try) users come?", judge(q("question", "What if 80 users come?", "try", List.of(80))).question().text(), "80 requests were counted, not 80 users");
+        assertEquals(List.of(), tries("What if the same call comes 52 times?", 52));
+        assertEquals(List.of(), tries("What if there are more than 52 calls per request?", 52));
+        assertEquals(List.of(), tries("What if the calls stay at 52 per request?", 52));
+        assertEquals(List.of(), tries("What if the answer of 102330 bytes grows?", 102330));
+        assertEquals(List.of(), tries("What if calculating stays at 90% of the time?", 90));
+        assertEquals(List.of(), tries("What if more than 10 users come?", 10));
+        assertEquals(List.of("80 users"), tries("What if 80 users come?", 80), "80 requests were counted, not 80 users");
         assertTrue(no("question", "Why is it 52 times slower?", "try", List.of()).contains("52 times"));
         assertTrue(no("question", "Why is it 52 times as long?", "try", List.of()).contains("52 times"));
         assertTrue(no("question", "Why does it repeat 51 times?", "try", List.of()).contains("51 times"));
     }
 
+    private static Object tries(String question, Object... numbers) {
+        Question q = judge(q("question", question, "fact", "P1.F1", "try", List.of(numbers))).question();
+        assertNotNull(q, question);
+        assertEquals(question, q.text(), "the question stays as it is");
+        return q.json().get("toTry");
+    }
+
+    /** "We will try" is only said about what the question's own test can do. */
+    @Test
+    void theLineOfWhatWillBeTried() {
+        assertEquals(List.of("We will try: 50 users"), judge(q("question", "What if 50 users come?", "move", "more users", "try", List.of(50))).question().json().get("tryLines"));
+        assertEquals(List.of("We will try: 50 users", "To try, no test yet: 100 cart lines"),
+                judge(q("question", "What if 50 users open 100 cart lines?", "move", "more users", "try", List.of(50, 100))).question().json().get("tryLines"));
+        assertEquals(List.of("We will try: 2 database connections"),
+                judge(q("question", "What if only 2 database connections are left?", "move", "fewer connections", "try", List.of(2))).question().json().get("tryLines"));
+        assertEquals(List.of("To try, no test yet: 50 users"), judge(q("question", "What if 50 users come?", "try", List.of(50))).question().json().get("tryLines"));
+        assertEquals(List.of("500"), tries("What if there are 500 in the cart?", 500));
+    }
+
     /** Seen with the real AI: 52 calls were measured, and "52 users" looked measured too. */
     @Test
     void aCountOfCallsIsNoNumberOfUsers() {
-        assertEquals("What if 10 users grow to 52 (to try) users?", judge(q("question", "What if 10 users grow to 52 users?", "try", List.of(52))).question().text());
+        assertEquals(List.of("52 users"), tries("What if 10 users grow to 52 users?", 52));
         assertEquals("its number 52 was not measured and is not marked as one to try", no("question", "What if 52 users come?", "try", List.of()));
         assertEquals("its number 52 was not measured and is not marked as one to try", no("question", "What if 52 more people come?", "try", List.of()));
-        assertEquals("What if 610 ms grow to 900 ms and then to 4000 ms (to try)?",
-                judge(q("question", "What if 610 ms grow to 900 ms and then to 4000 ms?", "try", List.of(610, 900, 4000))).question().text());
+        assertEquals(List.of("4000 ms"), tries("What if 610 ms grow to 900 ms and then to 4000 ms?", 610, 900, 4000));
     }
 
     /** Seen with the real AI: "1534 ms is spent in the database" was the slowest time of the page. */
@@ -107,7 +133,7 @@ class QuestionCheckTest {
                 "What if people wait 900 ms?", "What if the database is asked more, because the page already takes 610 ms?")) {
             assertNotNull(judge(q("question", good, "try", List.of())).question(), good);
         }
-        assertEquals("What if the database needs 3000 ms (to try)?", judge(q("question", "What if the database needs 3000 ms?", "try", List.of(3000))).question().text());
+        assertEquals(List.of("3000 ms"), tries("What if the database needs 3000 ms?", 3000));
         assertEquals(other, QuestionCheck.reason("It spends 900 ms in the database.", "P1.F5", sheet("P1")));
     }
 

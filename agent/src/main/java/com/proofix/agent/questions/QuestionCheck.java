@@ -23,13 +23,12 @@ final class QuestionCheck {
 
     static final List<String> SIDES = List.of("input", "database", "other services", "other users", "order of steps");
     static final int LONGEST = 400;
-    static final String TO_TRY = " (to try)";
 
     /** Exactly one of the two is set. */
     record Judged(Question question, Question.Rejected rejected) {}
 
-    /** What {@code text} may be shown as, or why it may not. */
-    private record Text(String text, String why) {}
+    /** The numbers of a text that nobody measured and that the AI wants to try, or why the text may not be shown. */
+    private record Text(List<Question.Try> toTry, String why) {}
 
     private static final Pattern RESULT = Pattern.compile("(?i)\\b(?:broke|broken|breaks|crash(?:es|ed)?|held|holds|collapsed|safe|safely|secure)\\b");
     private static final Pattern RESULT_ASKED = Pattern.compile("(?i)\\b(?:broke|crashed|held|collapsed)\\b");
@@ -49,7 +48,10 @@ final class QuestionCheck {
     private static final Pattern NOT_PAGE_TIME = Pattern.compile("(?i)\\b(?:database|quer(?:y|ies)|calls?|calculat\\w*|comput\\w*|processor|wait\\w*|spen[dt]s?|goes?|used?)\\b");
     /** After "50 times": a comparison, which needs two times of the page. */
     private static final Pattern COMPARED = Pattern.compile("(?i)^\\s+(?:as|the|more|less|\\w+er)\\b");
-    private static final Pattern PEOPLE = Pattern.compile("(?i)^\\s+(?:[a-z]+\\s+)?(?:users?|people|persons?|visitors?|requests?|tabs?|clicks?)\\b");
+    private static final Pattern PEOPLE = Pattern.compile("(?i)^\\s+(?:(?!per\\b)[a-z]+\\s+)?(?:users?|people|persons?|visitors?|requests?|tabs?|clicks?)\\b");
+    private static final Pattern CONNECTIONS = Pattern.compile("(?i)^\\s+(?:[a-z]+\\s+){0,2}connections?\\b");
+    /** What a number to try counts: "100 cart lines", "500 items". */
+    private static final Pattern THINGS = Pattern.compile("(?i)^\\s+(?:(?!(?:in|on|at|of|to|for|from|with|per|and|or|is|are|the|a|an|as|by|then|than)\\b)[a-z]+\\s+){0,2}?[a-z]{2,}s\\b(?<!\\b(?:is|as|has|was))");
 
     static Judged question(JsonNode q, String id, FactSheet page, boolean namesOnly) {
         String side = q.path("side").asText("").strip().toLowerCase(Locale.ROOT);
@@ -75,7 +77,8 @@ final class QuestionCheck {
         if (why == null) why = claims(asked, fact);
         if (why == null && RESULT.matcher(who).find()) why = "it says that something broke, held or is safe, and nothing was tested";
         if (why != null) return new Judged(null, new Question.Rejected(page.page(), side, asked, factId, why));
-        return new Judged(new Question(id, page, side, text.text(), hurt.text(), fact, Question.Move.of(q.path("move").asText(""))), null);
+        List<Question.Try> tries = java.util.stream.Stream.concat(text.toTry().stream(), hurt.toTry().stream()).distinct().toList();
+        return new Judged(new Question(id, page, side, asked, who, fact, Question.Move.of(q.path("move").asText("")), tries), null);
     }
 
     /** Null when {@code why} may be shown as the reason for {@code factId}, else what is wrong with it. */
@@ -101,13 +104,12 @@ final class QuestionCheck {
         return id.length() > 20 ? id.substring(0, 20) + "..." : id;
     }
 
-    /** Numbers to try get their mark; any other number must be one of the page's facts. */
+    /** Every number is one of the page's facts, or one to try that is listed on its own; a measured one is never listed. */
     private static Text numbers(String text, Ledger ledger, Set<Double> toTry) {
         Matcher w = WORDS.matcher(text);
         if (w.find()) return new Text(null, "it writes a number as a word (" + w.group() + "), so code can't check it");
         List<String> unknown = new ArrayList<>();
-        StringBuilder out = new StringBuilder();
-        int at = 0;
+        List<Question.Try> tries = new ArrayList<>();
         for (NumberCheck.Found f : NumberCheck.find(text)) {
             if (counted(f, text, ledger)) continue;
             boolean marked = toTry.contains(f.written().value());
@@ -115,11 +117,29 @@ final class QuestionCheck {
                 if (people(f, text) || !NumberCheck.backed(f.written(), ledger)) unknown.add(f.written().text());
                 continue;
             }
-            out.append(text, at, f.end()).append(TO_TRY);
-            at = f.end();
+            if (!measured(f, text, ledger)) tries.add(toTry(f, text));
         }
         if (!unknown.isEmpty()) return new Text(null, "its number " + String.join(", ", unknown) + " was not measured and is not marked as one to try");
-        return new Text(out.append(text.substring(at)).toString(), null);
+        return new Text(tries, null);
+    }
+
+    private static Question.Try toTry(NumberCheck.Found f, String text) {
+        String rest = text.substring(f.end());
+        for (Pattern p : List.of(PEOPLE, CONNECTIONS, THINGS)) {
+            Matcher m = p.matcher(rest);
+            if (f.written().unit() != NumberCheck.Unit.NONE || !m.find()) continue;
+            return new Question.Try(f.written().text() + m.group(), p == PEOPLE ? Question.Move.MORE_USERS : p == CONNECTIONS ? Question.Move.FEWER_CONNECTIONS : Question.Move.NONE);
+        }
+        return new Question.Try(f.written().text(), Question.Move.NONE);
+    }
+
+    /** Measured, although the AI lists it as one to try. A number without a unit must be exactly the one of the same thing. */
+    private static boolean measured(NumberCheck.Found f, String text, Ledger ledger) {
+        if (people(f, text)) return false; // counted() knows how many were there
+        NumberCheck.Unit unit = f.written().unit();
+        if (unit != NumberCheck.Unit.NONE) return unit != NumberCheck.Unit.RATIO && NumberCheck.backed(f.written(), ledger);
+        String next = text.substring(f.end()).strip().toLowerCase(Locale.ROOT);
+        return ledger.values().stream().anyMatch(v -> v.value() == f.written().value() && (v.key().equals("bytes") || v.key().equals("processes")) && next.startsWith(v.key().substring(0, 4)));
     }
 
     /**

@@ -82,6 +82,34 @@ public record Fact(String id, Kind kind, String what, Map<String, Object> values
         return what + ": " + value;
     }
 
+    /** The end of "We measured: ...", in simple words, written by code. */
+    String said() {
+        if (!measured()) return "nothing about this.";
+        int at = what.lastIndexOf(" with ");
+        String with = at >= 0 && what.substring(at).matches(" with \\d+ users?") ? what.substring(at) : "";
+        return switch (kind) {
+            case TIME -> "the page usually takes " + v("ms") + " ms" + with + ", and the slowest 5% take " + v("slowestMs") + " ms or more" + from();
+            case SHARES -> "where the time of one request goes" + with + ": " + text().substring(what.length() + 2);
+            case ERRORS -> v("failed") + " of " + v("requests") + " requests failed" + with;
+            case DB_CALLS -> "one request makes " + times("count", "database call");
+            case REPEATED -> !values.containsKey("function") ? "no query is repeated again and again in one request"
+                    : "one request runs the same query " + times("count", "time") + ", in " + v("function") + (here == null ? "" : " (" + here + ")");
+            case WAITING -> "one request waits " + v("ms") + " ms for a free database connection" + with;
+            case CALCULATING -> "one request calculates for " + v("ms") + " ms" + with + from();
+            case DB_TIME -> "one request spends " + v("ms") + " ms in the database" + with + ", with the wait for its turn after each call";
+            case OTHER_TIME -> "one request waits " + v("ms") + " ms for anything else" + with + ", such as its turn or another service";
+            case PROCESSES -> times("processes", "process") + " of the app answered";
+            case SIZE -> "the answer has " + v("bytes") + " bytes";
+            case NAMES -> v("names") instanceof List<?> l && !l.isEmpty() ? "the address takes " + text().substring(what.length() + 2) : "the address takes no values";
+            case LOGIN -> "the page was opened " + (Boolean.TRUE.equals(v("value")) ? "with" : "without") + " a login";
+        } + ".";
+    }
+
+    private String times(String key, String thing) {
+        boolean one = v(key) instanceof Number n && n.doubleValue() == 1;
+        return v(key) + " " + thing + (one ? "" : thing.endsWith("s") ? "es" : "s");
+    }
+
     private String from() {
         if (!(v("requests") instanceof Number n)) return "";
         long k = n.longValue();

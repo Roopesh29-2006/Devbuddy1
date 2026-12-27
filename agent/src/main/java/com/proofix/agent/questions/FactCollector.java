@@ -47,6 +47,8 @@ public final class FactCollector {
         }
     }
 
+    static final String NOT_RELIABLE = "not reliable: the app refused most requests (\"too many requests\"), so there are no questions about this page";
+
     private record Open(PolyglotEndpoint page, String address, PageLook look) {}
 
     private final PolyglotRepoService service;
@@ -113,12 +115,21 @@ public final class FactCollector {
                 PolyglotRepoService.QuickCheckResult r = service.runQuickCheck(
                         new PolyglotRepoService.QuickCheckRequest(baseUrl, "GET", o.address(), null, USERS, SECONDS, login), p -> { }, run);
                 if (stopped.getAsBoolean()) throw new StoppedException();
+                if (mostRefused(r.levels())) {
+                    not.add(new NotLooked(name(o.page()), NOT_RELIABLE));
+                    continue;
+                }
                 sheets.add(sheet(n, o.page(), o.look(), r.levels(), inside == null ? null : inside.inside(USERS.get(0)), inside == null ? null : inside.inside(USERS.get(1)), login != null));
             }
             return new Facts(List.copyOf(sheets), List.copyOf(not), sheets.size() + tooLate);
         } finally {
             budget.finish();
         }
+    }
+
+    /** With 1 user or with 10: what is left says nothing about the page, only about the app's limit. */
+    static boolean mostRefused(List<PolyglotRepoService.LevelSummary> levels) {
+        return levels.stream().anyMatch(l -> l.rateLimited() * 2 > l.requests());
     }
 
     static String name(PolyglotEndpoint p) {
@@ -166,7 +177,7 @@ public final class FactCollector {
         for (int users : USERS) {
             PolyglotRepoService.LevelSummary l = levels.stream().filter(x -> x.users() == users).findFirst().orElse(null);
             boolean timed = l != null && l.requests() > l.rateLimited();
-            add(f, id, Fact.Kind.TIME, "time" + with(users), timed ? values("ms", round(l.p50Ms()), "slowestMs", round(l.p95Ms()), "requests", l.requests()) : Map.of(), null);
+            add(f, id, Fact.Kind.TIME, "time" + with(users), timed ? values("ms", round(l.p50Ms()), "slowestMs", round(l.p95Ms()), "requests", l.requests() - l.rateLimited()) : Map.of(), null);
             if (l != null && l.errors() > 0) add(f, id, Fact.Kind.ERRORS, "failed requests" + with(users), values("failed", l.errors(), "requests", l.requests()), null);
         }
         add(f, id, Fact.Kind.SHARES, "where the time goes" + with(USERS.get(0)), shares(one), null);
@@ -203,7 +214,7 @@ public final class FactCollector {
         if (i == null || i.serverMs() <= 0 || i.cpuMs() == null && i.dbMs() == null && i.waitMs() == null) return Map.of();
         Long database = percent(i.dbMs(), i.serverMs(), 100);
         Long waiting = percent(i.waitMs(), i.serverMs(), 100 - or0(database));
-        // Windows counts processor time in coarse steps, so its average can be a little more than what is left
+        // processor time and passed time come from two clocks, so it can be a little more than what is left
         Long calculating = percent(i.cpuMs(), i.serverMs(), 100 - or0(database) - or0(waiting));
         Long other = calculating == null || database == null ? null : (Long) (100 - calculating - database - or0(waiting));
         return values("calculating" + Fact.PERCENT, said(calculating), "database" + Fact.PERCENT, said(database), "waiting" + Fact.PERCENT, said(waiting), "other" + Fact.PERCENT, said(other), "requests", i.cpuMs() == null ? i.traced() : i.timed());

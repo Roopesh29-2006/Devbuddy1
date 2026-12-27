@@ -17,7 +17,10 @@ final class FixedQuestions {
         m.put("question", question);
         m.put("who", who);
         m.put("fact", NOTE);
+        m.put("measured", NOTE + " Nothing was measured for it.");
         m.put("test", move.text);
+        m.put("toTry", List.of());
+        m.put("tryLines", List.of());
         return m;
     }
 
