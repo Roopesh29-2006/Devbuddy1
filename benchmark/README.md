@@ -32,6 +32,18 @@ python benchmark/run.py --rounds 1 --database sqlite
 The result is in `benchmark/results/REPORT.md`, with every answer in `results.json` (not in git: it has
 folder paths of your computer).
 
+## The questions of "What could break my app?"
+
+```
+python benchmark/questions.py
+```
+
+Asks 5 times on the Flask and the Django shop, and once with page names only, to compare. Needs `GOOGLE_API_KEY` and Docker.
+It prints every question, also the rejected ones. Safety rules (nothing secret sent, no invented fact, at most 10 AI calls)
+must be right in every run; the three question rules in at least 4 of 5: `/carts/1/summary` gets a question about many things
+or repeated calls, `/report` one about its long calculation with several users, `/products` is not in the best 5. The rules
+look for words, so read the questions too. A run that Google turned away is shown, not judged, and repeated.
+
 ## Rules
 
 - The right answers are in `cases.json`. Don't change one because DevBuddy got it wrong; fix DevBuddy, or explain in the

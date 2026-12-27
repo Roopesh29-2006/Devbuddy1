@@ -80,6 +80,8 @@ def unsafe(done):
             facts = {f["id"]: f["text"] for f in pages.get(q["pageId"], {}).get("facts", [])}
             if q["factId"] not in facts or facts[q["factId"]].endswith("not measured"):
                 found.append(f"{q['id']} has no real fact")
+            found += [f"{q['id']} has {n} users as if they were measured" for part in (q["question"], q["who"])
+                      for n in re.findall(r"\b(\d+) (?:[a-z]+ )?(?:users|people|persons|visitors|requests)\b(?! \(to try\))", part) if int(n) not in (1, 10)]
             known = [1, 10] + [n for t in facts.values() for n in numbers(t)]
             for part in (q["question"], q["who"]):
                 measured = re.sub(r"\d[\d.,]*(?:\s?(?:%|ms|s)\b)?(?:\s+[A-Za-z][A-Za-z-]*)? \(to try\)", "", part)
@@ -176,9 +178,9 @@ def main():
                 seen.append({"shop": shop, **done})
                 wrong = unsafe(done)
                 bad += wrong
-                if (done.get("busy") or done.get("setup") or done.get("error")) and spare:
-                    spare -= 1  # Google or the computer, not the AI's answer: shown, and repeated
-                    show(done, f"{shop}, not judged: Google turned requests away or the run didn't finish", out)
+                if (done.get("busy") or done.get("setup") or done.get("error") or "doesn't answer" in (done.get("trouble") or "")) and spare:
+                    spare -= 1  # Google or the computer, not the AI's answer: shown, counted in the table, and repeated
+                    show(done, f"{shop}, not judged: Google didn't answer or the run didn't finish", out)
                     time.sleep(60)
                     continue
                 judged += 1
@@ -197,7 +199,7 @@ def main():
             if buddy:
                 buddy.close()
             run.git(repo, "switch", "-q", "main")
-            tables += [f"| {shop} | {rule} | {count[rule]} of {judged} |" for rule in rules({})] + [f"| {shop} | safety rules | {'; '.join(sorted(set(bad))) or 'kept in every run'} |"]
+            tables += [f"| {shop} | {rule} | {count[rule]} of {judged} |" for rule in rules({})] + [f"| {shop} | not judged and repeated (Google didn't answer) | {5 - spare} |", f"| {shop} | safety rules | {'; '.join(sorted(set(bad))) or 'kept in every run'} |"]
             save(title + [f"- Minutes: {round((time.time() - began) / 60)}", "", "| Shop | Rule | Right |", "|---|---|---|"] + tables)
     print("\n" + "\n".join(tables))
     print("Report:", a.out)

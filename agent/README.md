@@ -405,6 +405,37 @@ level's final numbers are exact and computed as before (`LoadProgressTest` in th
   "not on the map".
 - The page shows a resumed chat's earlier reports as they were printed then.
 
+## "What could break my app?" (Flask and Django, no button yet)
+
+An AI agent reads what DevBuddy measured on every page and asks questions about the suspicious ones. It asks; it tests
+nothing, and it never says that something broke, held or is safe.
+
+1. **Approval.** Which pages are opened, how often, what is sent to Google, and "Is this a test database, not real customers'
+   data?". A no stops it: nothing is opened, nothing is sent.
+2. **Facts, by code, no AI.** Which page is slow is not known before opening them. So each page is opened once to warm up and
+   once more for a look; neither is counted. That look only decides the order: the slowest pages are measured first, so the
+   time limit cuts off the fast ones. Then 1 user and 10 users open it for 5 s each. Every time says how many requests it
+   comes from; fewer than 5 is called "too few to rely on". "Not measured" is never written as 0.
+3. **The AI** picks at most 5 pages (1 call), asks at most 3 questions about each (1 call per page) and marks the best 5
+   (1 call). At most 10 calls, 15 minutes in all. Google's own library would repeat a failed call without telling; that is
+   switched off here, so 10 means 10.
+4. **Code checks every question.** Its fact must exist, belong to the page and be measured. Every number must be a fact of
+   the page or marked "(to try)". Rejected questions are kept, with the reason.
+
+- **Only an app that DevBuddy started**, because only then it can look inside. Pages behind a login are opened with the test
+  account that is already logged in; without one they are listed as "not looked at, needs login". Pages whose names say that
+  they change something are never opened (the same list as Quick Check).
+- **What is sent** (`FactSheet.json`): page names, function names, names of values in the address, and numbers. Never code,
+  SQL, values, cookies, passwords, host names, files or lines. A name that isn't a plain name is sent as "page 3". Before each
+  call the text is searched for secrets once more; if one is found, nothing is sent.
+- **"Too many requests" from Google**: DevBuddy waits 60 s and says so. It is not counted as a bad answer.
+- **No key, no internet:** it says so and shows 3 fixed questions (a crowd, half the connections, a slow database).
+- Each run is saved in DevBuddy's data folder under `questions`, with the model's name, the instruction and every text sent.
+- **Calculating time** is the processor time of the request's own thread. Windows counts it in steps of about 16 ms, so only
+  the average of several requests says something. It is not measured for async apps.
+
+`POST /repo/questions` starts it; `benchmark/questions.py` judges it.
+
 ## The response-time target (our code decides "can handle")
 
 Every step-up level is judged against the target **by our code**, never by the model:
