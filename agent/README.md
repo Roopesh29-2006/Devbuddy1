@@ -415,12 +415,15 @@ nothing, and it never says that something broke, held or is safe.
 2. **Facts, by code, no AI.** Which page is slow is not known before opening them. So each page is opened once to warm up and
    once more for a look; neither is counted. That look only decides the order: the slowest pages are measured first, so the
    time limit cuts off the fast ones. Then 1 user and 10 users open it for 5 s each. Every time says how many requests it
-   comes from; fewer than 5 is called "too few to rely on". "Not measured" is never written as 0.
+   comes from; fewer than 5 is called "too few to rely on". "Not measured" is never written as 0. "Where the time goes with
+   1 user" gives the measured shares for every page: calculating, database, waiting for a connection, other. It is a
+   measurement, not a cause. The shares can overlap (reading the database's answer is both database and calculating), so
+   together they can be more than 100%.
 3. **The AI** picks at most 5 pages (1 call), asks at most 3 questions about each (1 call per page) and marks the best 5
    (1 call). At most 10 calls, 15 minutes in all. Google's own library would repeat a failed call without telling; that is
    switched off here, so 10 means 10.
 4. **Code checks every question.** Its fact must exist, belong to the page and be measured. Every number must be a fact of
-   the page or marked "(to try)". Rejected questions are kept, with the reason.
+   the page or marked "(to try)", and a time or a share must be said about what it was measured for. Rejected questions are kept, with the reason.
 
 - **Only an app that DevBuddy started**, because only then it can look inside. Pages behind a login are opened with the test
   account that is already logged in; without one they are listed as "not looked at, needs login". Pages whose names say that
@@ -429,7 +432,10 @@ nothing, and it never says that something broke, held or is safe.
   SQL, values, cookies, passwords, host names, files or lines. A name that isn't a plain name is sent as "page 3". Before each
   call the text is searched for secrets once more; if one is found, nothing is sent.
 - **"Too many requests" from Google**: DevBuddy waits 60 s and says so. It is not counted as a bad answer.
-- **No key, no internet:** it says so and shows 3 fixed questions (a crowd, half the connections, a slow database).
+- **Never an empty result.** No key, no internet, no page, or no question that passes the checks: it says why and shows 3
+  fixed questions (a crowd, half the connections, a slow database), marked as fixed. Only your own no or Stop shows nothing.
+- **No look inside the app** (for example when the tracing packages are missing): the approval says so first, and that the
+  questions will be weak.
 - Each run is saved in DevBuddy's data folder under `questions`, with the model's name, the instruction and every text sent.
 - **Calculating time** is the processor time of the request's own thread. Windows counts it in steps of about 16 ms, so only
   the average of several requests says something. It is not measured for async apps.
@@ -817,6 +823,8 @@ and `chat --check` runs the same check before its call.
 
 ## Known issues
 
+- `RateLimitTest.aStepUpIntoTheLimiterHasNoBreakingPointAndNoErrors` (runner) can fail when the test machine is busy: it
+  failed once in a full test run on 27 Dec 2026 (18 ms went to 150 ms, read as a breaking point) and passed 6 of 6 alone.
 - `StepUpRateLimitEndToEndTest` is flaky: it failed twice in full test runs during 2B-2b-2 (a
   breaking point from timing noise under load) and passes when run alone. On 28 Nov (2B-3) it also
   failed three times in a row when run alone, on the code before and after this build, then passed.
