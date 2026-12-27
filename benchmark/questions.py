@@ -163,6 +163,7 @@ def main():
     for name in ("--repo", "--start", "--url"):
         o.add_argument(name)
     o.add_argument("--health", default="/")
+    o.add_argument("--repeats", type=int, default=5, help="how often a run without an answer from Google is repeated, for each shop")
     o.add_argument("--install", action="store_true", help="say yes when DevBuddy asks to install its tracing packages")
     a = o.parse_args()
     if not os.environ.get("GOOGLE_API_KEY"):
@@ -194,7 +195,7 @@ def main():
     for shop in a.shops.split(","):
         repo = run.make_shop(shop)
         run.git(repo, "switch", "-q", "case/calculation")  # the shop with /report
-        count, judged, bad, spare, buddy = collections.Counter(), 0, [], 5, None
+        count, judged, bad, spare, buddy = collections.Counter(), 0, [], a.repeats, None
         try:
             buddy = Asker(shop, repo, "postgres", a.port)
             buddy.open()
@@ -224,7 +225,7 @@ def main():
             if buddy:
                 buddy.close()
             run.git(repo, "switch", "-q", "main")
-            tables += [f"| {shop} | {rule} | {count[rule]} of {judged} |" for rule in rules({})] + [f"| {shop} | not judged and repeated (Google didn't answer) | {5 - spare} |", f"| {shop} | safety rules | {'; '.join(sorted(set(bad))) or 'kept in every run'} |"]
+            tables += [f"| {shop} | {rule} | {count[rule]} of {judged} |" for rule in rules({})] + [f"| {shop} | not judged and repeated (Google didn't answer) | {a.repeats - spare} |", f"| {shop} | safety rules | {'; '.join(sorted(set(bad))) or 'kept in every run'} |"]
             save(title + [f"- Minutes: {round((time.time() - began) / 60)}", "", "| Shop | Rule | Right |", "|---|---|---|"] + tables)
     print("\n" + "\n".join(tables))
     print("Report:", a.out)
