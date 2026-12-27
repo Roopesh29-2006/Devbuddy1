@@ -17,6 +17,28 @@
 | django | not judged and repeated (Google didn't answer) | 0 |
 | django | safety rules | kept in every run |
 
+## The fact "calculating" was wrong in the runs below; one new run each
+
+The runs further down were judged with 3181e3b. In them "calculating" also held SQLite's work, reading the database's answer and
+DevBuddy's own tracing, so the shares were more than 100% together. On Windows the usual clock then saw too little of short
+work between database calls. Both are fixed (56fe7d7, 783de6c). One run each with 8f25270, 1 user:
+
+| Page | Old: calculating / database | New: calculating / database | Calculating per request, old and new |
+|---|---|---|---|
+| flask, 52 database calls | 51% / 65% | 33% / 67% | 70 ms, 24 ms |
+| flask, /report | 95% / 4% | 97% / 3% | 80 ms, 74 ms |
+| flask, /products | 97% / 58% | 48% / 52% | 5.8 ms, 3.9 ms |
+| django, 52 database calls | 39% / 72% | 30% / 70% | 40 ms, 21 ms |
+| django, /report | 97% / 3% | 97% / 3% | 72 ms, 70 ms |
+| django, /products | 74% / 60% | 42% / 58% | 2.3 ms, 1.6 ms |
+| FlaskBB, topic page | 100% / 4% | 96% / 4% | 92 ms, 98 ms |
+| FlaskBB, start page | 100% / 3% | 93% / 2% | 65 ms, 76 ms |
+
+- One process answered in all three apps. FlaskBB ran in debug mode with its debug toolbar.
+- Rules, one run each: flask summary right, /report wrong, /products right; django all three right.
+- FlaskBB: 10 questions, 0 rejected, 9 calls; /auth/login and /auth/register are "not reliable". One question wanted to try
+  "56 requests", which was a measured number; fixed after this run, with a test.
+
 ## Read by eye: the /report questions
 
 The table above is the word check, with the same rules as before. The rule wants a question about the long calculation with
