@@ -473,6 +473,15 @@ public final class PolyglotRepoService implements AutoCloseable {
         return app;
     }
 
+    /** The program files of the running app that answer at its address. */
+    List<Path> programs(String baseUrl) {
+        Process app;
+        synchronized (appLock) {
+            app = managedProcess;
+        }
+        return app == null ? List.of() : OwnApps.programs(URI.create(baseUrl).getPort(), app.toHandle());
+    }
+
     /** Stops the currently managed app process tree if one is running. */
     public boolean stopApp() {
         Process toStop;
