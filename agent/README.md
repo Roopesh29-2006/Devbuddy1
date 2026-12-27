@@ -225,6 +225,10 @@ config files (`application*.yml/properties`) changed, test files deleted (file n
    App starts, builds and your tests are not counted toward the testing minutes; their times are
    printed at the end.
 
+**Apps started with Docker.** Ending `docker run` or `docker compose up` leaves the container running. When
+DevBuddy stops such an app, it also stops the one container that publishes the app's port (`docker stop`; it is
+not removed). Other containers, also those of the same Compose project, are left alone.
+
 **The app's own code (Java).** After each copy's start the program that answers is asked for its class
 path (nothing is loaded into it, its start command stays as it is). Every class whose source file is in
 your project must come from that copy and be the same as one compiled there. So a jar in another folder,

@@ -1,5 +1,8 @@
 package com.proofix.agent.polyglot;
 
+import com.proofix.agent.app.AppEnv;
+import com.proofix.agent.app.DockerApp;
+
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
@@ -26,6 +29,7 @@ public final class OwnApps {
 
     private static final String HEAD = "devbuddy ";
     private static final String APP = "app ";
+    private static final String CONTAINER = "container ";
 
     private static String line(String what, ProcessHandle p) {
         return p.info().startInstant().map(t -> what + p.pid() + " " + t.toEpochMilli()).orElse(null);
@@ -33,11 +37,17 @@ public final class OwnApps {
 
     /** Notes the app's programs as they are now. */
     static void note(Path dir, String id, ProcessHandle app) {
+        note(dir, id, app, null);
+    }
+
+    /** {@code container}: the app's, when it was started with Docker, else null. */
+    static void note(Path dir, String id, ProcessHandle app, DockerApp container) {
         List<String> lines = new ArrayList<>();
         String me = line(HEAD, ProcessHandle.current());
         if (me == null) return;
         lines.add(me);
         Stream.concat(Stream.of(app), app.descendants()).map(p -> line(APP, p)).filter(java.util.Objects::nonNull).forEach(lines::add);
+        if (container != null) lines.add(CONTAINER + container.id() + " " + container.program());
         try {
             Files.createDirectories(dir);
             Files.write(dir.resolve("app-" + id + ".txt"), lines);
@@ -67,7 +77,10 @@ public final class OwnApps {
                     all.add(p);
                     p.descendants().forEach(all::add);
                 });
-                if (!all.isEmpty()) apps++;
+                List<DockerApp> containers = lines.stream().filter(l -> l.startsWith(CONTAINER)).map(l -> l.substring(CONTAINER.length()).split(" ", 2))
+                        .filter(w -> w.length == 2).map(w -> new DockerApp(w[0], w[1])).toList();
+                if (!all.isEmpty() || !containers.isEmpty()) apps++;
+                containers.forEach(c -> c.stop(AppEnv.forApp(System.getenv(), java.util.Map.of())));
                 stop(all);
                 if (all.stream().noneMatch(ProcessHandle::isAlive)) Files.deleteIfExists(note);
             }

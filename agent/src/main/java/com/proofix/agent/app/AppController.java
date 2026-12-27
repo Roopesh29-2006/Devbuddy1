@@ -63,6 +63,10 @@ public final class AppController {
     private final PrintStream out;
     private final Object lock = new Object();
     private AppProcess app;
+    /** The container of a running app that was started with Docker, else null. */
+    private DockerApp container;
+    /** The start command as it was run. */
+    private List<String> startedWords = List.of();
     private boolean stopped;
     private volatile Path home;
     private volatile CopyWords copyWords;
@@ -121,8 +125,7 @@ public final class AppController {
         long from; // the log holds every start of the chat: only what this start writes can make it ready
         synchronized (lock) {
             if (stopped) return new Started(false, "the chat is ending", Duration.ZERO);
-            if (app != null && app.isAlive()) app.stop(Thresholds.APP_STOP_GRACE);
-            app = null;
+            stopApp();
             List<String> words;
             try {
                 words = CommandWords.fill(CommandWords.leaveOut(command, s.leaveOut()), s.placeholders());
@@ -132,6 +135,7 @@ public final class AppController {
             }
             from = ReadyCheck.size(config.log());
             try {
+                startedWords = words;
                 app = launcher.start(words, AppEnv.forApp(inheritedEnv, s.env()), config.log(), dir);
             } catch (IOException | RuntimeException e) {
                 return new Started(false, "the --app-start command could not be run (" + e.getClass().getSimpleName() + ")",
@@ -142,6 +146,11 @@ public final class AppController {
         ReadyCheck.Outcome o = ReadyCheck.await(started, config.readyUrl(), config.need2xx(), config.readyLog(), config.log(), from,
                 config.readyTimeout(), clock, sleeper);
         Duration took = Duration.between(t0, clock.instant());
+        if (o == ReadyCheck.Outcome.READY) {
+            synchronized (lock) {
+                if (app == started) container = dockerApp();
+            }
+        }
         return switch (o) {
             case READY -> new Started(true, null, took);
             case EXITED -> new Started(false, "the app exited while starting", took);
@@ -155,11 +164,23 @@ public final class AppController {
     /** Stops the app (if running). True when nothing is left running. */
     public boolean stop() {
         synchronized (lock) {
-            if (app == null) return true;
-            boolean ok = !app.isAlive() || app.stop(Thresholds.APP_STOP_GRACE);
-            app = null;
-            return ok;
+            return stopApp();
         }
+    }
+
+    private boolean stopApp() {
+        if (app == null) return true;
+        DockerApp its = container != null ? container : dockerApp();
+        container = null;
+        if (its != null) its.stop(AppEnv.forApp(inheritedEnv, Map.of()));
+        boolean ok = !app.isAlive() || app.stop(Thresholds.APP_STOP_GRACE);
+        app = null;
+        return ok;
+    }
+
+    private DockerApp dockerApp() {
+        if (!app.isAlive() || app.pid() < 0) return null;
+        return ProcessHandle.of(app.pid()).map(p -> DockerApp.of(startedWords, p, java.net.URI.create(config.readyUrl()).getPort(), AppEnv.forApp(inheritedEnv, Map.of()))).orElse(null);
     }
 
     /** The running app's process id, or -1. */
