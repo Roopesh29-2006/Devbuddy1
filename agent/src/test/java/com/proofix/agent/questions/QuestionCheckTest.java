@@ -23,6 +23,8 @@ class QuestionCheckTest {
                 new Fact(id + ".F3", Fact.Kind.DB_CALLS, "database calls per request", Map.of("count", 52), null),
                 new Fact(id + ".F5", Fact.Kind.DB_TIME, "in the database, per request with 10 users", Map.of("ms", 107), null),
                 new Fact(id + ".F6", Fact.Kind.CALCULATING, "calculating, per request with 1 user", Map.of("ms", 75, "requests", 20), null),
+                new Fact(id + ".F7", Fact.Kind.SHARES, "where the time goes with 1 user", Map.of("calculatingPercent", 90, "databasePercent", 8, "waitingPercent", "not measured",
+                        "otherPercent", 2, "requests", 20), null),
                 new Fact(id + ".F4", Fact.Kind.WAITING, "waiting for a free database connection", Map.of(), null)));
     }
 
@@ -66,7 +68,7 @@ class QuestionCheckTest {
     @Test
     void anInventedNumberIsRefused() {
         assertEquals("its number 500 was not measured and is not marked as one to try", no("try", List.of()));
-        assertEquals("its number 90% was not measured and is not marked as one to try", no("question", "What happens when 90% of the time is waiting?"));
+        assertEquals("its number 95% was not measured and is not marked as one to try", no("question", "What happens when 95% of the time is waiting?"));
         assertEquals("its number 7 was not measured and is not marked as one to try", no("who", "7 people"));
         assertTrue(no("question", "What happens when a hundred people come?").contains("number as a word"));
         assertNotNull(judge(q("question", "What happens when hundreds of people click twice?")).question(), "a way to speak");
@@ -107,6 +109,35 @@ class QuestionCheckTest {
         }
         assertEquals("What if the database needs 3000 ms (to try)?", judge(q("question", "What if the database needs 3000 ms?", "try", List.of(3000))).question().text());
         assertEquals(other, QuestionCheck.reason("It spends 900 ms in the database.", "P1.F5", sheet("P1")));
+    }
+
+    /** Seen with the real AI: a true time of the page, rejected because the sentence also counts database calls. */
+    @Test
+    void thePagesTimeBesideItsNumberOfCallsIsTrue() {
+        FactSheet s = sheet("P1");
+        assertNull(QuestionCheck.reason("The time with 1 user is 140 milliseconds with only 52 database calls.", "P1.F1", s));
+        assertNull(QuestionCheck.reason("The page takes 140 ms with 52 database calls.", "P1.F3", s));
+        for (String wrong : List.of("The database takes 900 ms with 52 database calls.", "The calls take 900 ms with 52 database calls.", "The page spends 900 ms with 52 database calls.",
+                "The page takes 900 ms in the database with 52 database calls.", "The page takes 900 ms with 52 database calls in the database.", "52 database calls take 900 ms.",
+                "Time with 52 database calls is 900 ms.", "The page takes 107 ms with 52 database calls.", "The queries of the page take 900 ms with 52 database calls.")) {
+            String why = QuestionCheck.reason(wrong, "P1.F1", s);
+            assertNotNull(why, wrong);
+            assertTrue(why.contains("measured for something else"), wrong + ": " + why);
+        }
+        assertNotNull(QuestionCheck.reason("The page takes 140 ms with only 3 database calls.", "P1.F1", s), "the count is checked too");
+    }
+
+    /** A share belongs to one thing, and was measured with 1 user. */
+    @Test
+    void aShareBelongsToWhatItWasMeasuredFor() {
+        for (String good : List.of("What happens with more users, when calculating is 90% of the time?", "What if more people come, because the database takes 8% of the time?")) {
+            assertNotNull(judge(q("question", good, "fact", "P1.F7", "try", List.of())).question(), good);
+        }
+        for (String wrong : List.of("What if 90% of the time goes to the database?", "What if 90% of the time is waiting?", "What if the page needs 90% of the time?",
+                "What if calculating is 8% of the time?", "What if calculating is 90% of the time with 10 users?")) {
+            assertEquals("its number " + (wrong.contains("8%") ? "8%" : "90%") + " was measured for something else on this page", no("question", wrong, "fact", "P1.F7", "try", List.of()), wrong);
+        }
+        assertTrue(no("question", "What if calculating is 70% of the time?", "fact", "P1.F7", "try", List.of()).contains("70% was not measured"));
     }
 
     /** Nothing was tested, so nothing broke, held or is safe. */

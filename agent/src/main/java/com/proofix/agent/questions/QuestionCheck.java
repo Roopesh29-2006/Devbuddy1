@@ -42,6 +42,11 @@ final class QuestionCheck {
     private static final Pattern CALCULATES = Pattern.compile("(?i)\\b(?:calculat\\w*|comput\\w*|processor)\\b");
     private static final Pattern WAITS = Pattern.compile("(?i)\\bwait\\w*\\b");
     private static final Pattern DATABASE = Pattern.compile("(?i)\\b(?:database|quer(?:y|ies))\\b");
+    private static final Pattern OTHER = Pattern.compile("(?i)\\b(?:other|else)\\b");
+    private static final Pattern SEVERAL = Pattern.compile("(?i)\\b(?!1\\b)\\d+\\s+(?:users|people|persons|visitors)\\b");
+    private static final Pattern WITH_CALLS = Pattern.compile("(?i)\\bwith\\s+(?:only\\s+|just\\s+)?\\d+\\s+database\\s+calls?\\b");
+    private static final Pattern PAGE_TIME = Pattern.compile("(?i)\\b(?:time|page|takes?|took)\\b");
+    private static final Pattern NOT_PAGE_TIME = Pattern.compile("(?i)\\b(?:database|quer(?:y|ies)|calls?|calculat\\w*|comput\\w*|processor|wait\\w*|spen[dt]s?|goes?|used?)\\b");
     /** After "50 times": a comparison, which needs two times of the page. */
     private static final Pattern COMPARED = Pattern.compile("(?i)^\\s+(?:as|the|more|less|\\w+er)\\b");
     private static final Pattern PEOPLE = Pattern.compile("(?i)^\\s+(?:[a-z]+\\s+)?(?:users?|people|persons?|visitors?|requests?|tabs?|clicks?)\\b");
@@ -124,10 +129,15 @@ final class QuestionCheck {
     private static String otherTime(String text, Fact own, FactSheet page, Set<Double> toTry) {
         for (NumberCheck.Found f : NumberCheck.find(text)) {
             NumberCheck.Unit unit = f.written().unit();
-            if (unit != NumberCheck.Unit.MS && unit != NumberCheck.Unit.SECONDS) continue;
+            if (unit != NumberCheck.Unit.MS && unit != NumberCheck.Unit.SECONDS && unit != NumberCheck.Unit.PERCENT) continue;
             if (toTry.contains(f.written().value()) && !NumberCheck.backed(f.written(), page.ledger())) continue;
             String part = part(text, f.start(), f.end());
-            Predicate<Fact> fits = CALCULATES.matcher(part).find() ? x -> x.kind() == Fact.Kind.CALCULATING
+            if (unit == NumberCheck.Unit.PERCENT) {
+                if (!rightShare(f.written(), part, page)) return "its number " + f.written().text() + " was measured for something else on this page";
+                continue;
+            }
+            Predicate<Fact> fits = pageTimeWithCalls(f, part) ? x -> x.kind() == Fact.Kind.TIME
+                    : CALCULATES.matcher(part).find() ? x -> x.kind() == Fact.Kind.CALCULATING
                     : WAITS.matcher(part).find() ? x -> x.kind() == Fact.Kind.WAITING || x.kind() == Fact.Kind.OTHER_TIME || x.kind() == Fact.Kind.TIME
                     : DATABASE.matcher(part).find() ? x -> x.kind() == Fact.Kind.DB_TIME || x.kind() == Fact.Kind.WAITING
                     : x -> x.kind() == Fact.Kind.TIME || x.equals(own);
@@ -139,6 +149,31 @@ final class QuestionCheck {
             if (!right) return "its number " + f.written().text() + " was measured for something else on this page";
         }
         return null;
+    }
+
+    /** A share was measured with 1 user, and belongs to the one thing its part of the sentence names. */
+    private static boolean rightShare(NumberCheck.Written w, String part, FactSheet page) {
+        List<String> named = new ArrayList<>();
+        if (CALCULATES.matcher(part).find()) named.add("calculatingShare");
+        if (WAITS.matcher(part).find()) named.add("waitingShare");
+        else if (DATABASE.matcher(part).find()) named.add("databaseShare"); // "waiting for a database connection" is waiting
+        if (OTHER.matcher(part).find()) named.add("otherShare");
+        if (named.size() != 1 || SEVERAL.matcher(part).find()) return false;
+        Ledger one = new Ledger();
+        page.ledger().values().stream().filter(v -> v.key().equals(named.get(0))).forEach(v -> one.add(v.key(), v.value()));
+        return NumberCheck.backed(w, one);
+    }
+
+    /**
+     * "The time with 1 user is 7.1 ms with only 1 database call": a time of the page, and beside it how many calls it makes.
+     * Only in this order, and only when nothing else in the sentence part speaks of the database or of its calls.
+     */
+    private static boolean pageTimeWithCalls(NumberCheck.Found f, String part) {
+        int at = part.indexOf(f.written().text());
+        Matcher calls = WITH_CALLS.matcher(part);
+        if (at < 0 || !calls.find(at + f.written().text().length())) return false;
+        String rest = part.substring(0, calls.start()) + " " + part.substring(calls.end());
+        return PAGE_TIME.matcher(part.substring(0, at)).find() && !NOT_PAGE_TIME.matcher(rest).find();
     }
 
     /** The part of the sentence around a number: "10 users come" and "200 ms go to the database" are two. */
