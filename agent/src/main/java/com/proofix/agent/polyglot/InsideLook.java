@@ -89,6 +89,27 @@ public final class InsideLook {
         return check == null ? null : check.dbCalls();
     }
 
+    /** Calls of the same query in one request, at one place of the app's own code; {@code function}: null when not found. */
+    public record Repeat(String function, String place, double calls) {}
+
+    /**
+     * What the traced requests of one level say, on average per request. Null fields were not measured. {@code timed}: the
+     * requests {@code cpuMs} comes from.
+     */
+    public record Inside(long traced, Double dbCalls, List<Repeat> repeated, Double waitMs, Double cpuMs, long timed, Double dbMs, double serverMs) {}
+
+    /** Null when no request of the last check with this many users was traced. */
+    public synchronized Inside inside(int users) {
+        CallSites s = sites(users);
+        if (s == null || s.traced() == 0) return null;
+        boolean seen = check.dbCalls() != null;
+        CallSites.Work w = s.work();
+        return new Inside(s.traced(), seen ? s.calls() : null, !seen || !s.known() && s.calls() > 0 ? null : s.repeated().stream().map(r -> r.site() == null ? new Repeat(null, null, r.calls())
+                : new Repeat(r.site().at().function(), r.site().at().file() + " line " + r.site().at().line(), r.calls())).toList(),
+                s.waitMeasured() ? (Double) s.waitMs() : null, w == null ? null : (Double) w.cpuMs(), w == null ? 0 : w.requests(),
+                seen && w != null ? (Double) w.dbMs() : null, s.serverMs());
+    }
+
     synchronized CallSites sites(int users) {
         return check == null ? null : check.sites(users);
     }

@@ -1,0 +1,154 @@
+package com.proofix.agent.questions;
+
+import com.proofix.agent.ScriptedLlm;
+import com.proofix.agent.chats.Redact;
+import com.proofix.agent.polyglot.InsideLook;
+import com.proofix.agent.polyglot.LoginApp;
+import com.proofix.agent.polyglot.PageLook;
+import com.proofix.agent.polyglot.PolyglotRepoService;
+import com.proofix.agent.polyglot.TestLogin;
+import com.proofix.runner.polyglot.PolyglotEndpoint;
+import io.reactivex.rxjava3.schedulers.Schedulers;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Clock;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.stream.Stream;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/** From the approval to the saved result, on a small app with a login. */
+@SuppressWarnings("unchecked")
+class QuestionRunTest {
+
+    @TempDir
+    Path dir;
+    private final ScriptedLlm ai = new ScriptedLlm();
+    private final List<String> asked = new ArrayList<>();
+    private boolean yes = true;
+
+    private static PolyglotEndpoint page(String method, String path) {
+        return new PolyglotEndpoint(method, path, "secret_file.py", 7, "flask", "handler");
+    }
+
+    private static final List<PolyglotEndpoint> PAGES = List.of(page("GET", "/about"), page("GET", "/orders/<ref>/"), page("GET", "/staff"), page("GET", "/logout"),
+            page("GET", "/orders/<ref>/delete"), page("POST", "/orders"), page("GET", "/hook/sk9f8a7b6c5d4e3f"));
+
+    private Map<String, Object> run(LoginApp app, TestLogin login, boolean withAi, boolean namesOnly) throws Exception {
+        try (PolyglotRepoService service = new PolyglotRepoService(dir)) {
+            return new QuestionRun(service, null, app.base, login, ask -> {
+                asked.add(ask.question());
+                return yes;
+            }, new QuestionRun.Ai(withAi ? ai : null, "some-model", d -> { }, Schedulers.computation(), new Redact("canary-key")), Clock.systemDefaultZone(), () -> false,
+                    t -> t.contains("127.0.0.1"), (type, e) -> { }).run(PAGES, namesOnly);
+        }
+    }
+
+    private static List<String> texts(Object list, String key) {
+        return ((List<Map<String, Object>>) list).stream().map(m -> String.valueOf(m.get(key))).sorted().toList();
+    }
+
+    @Test
+    void withoutALoginItOpensOnlyWhatItMayAndSaysTheRest() throws Exception {
+        try (LoginApp app = new LoginApp()) {
+            ai.reply("{\"suspicious\":[],\"healthy\":[]}");
+            Map<String, Object> done = run(app, null, true, false);
+            assertTrue(asked.get(0).contains("up to 4 pages") && asked.get(0).contains("Is this a test database, not real customers' data?") && asked.get(0).contains("2 pages whose names say so stay closed")
+                    && asked.get(0).contains("at most 10 calls"), asked.toString());
+            assertEquals(List.of("GET /about"), texts(done.get("pages"), "page"));
+            assertEquals(List.of("never opened: it may change something", "never opened: it may change something", "not looked at, needs login", "not looked at, needs login", "not looked at, needs login"),
+                    texts(done.get("notLooked"), "why"));
+            assertTrue(app.seen.stream().noneMatch(s -> s.contains("logout") || s.contains("delete") || s.startsWith("POST")), app.seen.toString());
+            String facts = ((List<Map<String, Object>>) done.get("pages")).get(0).get("facts").toString();
+            assertTrue(facts.contains("database calls per request: not measured"), facts);
+            assertTrue(facts.matches("(?s).*time with 10 users: usually .* ms \\(from \\d+ requests\\).*"), facts);
+            assertEquals("some-model", done.get("model"));
+            assertTrue(Files.readString(Path.of((String) done.get("saved"))).contains("\"model\" : \"some-model\""));
+        }
+    }
+
+    /** [SEC] What leaves this computer, on an app full of things that must not. */
+    @Test
+    void nothingSecretIsSent() throws Exception {
+        try (LoginApp app = new LoginApp()) {
+            TestLogin login = new TestLogin(app.base, LoginApp.USER, LoginApp.PASSWORD);
+            assertEquals(null, login.logIn(List.of("/accounts/login/"), List.of("/orders/A7/")));
+            ai.reply("{\"suspicious\":[],\"healthy\":[]}");
+            Map<String, Object> done = run(app, login, true, false);
+            assertEquals(List.of("GET /about", "GET /hook/sk9f8a7b6c5d4e3f", "GET /orders/<ref>/"), texts(done.get("pages"), "page"));
+            assertTrue(texts(done.get("notLooked"), "why").contains("This test account may not open this page."));
+            assertEquals(1, app.posts(), "only the person's own login");
+            String sent = ScriptedLlm.contentsText(ai.requests.get(0));
+            assertTrue(sent.contains("GET /orders/<ref>/"), sent);
+            List<String> never = new ArrayList<>(app.cookiesGiven);
+            never.addAll(app.sessions);
+            never.addAll(List.of(LoginApp.PASSWORD, LoginApp.USER, "A7", "sk9f8a7b", "127.0.0.1", app.base, "secret_file", "handler", "canary-key", dir.toString()));
+            for (String s : never) assertFalse(sent.contains(s), s);
+            try (Stream<Path> files = Files.walk(dir)) {
+                for (Path f : files.filter(Files::isRegularFile).toList()) {
+                    String text = Files.readString(f, java.nio.charset.StandardCharsets.ISO_8859_1);
+                    for (String s : List.of(LoginApp.PASSWORD, LoginApp.USER, "canary-key", app.sessions.iterator().next())) assertFalse(text.contains(s), f + " " + s);
+                }
+            }
+        }
+    }
+
+    @Test
+    void aLostLoginGivesNoQuestions() throws Exception {
+        try (LoginApp app = new LoginApp()) {
+            TestLogin login = new TestLogin(app.base, LoginApp.USER, LoginApp.PASSWORD);
+            login.logIn(List.of("/accounts/login/"), List.of("/orders/A7/"));
+            app.forgetsAfter = app.opened.get() + 12;
+            Map<String, Object> done = run(app, login, true, false);
+            assertEquals("The login was lost. Nothing was sent to the AI.", done.get("trouble"));
+            assertEquals(0, ai.requests.size());
+            assertEquals(1, app.posts(), "never logged in again");
+        }
+    }
+
+    @Test
+    void aNoStopsBeforeAnythingIsOpened() throws Exception {
+        yes = false;
+        try (LoginApp app = new LoginApp()) {
+            assertEquals("You said no, so nothing was opened and nothing was sent.", run(app, null, true, false).get("trouble"));
+            assertEquals(List.of(), app.seen);
+        }
+    }
+
+    @Test
+    void withoutAKeyThereAreThreeFixedQuestions() throws Exception {
+        try (LoginApp app = new LoginApp()) {
+            Map<String, Object> done = run(app, null, false, false);
+            assertTrue(((String) done.get("trouble")).startsWith("There is no key"));
+            assertEquals(3, ((List<?>) done.get("fixed")).size());
+            assertEquals(List.of(), app.seen);
+            assertEquals(List.of(), asked);
+        }
+    }
+
+    @Test
+    void theFactsOfAPage() {
+        InsideLook.Inside one = new InsideLook.Inside(20, 52.0, List.of(new InsideLook.Repeat("cart_lines", "app.py line 37", 50)), 0.0, 12.3, 20, 60.0, 90);
+        InsideLook.Inside many = new InsideLook.Inside(8, 52.0, List.of(), 200.0, 15.0, 3, 300.0, 600);
+        List<PolyglotRepoService.LevelSummary> levels = List.of(new PolyglotRepoService.LevelSummary(1, 3, 3, 0, 0, 0, 1, 100, 95, 120, 130, 140),
+                new PolyglotRepoService.LevelSummary(10, 80, 78, 2, 0, 2.5, 16, 620, 610, 900, 950, 990));
+        FactSheet s = FactCollector.sheet(2, page("GET", "/carts/<int:cart_id>/summary"), new PageLook(200, false, false, 4100, 90), levels, one, many, true);
+        assertEquals(List.of("time with 1 user: usually 95 ms, the slowest 5% 120 ms (from 3 requests, too few to rely on)",
+                "time with 10 users: usually 610 ms, the slowest 5% 900 ms (from 80 requests)", "failed requests with 10 users: 2 of 80 requests",
+                "database calls per request: 52", "calls of the same query again and again in one request: 50 in cart_lines (app.py line 37)",
+                "waiting for a free database connection, per request with 10 users: 200 ms", "calculating, per request with 1 user: 12 ms (from 20 requests)",
+                "calculating, per request with 10 users: 15 ms (from 3 requests, too few to rely on)", "in the database, per request with 10 users: 300 ms",
+                "waiting for anything else, such as its turn or another service, per request with 10 users: 85 ms", "answer size: 4100 bytes",
+                "names of values in the address: cart_id", "opened with a login: yes"), s.facts().stream().map(Fact::text).toList());
+        assertFalse(s.json().toString().contains("app.py"), "the place in the code stays here");
+        FactSheet none = FactCollector.sheet(1, page("GET", "/a"), new PageLook(200, false, false, 1, 1), List.of(), null, null, false);
+        assertTrue(none.facts().stream().filter(f -> f.kind() == Fact.Kind.CALCULATING).noneMatch(Fact::measured), "not measured is not 0");
+    }
+}

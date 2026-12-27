@@ -1,0 +1,127 @@
+package com.proofix.agent.questions;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.proofix.agent.evidence.Ledger;
+import com.proofix.agent.evidence.NumberCheck;
+import com.proofix.agent.evidence.ReplyGuard;
+
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/**
+ * Whether an answer of the AI may be shown. Code decides, from the page's own facts: the fact must exist, every number must
+ * be measured or marked as one to try, and nothing may be said to have broken or held, because nothing was tested.
+ */
+final class QuestionCheck {
+    private QuestionCheck() {}
+
+    static final List<String> SIDES = List.of("input", "database", "other services", "other users", "order of steps");
+    static final int LONGEST = 400;
+    static final String TO_TRY = " (to try)";
+
+    /** Exactly one of the two is set. */
+    record Judged(Question question, Question.Rejected rejected) {}
+
+    /** What {@code text} may be shown as, or why it may not. */
+    private record Text(String text, String why) {}
+
+    private static final Pattern RESULT = Pattern.compile("(?i)\\b(?:broke|broken|breaks|crash(?:es|ed)?|held|holds|collapsed|safe|safely|secure)\\b");
+    private static final Pattern RESULT_ASKED = Pattern.compile("(?i)\\b(?:broke|crashed|held|collapsed)\\b");
+    private static final Pattern FAILED = Pattern.compile("(?i)\\bfail(?:s|ed|ing|ures?)?\\b");
+    private static final Pattern SPEED = Pattern.compile("(?i)\\b(?:slow\\w*|fast\\w*|quick\\w*)\\b");
+    /** "hundreds of" and "clicks twice" are ways to speak; these are numbers that the check of numbers can't see. */
+    private static final Pattern WORDS = Pattern.compile("(?i)\\b(?:three|four|five|six|seven|eight|nine|ten|eleven|twelve|(?:thir|four|fif|six|seven|eigh|nine)teen|twenty|thirty|"
+            + "forty|fifty|sixty|seventy|eighty|ninety|dozen|hundred|thousand|million)\\b|\\b(?:twice|double|triple)\\s+(?:as|the)\\b");
+    private static final Pattern NEXT_WORD = Pattern.compile("\\G\\s+[A-Za-z][A-Za-z-]*");
+
+    static Judged question(JsonNode q, String id, FactSheet page, boolean namesOnly) {
+        String side = q.path("side").asText("").strip().toLowerCase(Locale.ROOT);
+        String asked = plain(q.path("question").asText(""));
+        String who = plain(q.path("who").asText(""));
+        String factId = q.path("fact").asText("").strip();
+        Fact fact = page.fact(factId);
+        String why = null;
+        if (!SIDES.contains(side)) why = "it names none of the five sides";
+        else if (asked.isEmpty() || !asked.endsWith("?")) why = "it is not a question";
+        else if (asked.length() > LONGEST || who.length() > LONGEST) why = "it is too long";
+        else if (who.isEmpty()) why = "it doesn't say who gets hurt";
+        else if (!namesOnly) why = noFact(factId, fact, page);
+        Set<Double> toTry = new HashSet<>();
+        for (JsonNode n : q.path("try")) if (n.isNumber()) toTry.add(n.asDouble());
+        Ledger ledger = page.ledger();
+        Text text = why != null ? null : numbers(asked, ledger, toTry);
+        if (text != null) why = text.why();
+        Text hurt = why != null ? null : numbers(who, ledger, toTry);
+        if (hurt != null) why = hurt.why();
+        if (why == null) why = claims(asked, fact);
+        if (why == null && RESULT.matcher(who).find()) why = "it says that something broke, held or is safe, and nothing was tested";
+        if (why != null) return new Judged(null, new Question.Rejected(page.page(), side, asked, factId, why));
+        return new Judged(new Question(id, page, side, text.text(), hurt.text(), fact, Question.Move.of(q.path("move").asText(""))), null);
+    }
+
+    /** Null when {@code why} may be shown as the reason for {@code factId}, else what is wrong with it. */
+    static String reason(String why, String factId, FactSheet page) {
+        String no = noFact(factId, page.fact(factId), page);
+        if (no != null) return no;
+        if (why.isEmpty() || why.length() > LONGEST) return why.isEmpty() ? "it gives no reason" : "it is too long";
+        Text t = numbers(why, page.ledger(), Set.of());
+        if (t.why() != null) return t.why();
+        if (ReplyGuard.untestedSuggestion(why)) return "it suggests a change, and nothing was tested";
+        return claims(why, page.fact(factId));
+    }
+
+    private static String noFact(String id, Fact fact, FactSheet page) {
+        if (id.isEmpty()) return "it names no fact";
+        if (fact == null) return id.startsWith(page.id() + ".") || !id.matches("P\\d+\\.F\\d+") ? "its fact " + short_(id) + " doesn't exist" : "its fact " + short_(id) + " belongs to another page";
+        return fact.measured() ? null : "its fact " + id + " was not measured";
+    }
+
+    private static String short_(String id) {
+        return id.length() > 20 ? id.substring(0, 20) + "..." : id;
+    }
+
+    /** Numbers to try get their mark; any other number must be one of the page's facts. */
+    private static Text numbers(String text, Ledger ledger, Set<Double> toTry) {
+        Matcher w = WORDS.matcher(text);
+        if (w.find()) return new Text(null, "it writes a number as a word (" + w.group() + "), so code can't check it");
+        List<String> unknown = new ArrayList<>();
+        StringBuilder out = new StringBuilder();
+        int at = 0;
+        for (NumberCheck.Found f : NumberCheck.find(text)) {
+            boolean marked = toTry.contains(f.written().value());
+            if (!marked) {
+                if (!NumberCheck.backed(f.written(), ledger)) unknown.add(f.written().text());
+                continue;
+            }
+            int end = f.end();
+            Matcher next = NEXT_WORD.matcher(text);
+            if (next.find(end)) end = next.end();
+            out.append(text, at, end).append(TO_TRY);
+            at = end;
+        }
+        if (!unknown.isEmpty()) return new Text(null, "its number " + String.join(", ", unknown) + " was not measured and is not marked as one to try");
+        return new Text(out.append(text.substring(at)).toString(), null);
+    }
+
+    /** What a sentence says as true needs a fact; a question may ask about anything, but not as if it had happened. */
+    private static String claims(String text, Fact fact) {
+        for (String sentence : text.split("(?<=[.!?])\\s+")) {
+            boolean asks = sentence.endsWith("?");
+            if ((asks ? RESULT_ASKED : RESULT).matcher(sentence).find()) return "it says that something broke, held or is safe, and nothing was tested";
+            if (asks) continue;
+            if (FAILED.matcher(sentence).find() && (fact == null || fact.kind() != Fact.Kind.ERRORS)) return "it says that something failed, and its fact doesn't";
+            if (SPEED.matcher(sentence).find() && (fact == null || !fact.kind().time())) return "it says slow or fast, and its fact is not a time";
+        }
+        return null;
+    }
+
+    /** One line without control characters. */
+    static String plain(String s) {
+        return s.replaceAll("[\\p{Cntrl}\\p{Cf}]+", " ").replaceAll("\\s+", " ").strip();
+    }
+}

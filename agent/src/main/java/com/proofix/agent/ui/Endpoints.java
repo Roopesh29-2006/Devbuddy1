@@ -187,6 +187,12 @@ public final class Endpoints {
                 Map<String, Object> res = workbench.startLogin(b);
                 UiServer.json(x, Boolean.TRUE.equals(res.get("accepted")) ? 202 : 409, res);
             });
+            server.endpoint("/repo/questions", x -> {
+                JsonNode b = post(x);
+                if (b == null) return;
+                Map<String, Object> res = workbench.startQuestions(b);
+                UiServer.json(x, Boolean.TRUE.equals(res.get("accepted")) ? 202 : 409, res);
+            });
             server.endpoint("/repo/check-all", x -> {
                 JsonNode b = post(x);
                 if (b == null) return;

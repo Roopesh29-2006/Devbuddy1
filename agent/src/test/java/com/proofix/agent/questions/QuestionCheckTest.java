@@ -1,0 +1,111 @@
+package com.proofix.agent.questions;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.Test;
+
+import java.util.List;
+import java.util.Map;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/** Code, not the AI, decides what may be shown. */
+class QuestionCheckTest {
+
+    static final ObjectMapper JSON = new ObjectMapper();
+
+    static FactSheet sheet(String id) {
+        return new FactSheet(id, "GET /carts/<int:cart_id>/summary", "GET /carts/<cart_id>/summary", List.of(
+                new Fact(id + ".F1", Fact.Kind.TIME, "time with 1 user", Map.of("ms", 140, "slowestMs", 180, "requests", 36), null),
+                new Fact(id + ".F2", Fact.Kind.TIME, "time with 10 users", Map.of("ms", 610, "slowestMs", 900, "requests", 80), null),
+                new Fact(id + ".F3", Fact.Kind.DB_CALLS, "database calls per request", Map.of("count", 52), null),
+                new Fact(id + ".F4", Fact.Kind.WAITING, "waiting for a free database connection", Map.of(), null)));
+    }
+
+    private static Map<String, Object> q(Object... change) {
+        Map<String, Object> m = new java.util.HashMap<>(Map.of("side", "database", "question", "What happens to the 52 database calls when a cart has 500 lines?",
+                "who", "People with a large cart", "fact", "P1.F3", "move", "none", "try", List.of(500)));
+        for (int i = 0; i < change.length; i += 2) m.put((String) change[i], change[i + 1]);
+        return m;
+    }
+
+    private static QuestionCheck.Judged judge(Map<String, Object> q) {
+        return QuestionCheck.question(JSON.valueToTree(q), "Q1", sheet("P1"), false);
+    }
+
+    private static String no(Object... change) {
+        QuestionCheck.Judged j = judge(q(change));
+        assertNull(j.question(), String.valueOf(j.question()));
+        return j.rejected().reason();
+    }
+
+    @Test
+    void aGoodQuestionIsTakenAndItsNumberToTryIsMarked() {
+        Question q = judge(q()).question();
+        assertNotNull(q);
+        assertEquals("What happens to the 52 database calls when a cart has 500 lines (to try)?", q.text());
+        assertEquals("P1.F3", q.fact().id());
+        assertEquals("no test yet", q.move().text);
+        assertEquals(Question.Move.MORE_USERS, judge(q("move", "More users")).question().move());
+        assertEquals(Question.Move.NONE, judge(q("move", "delete the database")).question().move(), "a test DevBuddy doesn't have is no test yet");
+    }
+
+    @Test
+    void aFactMustExistBeMeasuredAndBelongToThePage() {
+        assertEquals("its fact P1.F9 doesn't exist", no("fact", "P1.F9"));
+        assertEquals("its fact P2.F3 belongs to another page", no("fact", "P2.F3"));
+        assertEquals("its fact P1.F4 was not measured", no("fact", "P1.F4"));
+        assertEquals("it names no fact", no("fact", ""));
+        assertEquals("its fact because I say so, re... doesn't exist", no("fact", "because I say so, really"));
+    }
+
+    @Test
+    void anInventedNumberIsRefused() {
+        assertEquals("its number 500 was not measured and is not marked as one to try", no("try", List.of()));
+        assertEquals("its number 90% was not measured and is not marked as one to try", no("question", "What happens when 90% of the time is waiting?"));
+        assertEquals("its number 7 was not measured and is not marked as one to try", no("who", "7 people"));
+        assertTrue(no("question", "What happens when a hundred people come?").contains("number as a word"));
+        assertNotNull(judge(q("question", "What happens when hundreds of people click twice?")).question(), "a way to speak");
+        assertNotNull(judge(q("question", "Why does it take 610 ms with 10 users, and what comes next?")).question());
+    }
+
+    /** Nothing was tested, so nothing broke, held or is safe. */
+    @Test
+    void aResultIsNeverClaimed() {
+        String result = "it says that something broke, held or is safe, and nothing was tested";
+        assertEquals(result, no("question", "The page broke. What now?"));
+        assertEquals(result, no("question", "Why did it crash? Who held the connection?"));
+        assertEquals(result, no("who", "Nobody, it is safe"));
+        assertEquals("it says slow or fast, and its fact is not a time", no("question", "This page is slow. What happens with more people?"));
+        assertNotNull(judge(q("question", "This page is slow. What happens with more people?", "fact", "P1.F2")).question());
+        assertNotNull(judge(q("question", "Will it break when a cart has 500 lines?")).question(), "a question may ask");
+        assertTrue(no("question", "Some requests failed. What now?").contains("failed"));
+    }
+
+    @Test
+    void theShapeIsChecked() {
+        assertEquals("it names none of the five sides", no("side", "network"));
+        assertEquals("it is not a question", no("question", "Add an index."));
+        assertEquals("it doesn't say who gets hurt", no("who", " "));
+        assertEquals("it is too long", no("question", "a".repeat(500) + "?"));
+    }
+
+    @Test
+    void aReasonFollowsTheSameRules() {
+        FactSheet s = sheet("P1");
+        assertNull(QuestionCheck.reason("It makes 52 database calls for one page.", "P1.F3", s));
+        assertNotNull(QuestionCheck.reason("It makes 60 database calls.", "P1.F3", s));
+        assertNotNull(QuestionCheck.reason("It holds up well.", "P1.F1", s));
+        assertNotNull(QuestionCheck.reason("Reduce the number of calls.", "P1.F3", s));
+    }
+
+    /** Without facts, to compare, only the numbers and the claims are checked. */
+    @Test
+    void withNamesOnlyNoFactIsAsked() {
+        QuestionCheck.Judged j = QuestionCheck.question(JSON.valueToTree(q("fact", "", "question", "What happens with 500 lines?")), "Q1", sheet("P1").nameOnly(), true);
+        assertEquals("none: the AI got page names only", j.question().json().get("fact"));
+        assertNull(QuestionCheck.question(JSON.valueToTree(q("fact", "")), "Q1", sheet("P1").nameOnly(), true).question(), "52 is not known without facts");
+    }
+}

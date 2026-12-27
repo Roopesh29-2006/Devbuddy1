@@ -14,6 +14,8 @@ public final class Budget {
     public static final int MAX_TESTS = com.proofix.agent.Thresholds.MAX_TESTS_PER_CHAT;
     public static final Duration MAX_TIME = com.proofix.agent.Thresholds.MAX_TEST_TIME_PER_CHAT;
 
+    private final int maxTests;
+    private final Duration maxTime;
     private final Clock clock;
     private int testsUsed;
     private Duration timeUsed;
@@ -25,6 +27,17 @@ public final class Budget {
 
     /** A resumed chat keeps what it already used. */
     public Budget(Clock clock, int testsUsed, Duration timeUsed) {
+        this(clock, testsUsed, timeUsed, MAX_TESTS, MAX_TIME);
+    }
+
+    /** Work with its own limits, such as opening many pages; a chat's limits are the constants. */
+    public static Budget of(Clock clock, int tests, Duration time) {
+        return new Budget(clock, 0, Duration.ZERO, tests, time);
+    }
+
+    private Budget(Clock clock, int testsUsed, Duration timeUsed, int maxTests, Duration maxTime) {
+        this.maxTests = maxTests;
+        this.maxTime = maxTime;
         this.clock = clock;
         this.testsUsed = Math.max(0, testsUsed);
         this.timeUsed = timeUsed.isNegative() ? Duration.ZERO : timeUsed;
@@ -39,11 +52,11 @@ public final class Budget {
     }
 
     public synchronized int testsLeft() {
-        return Math.max(0, MAX_TESTS - testsUsed);
+        return Math.max(0, maxTests - testsUsed);
     }
 
     public synchronized Duration timeLeft() {
-        Duration left = MAX_TIME.minus(timeUsed());
+        Duration left = maxTime.minus(timeUsed());
         return left.isNegative() ? Duration.ZERO : left;
     }
 
@@ -53,11 +66,11 @@ public final class Budget {
 
     /** Why a test estimated to take {@code estimate} may not start, or null when it fits. */
     public synchronized String refusal(Duration estimate) {
-        if (testsLeft() == 0) return "the budget of " + MAX_TESTS + " load tests per chat is used up";
-        if (timeLeft().isZero()) return "the budget of " + MAX_TIME.toMinutes() + " minutes of testing per chat is used up";
+        if (testsLeft() == 0) return "the budget of " + maxTests + " load tests per chat is used up";
+        if (timeLeft().isZero()) return "the budget of " + maxTime.toMinutes() + " minutes of testing per chat is used up";
         if (estimate.compareTo(timeLeft()) > 0) {
             return "this test would take about " + seconds(estimate) + " s but only " + seconds(timeLeft())
-                    + " s of the " + MAX_TIME.toMinutes() + "-minute testing budget are left";
+                    + " s of the " + maxTime.toMinutes() + "-minute testing budget are left";
         }
         return null;
     }
@@ -68,7 +81,7 @@ public final class Budget {
      */
     public synchronized String refusal(int tests, Duration estimate) {
         if (tests > 1 && testsLeft() > 0 && testsLeft() < tests) {
-            return "this needs " + tests + " load tests but only " + testsLeft() + " of the " + MAX_TESTS
+            return "this needs " + tests + " load tests but only " + testsLeft() + " of the " + maxTests
                     + " tests per chat " + (testsLeft() == 1 ? "is" : "are") + " left";
         }
         return refusal(estimate);
@@ -83,7 +96,7 @@ public final class Budget {
 
     /** True when {@code next} more testing still fits in the time budget (checked before each level). */
     public synchronized boolean fits(Duration next) {
-        return timeUsed().plus(next).compareTo(MAX_TIME) <= 0;
+        return timeUsed().plus(next).compareTo(maxTime) <= 0;
     }
 
     /** Stops the running test's clock and adds its time. */

@@ -4,6 +4,8 @@ import com.google.adk.agents.LlmAgent;
 import com.google.adk.models.BaseLlm;
 import com.google.adk.models.Gemini;
 import com.google.genai.Client;
+import com.google.genai.types.HttpOptions;
+import com.google.genai.types.HttpRetryOptions;
 import com.proofix.agent.tools.AgentTool;
 
 import java.util.List;
@@ -124,6 +126,13 @@ public final class DevBuddyAgent {
     /** Gemini through the Gemini API (not Vertex), with the key passed explicitly. */
     public static BaseLlm gemini(String modelName, ApiKey key) {
         Client client = Client.builder().apiKey(key.value()).vertexAI(false).build();
+        return Gemini.builder().modelName(modelName).apiClient(client).build();
+    }
+
+    /** The same, but every request goes out once: Google's library sends a failed one up to five times by itself, unseen. */
+    public static BaseLlm geminiOnce(String modelName, ApiKey key) {
+        Client client = Client.builder().apiKey(key.value()).vertexAI(false)
+                .httpOptions(HttpOptions.builder().retryOptions(HttpRetryOptions.builder().attempts(1).build()).build()).build();
         return Gemini.builder().modelName(modelName).apiClient(client).build();
     }
 }
