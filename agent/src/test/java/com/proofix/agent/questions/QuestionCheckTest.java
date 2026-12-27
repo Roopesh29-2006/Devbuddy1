@@ -82,6 +82,16 @@ class QuestionCheckTest {
         assertTrue(no("question", "Why does it repeat 51 times?", "try", List.of()).contains("51 times"));
     }
 
+    /** Seen with the real AI: 52 calls were measured, and "52 users" looked measured too. */
+    @Test
+    void aCountOfCallsIsNoNumberOfUsers() {
+        assertEquals("What if 10 users grow to 52 users (to try)?", judge(q("question", "What if 10 users grow to 52 users?", "try", List.of(52))).question().text());
+        assertEquals("its number 52 was not measured and is not marked as one to try", no("question", "What if 52 users come?", "try", List.of()));
+        assertEquals("its number 52 was not measured and is not marked as one to try", no("question", "What if 52 more people come?", "try", List.of()));
+        assertEquals("What if 610 ms grow to 900 ms and then to 4000 ms (to try)?",
+                judge(q("question", "What if 610 ms grow to 900 ms and then to 4000 ms?", "try", List.of(610, 900, 4000))).question().text());
+    }
+
     /** Nothing was tested, so nothing broke, held or is safe. */
     @Test
     void aResultIsNeverClaimed() {

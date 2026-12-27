@@ -39,6 +39,7 @@ final class QuestionCheck {
             + "forty|fifty|sixty|seventy|eighty|ninety|dozen|hundred|thousand|million)\\b|\\b(?:twice|double|triple)\\s+(?:as|the)\\b");
     /** After "50 times": a comparison, which needs two times of the page. */
     private static final Pattern COMPARED = Pattern.compile("(?i)^\\s+(?:as|the|more|less|\\w+er)\\b");
+    private static final Pattern PEOPLE = Pattern.compile("(?i)^\\s+(?:[a-z]+\\s+)?(?:users?|people|persons?|visitors?|requests?|tabs?|clicks?)\\b");
     private static final Pattern NEXT_WORD = Pattern.compile("\\G\\s+[A-Za-z][A-Za-z-]*");
 
     static Judged question(JsonNode q, String id, FactSheet page, boolean namesOnly) {
@@ -98,12 +99,12 @@ final class QuestionCheck {
             if (counted(f, text, ledger)) continue;
             boolean marked = toTry.contains(f.written().value());
             if (!marked) {
-                if (!NumberCheck.backed(f.written(), ledger)) unknown.add(f.written().text());
+                if (people(f, text) || !NumberCheck.backed(f.written(), ledger)) unknown.add(f.written().text());
                 continue;
             }
             int end = f.end();
             Matcher next = NEXT_WORD.matcher(text);
-            if (next.find(end)) end = next.end();
+            if (f.written().unit() == NumberCheck.Unit.NONE && next.find(end)) end = next.end();
             out.append(text, at, end).append(TO_TRY);
             at = end;
         }
@@ -114,9 +115,16 @@ final class QuestionCheck {
     /** "52 calls", "10 users" and "50 times" as counted on this page: measured, also when the AI lists it as one to try. */
     private static boolean counted(NumberCheck.Found f, String text, Ledger ledger) {
         NumberCheck.Written w = f.written();
+        if (people(f, text)) return ledger.values().stream().anyMatch(v -> v.value() == w.value() && v.key().equals("users"));
+        if (w.unit() == NumberCheck.Unit.MS) return ledger.values().stream().anyMatch(v -> v.value() == w.value() && v.kind() == Ledger.Kind.MS);
         boolean times = w.unit() == NumberCheck.Unit.RATIO && w.text().toLowerCase(Locale.ROOT).endsWith("times") && !COMPARED.matcher(text.substring(f.end())).find();
         if (w.unit() != NumberCheck.Unit.NONE && !times) return false;
-        return ledger.values().stream().anyMatch(v -> v.value() == w.value() && (v.key().equals("count") || !times && v.key().equals("users")));
+        return ledger.values().stream().anyMatch(v -> v.value() == w.value() && v.key().equals("count"));
+    }
+
+    /** A number of users is only measured when so many opened the page: 50 repeated calls don't make "50 users" a fact. */
+    private static boolean people(NumberCheck.Found f, String text) {
+        return PEOPLE.matcher(text.substring(f.end())).find();
     }
 
     /** What a sentence says as true needs a fact; a question may ask about anything, but not as if it had happened. */
