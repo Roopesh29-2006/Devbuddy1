@@ -55,3 +55,22 @@ test("a call that waits inside a loop is found through the functions a page call
   });
   assert.deepEqual((await c.findLoopedCalls(py, "GET", "/items")).map((x) => x.call), ["db.fetch_one"]);
 });
+
+test("each page is listed with the checks in front of it: its own, its router's and its mount's", async () => {
+  const guards = async (dir: string) =>
+    Object.fromEntries((await new ContextCompiler().listGuardedPages(dir)).map((p) => [`${p.method} ${p.path}`, p.guards]));
+  const node = await repo({
+    "server.js": `const app = express();\napp.use(express.json());\napp.get("/open", (req, res) => res.json({}));\napp.use("/orders", require("./orders"));\napp.use("/admin", requireRole("admin"), adminRouter);\n`,
+    "orders.js": `const router = express.Router();\nrouter.get("/public", (req, res) => {\n  res.json({});\n});\nrouter.use(requireLogin);\nrouter.get("/:id", [audit, isOwner], (req, res) => {\n  res.json({});\n});\n`,
+  });
+  assert.deepEqual(await guards(node), {
+    "GET /open": [],
+    "GET /orders/public": [],
+    "GET /orders/:id": ["requireLogin", "audit", "isOwner"],
+  });
+
+  const py = await repo({
+    "main.py": `router = APIRouter(dependencies=[Depends(signed_in)])\n\n@router.get("/items")\nasync def items(user=Depends(get_current_user)):\n    return []\n\n@app.route("/buy", methods=["POST"])\n@login_required\ndef buy():\n    return 1\n`,
+  });
+  assert.deepEqual(await guards(py), { "GET /items": ["signed_in", "get_current_user"], "POST /buy": ["login_required"] });
+});

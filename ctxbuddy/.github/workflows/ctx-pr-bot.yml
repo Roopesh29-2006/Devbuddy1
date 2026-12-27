@@ -49,3 +49,41 @@ jobs:
           --head HEAD
           --title "$PR_TITLE"
           --post-github
+
+  safebuddy:
+    name: No new security hole
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pull-requests: write
+      security-events: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - run: npm ci --no-audit --no-fund
+      - run: npm run build
+
+      # This repository has no safebuddy.yml, so new keys and libraries are compared and no app is attacked.
+      - name: Compare the pull request with the version before
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          BASE_REF: ${{ github.base_ref }}
+        run: node packages/pr-bot/dist/cli.js safebuddy --base "origin/$BASE_REF" --sarif safebuddy.sarif --post-github
+
+      # Pull requests from other people's copies may not upload; the result above counts all the same.
+      - uses: github/codeql-action/upload-sarif@v4
+        if: ${{ !cancelled() && hashFiles('safebuddy.sarif') != '' }}
+        continue-on-error: true
+        with:
+          sarif_file: safebuddy.sarif
+          category: safebuddy-pull-request

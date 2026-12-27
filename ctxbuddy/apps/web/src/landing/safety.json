@@ -1,0 +1,233 @@
+{
+ "holes": 22,
+ "tries": [
+  {
+   "page": "GET /api/account/addresses",
+   "as": "nobody",
+   "status": 401,
+   "in": false
+  },
+  {
+   "page": "GET /api/account/cards",
+   "as": "nobody",
+   "status": 401,
+   "in": false
+  },
+  {
+   "page": "GET /api/account/donations",
+   "as": "nobody",
+   "status": 401,
+   "in": false
+  },
+  {
+   "page": "GET /api/account/invoices",
+   "as": "nobody",
+   "status": 401,
+   "in": false
+  },
+  {
+   "page": "GET /api/account/invoices/:id",
+   "as": "nobody",
+   "status": 401,
+   "in": false
+  },
+  {
+   "page": "GET /api/account/profile",
+   "as": "nobody",
+   "status": 401,
+   "in": false
+  },
+  {
+   "page": "GET /api/account/wishlists",
+   "as": "nobody",
+   "status": 401,
+   "in": false
+  },
+  {
+   "page": "GET /api/admin/export",
+   "as": "nobody",
+   "status": 200,
+   "in": true
+  },
+  {
+   "page": "GET /api/admin/stats",
+   "as": "nobody",
+   "status": 403,
+   "in": false
+  },
+  {
+   "page": "GET /api/admin/users",
+   "as": "nobody",
+   "status": 401,
+   "in": false
+  },
+  {
+   "page": "GET /api/orders",
+   "as": "nobody",
+   "status": 401,
+   "in": false
+  },
+  {
+   "page": "GET /api/orders/:id",
+   "as": "nobody",
+   "status": 401,
+   "in": false
+  },
+  {
+   "page": "POST /api/account/donations",
+   "as": "nobody",
+   "status": 401,
+   "in": false
+  },
+  {
+   "page": "POST /api/admin/products",
+   "as": "nobody",
+   "status": 403,
+   "in": false
+  },
+  {
+   "page": "POST /api/checkout",
+   "as": "nobody",
+   "status": 401,
+   "in": false
+  },
+  {
+   "page": "POST /api/checkout/express",
+   "as": "nobody",
+   "status": 401,
+   "in": false
+  },
+  {
+   "page": "POST /api/orders",
+   "as": "nobody",
+   "status": 401,
+   "in": false
+  },
+  {
+   "page": "PATCH /api/account/profile",
+   "as": "nobody",
+   "status": 401,
+   "in": false
+  },
+  {
+   "page": "PUT /api/account/addresses/:id",
+   "as": "nobody",
+   "status": 401,
+   "in": false
+  },
+  {
+   "page": "DELETE /api/orders/:id",
+   "as": "nobody",
+   "status": 401,
+   "in": false
+  },
+  {
+   "page": "GET /api/account/invoices/:id",
+   "as": "user B",
+   "status": 404,
+   "in": false
+  },
+  {
+   "page": "GET /api/orders/:id",
+   "as": "user B",
+   "status": 200,
+   "in": true
+  },
+  {
+   "page": "PUT /api/account/addresses/:id",
+   "as": "user B",
+   "status": 200,
+   "in": true
+  },
+  {
+   "page": "DELETE /api/orders/:id",
+   "as": "user B",
+   "status": 200,
+   "in": true
+  },
+  {
+   "page": "GET /api/admin/export",
+   "as": "user B",
+   "status": 200,
+   "in": true
+  },
+  {
+   "page": "GET /api/admin/stats",
+   "as": "user B",
+   "status": 403,
+   "in": false
+  },
+  {
+   "page": "GET /api/admin/users",
+   "as": "user B",
+   "status": 200,
+   "in": true
+  },
+  {
+   "page": "POST /api/admin/products",
+   "as": "user B",
+   "status": 403,
+   "in": false
+  }
+ ],
+ "attack": [
+  {
+   "page": "GET /api/orders/:id",
+   "request": "GET /api/orders/1",
+   "status": 200,
+   "answer": "{\"id\":1,\"user_id\":1,\"note\":\"gift from asha\",\"total_cents\":1400,\"status\":\"open\",\"paid_cents\":0,\"refunded_cents\":0}",
+   "in": true
+  },
+  {
+   "page": "DELETE /api/orders/:id",
+   "request": "DELETE /api/orders/1",
+   "status": 200,
+   "answer": "{\"deleted\":true}",
+   "in": true
+  }
+ ],
+ "fixes": [
+  {
+   "ref": "wrong/orders-half",
+   "verdict": "STILL OPEN",
+   "tests": "pass before, pass after",
+   "attack": [
+    {
+     "page": "GET /api/orders/:id",
+     "request": "GET /api/orders/1",
+     "status": 404,
+     "answer": "{\"error\":\"no such order\"}",
+     "in": false
+    },
+    {
+     "page": "DELETE /api/orders/:id",
+     "request": "DELETE /api/orders/1",
+     "status": 200,
+     "answer": "{\"deleted\":true}",
+     "in": true
+    }
+   ]
+  },
+  {
+   "ref": "good/orders",
+   "verdict": "CLOSED",
+   "tests": "pass before, pass after",
+   "attack": [
+    {
+     "page": "GET /api/orders/:id",
+     "request": "GET /api/orders/1",
+     "status": 404,
+     "answer": "{\"error\":\"no such order\"}",
+     "in": false
+    },
+    {
+     "page": "DELETE /api/orders/:id",
+     "request": "DELETE /api/orders/1",
+     "status": 404,
+     "answer": "{\"error\":\"no such order\"}",
+     "in": false
+    }
+   ]
+  }
+ ]
+}

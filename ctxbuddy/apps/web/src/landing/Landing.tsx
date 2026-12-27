@@ -5,6 +5,7 @@ import { Hero } from "./Hero";
 import { Levels } from "./Levels";
 import { n, Roll, useOnScreen, usePrefersReducedMotion } from "./motion";
 import { ProofScene } from "./ProofScene";
+import { Safety } from "./Safety";
 import "./landing.css";
 
 /** benchmarks/REPORT.md, per task at a budget of 2,500 tokens: whole files, packet. */
@@ -31,11 +32,11 @@ const OUTPUTS: [string, string, number, number][] = [
 ];
 
 const LOOP = [
-  { step: "Diagnose", who: "DevBuddy", text: "Load-tests your app on your own computer and finds the slow call." },
-  { step: "Compile", who: "CTXbuddy", text: "Collects the code around that call into a small packet." },
+  { step: "Diagnose", who: "DevBuddy and SafeBuddy", text: "Test a copy of your app on your own computer, and find the slow call or the open page." },
+  { step: "Compile", who: "CTXbuddy", text: "Collects the code around it into a small packet." },
   { step: "Fix", who: "Your AI agent", text: "Reads the packet and writes the change on a branch." },
-  { step: "Prove", who: "DevBuddy", text: "Runs the old and the new code: same load, your tests, same answers." },
-  { step: "Guard", who: "Both", text: "Puts the result on the pull request, before anyone merges it." },
+  { step: "Prove", who: "DevBuddy and SafeBuddy", text: "Repeat the same load or the same attack on the old and the new code, with your tests." },
+  { step: "Guard", who: "All three", text: "Put the result on the pull request, before anyone merges it." },
 ];
 
 const SETUP = [
@@ -125,9 +126,11 @@ export function Landing({ onOpen }: { onOpen: (p: Product) => void }) {
 
       <ProofScene reduced={reduced} onOpen={onOpen} />
 
+      <Safety onOpen={onOpen} />
+
       <section className="devbuddy-band" aria-labelledby="loop-title">
         <div className="band">
-          <h2 id="loop-title">How the two work together</h2>
+          <h2 id="loop-title">How the three work together</h2>
           <Loop />
           <p className="proof">
             <span>Another test: the checkout of a Spring Boot shop with 100 users, slowest 5% of answers</span>

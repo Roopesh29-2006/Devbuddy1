@@ -27,6 +27,7 @@ import { CompareView } from "./components/CompareView";
 import { DevBuddyView } from "./components/DevBuddyView";
 import { HomeView } from "./components/HomeView";
 import { ProjectView } from "./components/ProjectView";
+import { SecurityView } from "./components/SecurityView";
 import { ProductBar, SiteBar, productFromHash, productHash, type Product } from "./components/ProductBar";
 import { ConnectAgentView } from "./components/ConnectAgentView";
 import { FinOpsTelemetryTab } from "./components/FinOpsTelemetryTab";
@@ -78,6 +79,7 @@ const PAGE_TITLES: Record<Product, string> = {
   home: "CTXbuddy: your AI reads only the code it needs",
   ctx: "CTXbuddy",
   devbuddy: "CTX//COMPILE — Live AST Context Compiler & Adaptive Router",
+  safebuddy: "SafeBuddy, CTXbuddy",
   project: "My project, CTXbuddy",
 };
 
@@ -967,6 +969,7 @@ export default function App() {
     >
       {isDevBuddy ? <ProductBar product={product} onChange={setProduct} /> : <SiteBar product={product} onChange={setProduct} />}
       {product === "home" && <HomeView onOpen={setProduct} />}
+      {product === "safebuddy" && <SecurityView repoPath={repoPath} />}
       {product === "project" && <ProjectView repoPath={repoPath} backendOnline={backendOnline} />}
       {product === "devbuddy" && <DevBuddyView repoPath={repoPath} backendOnline={backendOnline} />}
 

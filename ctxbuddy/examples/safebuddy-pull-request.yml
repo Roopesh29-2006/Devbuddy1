@@ -1,0 +1,75 @@
+# SafeBuddy on every pull request of your project. Copy this file to .github/workflows/ there.
+#
+# It attacks the app before and after the change, and fails when the change opens a proven hole.
+# To make that block the merge: Settings > Rules (or Branches) > require the check "No new security hole".
+#
+# A person allows the attacks once, with `onGitHub: true` in the safebuddy.yml of the main branch.
+# Without it, only new keys and libraries are compared, and the check ends as NOT CHECKED.
+name: SafeBuddy
+
+# Never pull_request_target: that would give the code of strangers your secrets.
+on:
+  pull_request:
+
+permissions:
+  contents: read
+  pull-requests: write # the comment
+  security-events: write # the Security page
+  actions: read # needed for the upload in private repositories
+
+concurrency:
+  group: safebuddy-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  safebuddy:
+    name: No new security hole
+    # SafeBuddy refuses to attack on your own runners.
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: app
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/checkout@v4
+        with:
+          repository: mukeshs464/CTXbuddy
+          # Better: the number of the commit that you tried out, so that nothing changes by itself.
+          ref: perf/one-product
+          path: ctxbuddy
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      # For a Python app, also: actions/setup-python, and your packages.
+
+      - name: Build SafeBuddy
+        working-directory: ctxbuddy
+        run: npm ci --no-audit --no-fund && npm run build
+
+      - name: Attack the app before and after the change
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          # Names of branches are written by strangers: a value, never a part of the command.
+          BASE_REF: ${{ github.base_ref }}
+        run: >
+          node ctxbuddy/packages/pr-bot/dist/cli.js safebuddy
+          --repo app
+          --base "origin/$BASE_REF"
+          --sarif safebuddy.sarif
+          --post-github
+
+      # Private repositories need GitHub Code Security for this step. The result above counts without it.
+      - uses: github/codeql-action/upload-sarif@v4
+        if: ${{ !cancelled() && hashFiles('safebuddy.sarif') != '' }}
+        continue-on-error: true
+        with:
+          sarif_file: safebuddy.sarif
+          checkout_path: ${{ github.workspace }}/app
+          category: safebuddy-pull-request

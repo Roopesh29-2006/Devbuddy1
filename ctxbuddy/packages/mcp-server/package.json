@@ -12,6 +12,18 @@
     "./report": {
       "types": "./dist/report.d.ts",
       "default": "./dist/report.js"
+    },
+    "./audit": {
+      "types": "./dist/auditRun.d.ts",
+      "default": "./dist/auditRun.js"
+    },
+    "./security": {
+      "types": "./dist/safebuddy/saved.d.ts",
+      "default": "./dist/safebuddy/saved.js"
+    },
+    "./pull-request": {
+      "types": "./dist/safebuddy/pullRequest.d.ts",
+      "default": "./dist/safebuddy/pullRequest.js"
     }
   },
   "bin": {
@@ -21,7 +33,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "node --test dist/**/*.test.js"
+    "test": "node --test \"dist/**/*.test.js\""
   },
   "dependencies": {
     "@ctx-compile/compiler": "*",

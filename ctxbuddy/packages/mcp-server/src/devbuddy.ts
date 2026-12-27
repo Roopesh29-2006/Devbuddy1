@@ -227,7 +227,7 @@ export function proveArgs(jar: string, input: ProveInput): string[] {
 
 // ---------- jobs ----------
 
-export type JobKind = "diagnose" | "prove_fix" | "sustain";
+export type JobKind = "diagnose" | "prove_fix" | "sustain" | "security_check" | "prove_security_fix";
 export type JobState = "running" | "done" | "failed";
 
 export interface Job {
@@ -281,6 +281,29 @@ export class JobManager {
   private newId(kind: JobKind): string {
     const t = this.now().toISOString().replace(/[-:]/g, "").replace(/\..*$/, "");
     return `${kind}-${t}-${randomBytes(2).toString("hex")}`;
+  }
+
+  /** Runs our own work as a job and returns at once. `work` says each line of progress and returns the files it wrote. */
+  run(kind: JobKind, repoPath: string, label: string, work: (say: (line: string) => void) => Promise<string[]>): Job {
+    const job: Job = { id: this.newId(kind), kind, repoPath, label, state: "running", startedAt: this.now().toISOString(), lines: [], evidence: [] };
+    this.jobs.set(job.id, job);
+    const say = (line: string) => {
+      job.lines.push(line);
+      if (job.lines.length > MAX_LINES) job.lines.shift();
+    };
+    void work(say)
+      .then((files) => {
+        job.evidence.push(...files);
+        job.state = "done";
+      })
+      .catch((e: Error) => {
+        addNote(job, e.message);
+        job.state = "failed";
+      })
+      .finally(() => {
+        job.endedAt = this.now().toISOString();
+      });
+    return job;
   }
 
   /** Starts DevBuddy and returns at once; `after` runs when the process ends (before the job is marked done). */

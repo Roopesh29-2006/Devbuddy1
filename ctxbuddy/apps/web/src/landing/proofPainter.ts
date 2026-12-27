@@ -54,7 +54,7 @@ function drawLane(c: CanvasRenderingContext2D, lane: Lane, load: Load, t: number
   const dbW = small ? 54 : 92;
   const gap = small ? 44 : lerp(70, 110, clamp((lane.w - 480) / 300));
   const top = tiny ? 22 : small ? 30 : 50;
-  const bottom = tiny ? 10 : small ? 32 : 52;
+  const bottom = tiny ? 10 : small ? 40 : 52;
   const page = { x: lane.x, y: lane.y + top, w: lane.w - dbW - gap, h: lane.h - top - bottom };
   const dbH = Math.min(page.h, small ? 64 : 100);
   const db = { x: lane.x + lane.w - dbW, y: page.y + page.h / 2 - dbH / 2, h: dbH };

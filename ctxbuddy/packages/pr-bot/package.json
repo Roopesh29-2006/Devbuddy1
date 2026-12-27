@@ -10,10 +10,11 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "node --test dist/**/*.test.js"
+    "test": "node --test \"dist/**/*.test.js\""
   },
   "dependencies": {
     "@ctx-compile/compiler": "*",
+    "@ctx-compile/mcp-server": "*",
     "@ctx-compile/router": "*"
   },
   "devDependencies": {

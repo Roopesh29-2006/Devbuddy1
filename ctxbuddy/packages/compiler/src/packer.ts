@@ -62,6 +62,7 @@ function namedSymbols(sorted: SymbolNode[], task: string, focusSymbols: string[]
   const pages = new Set(pagesIn(task));
   const named = sorted.filter(
     (s) =>
+      focus.has(s.id.toLowerCase()) ||
       focus.has(s.name.toLowerCase()) ||
       focus.has(s.qualifiedName.toLowerCase()) ||
       words.has(s.name) ||

@@ -69,6 +69,8 @@ export interface RouterMount {
   targetName: string;
   /** Normalized mount prefix (e.g. "/api/client") */
   prefix: string;
+  /** The module, when it is required in the mount itself: `app.use("/x", require("./x"))`. */
+  spec?: string;
 }
 
 export interface FileInfo {

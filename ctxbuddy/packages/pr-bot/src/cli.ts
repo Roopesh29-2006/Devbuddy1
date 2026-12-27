@@ -5,6 +5,7 @@ import {
   analyzePullRequest,
   postOrUpdateGitHubComment,
 } from "./analyzePr.js";
+import { pullRequestOf } from "./event.js";
 
 interface CliArgs {
   repo: string;
@@ -61,45 +62,19 @@ function parseCliArgs(argv: string[]): CliArgs {
   return args;
 }
 
-async function resolvePrNumberFromEnv(): Promise<{
-  prNumber: number | null;
-  eventPrTitle?: string;
-}> {
-  if (process.env.PR_NUMBER) {
-    const num = Number(process.env.PR_NUMBER);
-    if (Number.isInteger(num) && num > 0) {
-      return { prNumber: num };
-    }
-  }
-
-  const eventPath = process.env.GITHUB_EVENT_PATH;
-  if (eventPath) {
-    try {
-      const raw = await fs.readFile(eventPath, "utf-8");
-      const event = JSON.parse(raw) as {
-        number?: number;
-        pull_request?: { number?: number; title?: string };
-      };
-      const num = event.pull_request?.number ?? event.number ?? null;
-      return {
-        prNumber: typeof num === "number" && num > 0 ? num : null,
-        eventPrTitle: event.pull_request?.title,
-      };
-    } catch {
-      return { prNumber: null };
-    }
-  }
-
-  return { prNumber: null };
-}
-
 async function main(): Promise<void> {
+  if (process.argv[2] === "safebuddy") {
+    const { safebuddyPull } = await import("./safebuddy.js");
+    process.exitCode = await safebuddyPull(process.argv.slice(3));
+    return;
+  }
   const args = parseCliArgs(process.argv.slice(2));
 
   if (args.help) {
     console.log(
       [
         "Usage: ctx-pr-bot [options]",
+        "       ctx-pr-bot safebuddy --base <ref> [options]   (security: see safebuddy --help)",
         "",
         "Analyzes PR blast radius using Tree-sitter AST + Personalized PageRank.",
         "",
@@ -118,14 +93,14 @@ async function main(): Promise<void> {
     return;
   }
 
-  const envPr = await resolvePrNumberFromEnv();
+  const envPr = pullRequestOf();
 
   const report = await analyzePullRequest({
     repoPath: path.resolve(args.repo),
     baseRef: args.base,
     headRef: args.head,
     changedFiles: args.changed,
-    prTitle: args.title ?? envPr.eventPrTitle,
+    prTitle: args.title ?? envPr.title,
     tokenBudget: args.budget,
   });
 
@@ -168,5 +143,6 @@ async function main(): Promise<void> {
 
 main().catch((err) => {
   console.error(err instanceof Error ? err.message : err);
-  process.exit(1);
+  // For SafeBuddy, 1 means a proven hole; a check that stopped has proven nothing.
+  process.exit(process.argv[2] === "safebuddy" ? 2 : 1);
 });

@@ -33,7 +33,7 @@ flowchart LR
 
 Reproducible via `npm run benchmark` (`node benchmarks/run.mjs`) across **10 realistic coding tasks** spanning both a 12-file polyglot TypeScript/Python microservice fixture (`benchmarks/fixtures`, 10,046 tokens) and the live `COMPILER_FOR_AI` monorepo (`packages/`, 247,741 tokens). Full breakdown in [benchmarks/REPORT.md](benchmarks/REPORT.md).
 
-Measured next to rtk, ccusage and the same agent without CTXbuddy, including where they do better: [benchmarks/COMPARISON.md](benchmarks/COMPARISON.md). In three real tasks the agent solved the same with 8% fewer tokens, so do not expect the savings of the table below for a whole chat.
+Measured next to rtk, ccusage and the same agent without CTXbuddy, including where they do better: [benchmarks/COMPARISON.md](benchmarks/COMPARISON.md). In three real tasks the agent solved the same with 8% fewer tokens, so do not expect the savings of the table below for a whole chat. In a replay of one person's chats in six projects, [switching off what a project never uses](#where-the-tokens-go-and-what-ctxbuddy-takes-out) would have taken out another 14 to 63% of all tokens sent.
 
 Pricing model: Frontier = **$2.50 / 1M input tokens** (Baselines A & B, and compiled tasks with `complexity >= 0.55`); Fast = **$0.15 / 1M input tokens** (compiled tasks with `complexity < 0.55`).
 
@@ -133,6 +133,22 @@ The test hook changes `npm test` into `ctx-compile run -- npm test`, so Claude C
 
 `node packages/mcp-server/dist/cli.js report --repo <project folder>` shows tokens saved on command output, outputs that could have been shortened but were not, and tokens and cost per day, model and chat, with helper agents apart, from Claude Code's own logs. `--by week`, `--by month` and `--by window` (the 5-hour windows of Claude plans, all projects) group it differently, and `--json` prints the data. Costs use API list prices; put your own in `~/.ctx-compile/prices.json`. What your own filters would have removed counts as well. The dashboard shows the same, and also today, the last hour and the current 5-hour window for all projects.
 
+#### Where the tokens go, and what CTXbuddy takes out
+An agent sends the whole chat again with every request. So text that is there from the start costs the most, and it is easy to miss: the names, instructions and skills of every connected connector and plugin.
+
+```bash
+node packages/mcp-server/dist/cli.js audit <project folder>          # what your own chats spent tokens on, and what CTXbuddy would have taken out
+node packages/mcp-server/dist/cli.js slim <project folder>           # connectors and plugins this project never used; --apply switches them off here only, --undo takes it back
+node packages/mcp-server/dist/cli.js prove <project folder> --commit <a commit with tests> --check "npm test"   # the same task without and with CTXbuddy, by your own Claude
+```
+
+- **`audit`** replays Claude Code's logs of the last 30 days (`--days`), on your computer only. The size of every request is the exact number from the log. How a request splits up is counted with another tokenizer and scaled to the exact size of the chat's first request.
+- **`slim`** names a connector or plugin when no chat of this project used it in that time, or when the same tools are there twice. `--more` adds Claude Code's own tools that were never used, such as the second shell on Windows. It writes only to the project's `.claude/settings.local.json` and needs `--apply`. After your next chat, run it again: it then shows the measured size before and after. Of a connector that belongs to the Claude app itself, the tool names go and its short instructions may stay.
+- **`prove`** copies the project to the temp folder several times, gives each copy the same task, and lets your check decide what is right. With `--commit`, Claude starts from the version before that commit and never sees its tests. Code works out the verdict: SAVES TOKENS, NO CLEAR DIFFERENCE, COSTS MORE, WORSE RESULT or NOT PROVEN. It uses your own Claude plan or credit, so it starts only with `--yes`.
+- While you work, a hook leaves out lines that a chat already shows, for example of a file printed twice, and says where they are. Results of tests are never left out this way, a helper agent has a memory of its own, `/compact` clears it, and when Claude makes the same call again it gets everything. Stored are only hashes of the lines and which call showed them, for three days.
+
+Measured results, with their limits: [benchmarks/COMPARISON.md](benchmarks/COMPARISON.md).
+
 #### How the code is chosen
 Every function, method, class and page gets four scores from 0 to 1 (`packages/compiler/src/rank.ts`):
 
@@ -158,6 +174,7 @@ Each piece says why it is there (`named in the request`, `called by findOrders`,
 
 - **Tokens of this chat:** used, saved by CTX, and left until the chat's window is full.
 - **Claude's limits:** how much of your plan's 5-hour and weekly limit is used, as in Claude's own usage box. In a terminal or VS Code these are the numbers from the chat's last answer.
+- **Claude's memory of this chat:** after about an hour without a message (five minutes with some accounts), the next message sends the whole chat again at the full price. For a chat above 50k tokens the line shows the last 15 minutes, and after them how much the next message sends again. For a new topic, a new chat is then cheaper.
 - **Details:** in the desktop app, point at a number. The *Details* button or `/ctx` unfolds the line: reset times and whether the limits last at this pace, the cost of the chat (an estimate at API prices), each piece of the last packet with the reason for it, and the files Claude opened afterwards and whether CTX had sent them.
 
 It updates after every answer, every minute, and during long answers. The limits need a Claude subscription. "Saved" compares with sending the same files whole and the command output in full. The panel only reads; it changes nothing that Claude sees.
@@ -237,6 +254,9 @@ Costs from Claude Code's logs use API list prices, like `report`; a `+` means th
 | `prove_fix` | Needs only the project, the endpoint and the branch with the fix, all committed. "Before" is the open commit; when the fix branch itself is open, it is the commit where that branch left `main`. It starts both versions in separate copies, compares load results, answers and tests, and code gives the verdict: `PROVEN`, `IMPROVED`, `NO REAL CHANGE`, `WORSE` or `BROKE SOMETHING`. |
 | `job_status` | Waits for a run and returns the result. |
 
+#### SafeBuddy: security
+SafeBuddy attacks a copy of the project's own app on this computer, gives each proven hole to Claude, and repeats the attack to prove the fix. Today it checks access (login, owner, admin, own role), leaked keys, old libraries, headers, cookies, other websites, exposed files, logs, prices, payment messages, private data in the test database and the rights of its user. In Claude: *"Use SafeBuddy on this project."* For a website address it does a light check without attacks: `ctx-compile safebuddy site <address>`. The dashboard shows the results, and [a check for GitHub](docs/SAFEBUDDY.md#on-a-pull-request) blocks pull requests that open a proven hole. What it needs, what it does not check and its safety rules: [docs/SAFEBUDDY.md](docs/SAFEBUDDY.md).
+
 You can also compile context directly from the CLI:
 
 ```bash
@@ -277,6 +297,8 @@ npm run pr-bot -- --repo . --changed packages/compiler/src/packer.ts,packages/co
 
 Or enable automated Pull Request comments via [.github/workflows/ctx-pr-bot.yml](.github/workflows/ctx-pr-bot.yml) — on every PR open/sync, the bot computes AST blast radius (`LOW` / `MEDIUM` / `HIGH` risk, impacted symbols, cross-file hops, token & cost savings, recommended Fast/Frontier review model) and idempotently posts or updates a single PR comment (`<!-- ctx-compile-pr-bot -->`).
 
+`ctx-pr-bot safebuddy --base origin/main` is the security check for pull requests. It ends with an error when the change opens a proven hole: [docs/SAFEBUDDY.md](docs/SAFEBUDDY.md#on-a-pull-request).
+
 ### Production Deployment (Docker, Render, Vercel)
 - **Docker Compose (Full Stack):** Boot the Router API (port `4100`, persistent SQLite volume `ctx_data:/data`) + Web Dashboard (port `4173`):
   ```bash
@@ -293,14 +315,15 @@ Or enable automated Pull Request comments via [.github/workflows/ctx-pr-bot.yml]
 .
 ├── .github/workflows/
 │   ├── tests.yml      # Build and all tests on Linux and Windows, on every push
-│   └── ctx-pr-bot.yml # Automated GitHub Action posting AST blast-radius PR comments
+│   └── ctx-pr-bot.yml # Blast-radius comment and security check on every pull request
 ├── packages/
 │   ├── compiler/      # @ctx-compile/compiler — Tree-sitter AST parser, .ctxignore, incremental cache, RepoWatcher, ranking, packer
 │   ├── mcp-server/    # @ctx-compile/mcp-server — MCP stdio server, CLI compiler, and `ctx-compile init` auto-installer
 │   ├── router/        # @ctx-compile/router — SQLite SaaS store, scoped API keys, complexity router, Tree-sitter syntax gate, GitHub loader, OpenAI proxy
-│   └── pr-bot/        # @ctx-compile/pr-bot — PR diff blast-radius analyzer and idempotent GitHub comment poster
+│   └── pr-bot/        # @ctx-compile/pr-bot — PR diff blast-radius analyzer, SafeBuddy's check for pull requests, and idempotent GitHub comment poster
 ├── apps/
 │   └── web/           # React 19 + Vite + Tailwind + React Flow dashboard (Simple, Compare, Pro, Workspaces, Connect Agent) + vercel.json
+├── examples/          # Practice apps with planted holes that test SafeBuddy
 ├── benchmarks/        # Synthetic TS/Python microservice fixtures, 10-task benchmark suite, REPORT.md & results.json
 ├── scripts/
 │   └── dev.mjs        # One-command full-stack launcher (`npm run dev` / `node scripts/dev.mjs --check`)
