@@ -225,7 +225,7 @@ class CallSitesTest {
                 import threading, time
                 told = []
                 def report(*a): pass
-                report.worked = told.append
+                report.worked = lambda *a: told.append(a[0])
                 def busy(self, environ, start_response):
                     end = time.thread_time_ns() + 60_000_000
                     while time.thread_time_ns() < end: pass
@@ -245,6 +245,45 @@ class CallSitesTest {
                 assert len(told) == 1, "another thread's time says nothing"
                 answer = Slow()({}, None); answer.close(); answer.close()
                 assert len(told) == 2, told
+                # SQLite works inside the app's process: the app, the database and DevBuddy each get their own part, once
+                def burn(ms):
+                    end = time.thread_time_ns() + ms * 1_000_000
+                    while time.thread_time_ns() < end: pass
+                class Kind:
+                    database_system = "sqlite"
+                class dbapi:
+                    class CursorTracer:
+                        _db_api_integration = Kind()
+                        def traced_execution(self, cursor, query_method, *args):
+                            burn(40)
+                            assert query_method.__name__ == "execute"
+                            return query_method(*args)
+                    class TracedCursorProxy:
+                        def __init__(self, cursor): self.__wrapped__, self._self_cursor_tracer = cursor, dbapi.CursorTracer()
+                        def execute(self, sql): return self._self_cursor_tracer.traced_execution(self.__wrapped__, self.__wrapped__.execute, sql)
+                class Cursor:
+                    def __init__(self): self.rows = [(1,), (2,)]
+                    def execute(self, sql): burn(100); time.sleep(0.05); return sql
+                    def fetchall(self): burn(60); return "rows"
+                    def fetchone(self): return self.rows.pop(0) if self.rows else None
+                    def __iter__(self): return iter(["whole"])
+                d.driver_calls(dbapi)
+                all = []
+                report.worked = lambda *a: all.append([round(x / 1e6) for x in a])
+                def page(self, environ, start_response):
+                    burn(80)
+                    c = dbapi.TracedCursorProxy(Cursor())
+                    assert c.execute("canary") == "canary" and c.fetchall() == "rows" and list(c) == [(1,), (2,)]
+                    burn(80)
+                    return [b"x"]
+                class Shop: pass
+                Shop.__call__ = d.counted(page, lambda before: None if before else report)
+                Shop()({}, None); Shop()({}, None)
+                for cpu, database, own in all:  # Windows counts in steps of 16 ms
+                    assert 125 <= cpu <= 235 and 175 <= database <= 700 and 24 <= own <= 300, all
+                assert len(all) == 2, all
+                Kind.database_system = "postgresql"
+                assert list(dbapi.TracedCursorProxy(Cursor())) == ["whole"], "another driver's rows are already here"
                 print("fine")
                 """.formatted(dir, pkg));
         Process p = new ProcessBuilder(python, "main.py").directory(app.toFile()).redirectErrorStream(true).start();
@@ -259,12 +298,18 @@ class CallSitesTest {
         calls("a", 3, "q", "app.py|3|page");
         request("a", 100);
         assertNull(read().work(), "not measured is not zero");
-        span("a", 1, 0, "devbuddy.cpu.ns", "80" + MS);
+        span("a", 1, 0, "devbuddy.cpu.ns", "80" + MS, "devbuddy.db.ns", "10" + MS, "devbuddy.own.ns", "6" + MS, "devbuddy.process", "71");
         request("b", 100);
-        span("b", 1, 0, "devbuddy.cpu.ns", "40" + MS);
-        span("another page", 1, 0, "devbuddy.cpu.ns", "900" + MS);
+        span("b", 1, 0, "devbuddy.cpu.ns", "40" + MS, "devbuddy.db.ns", "0", "devbuddy.own.ns", "0", "devbuddy.process", "72");
+        span("another page", 1, 0, "devbuddy.cpu.ns", "900" + MS, "devbuddy.process", "73");
         CallSites.Work w = read().work();
-        assertEquals(new CallSites.Work(2, 60, 1.5), w);
+        assertEquals(new CallSites.Work(2, 60.0, 5, 3, 2), w);
+        calls("c", 2, "q", "app.py|3|page");
+        request("c", 100);
+        span("c", 1, 0, "devbuddy.cpu.ns", "900" + MS, "devbuddy.db.ns", "0", "devbuddy.own.ns", "0", "devbuddy.process", "72");
+        w = read().work();
+        assertEquals(2, w.requests(), "a driver whose time is unknown: its work may be in the calculating, so that isn't used");
+        assertEquals(60.0, w.cpuMs());
     }
 
     private void sent(String trace, int pieces, int bytes, int ms, int total) {

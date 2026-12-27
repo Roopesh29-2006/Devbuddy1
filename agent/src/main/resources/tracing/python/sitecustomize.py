@@ -174,7 +174,7 @@ def install(trace_file, sample, lib, round_file, calls):
 
         def report(pieces, size, sending, total):
             write(("sent.pieces", pieces), ("sent.bytes", size), ("sent.ns", sending), ("sent.total.ns", total))
-        report.worked = lambda ns: write(("cpu.ns", ns))
+        report.worked = lambda cpu, database, own: write(("cpu.ns", cpu), ("db.ns", database), ("own.ns", own), ("process", os.getpid()))
         return report
 
     def count_pieces(module, cls):
@@ -232,13 +232,16 @@ def install(trace_file, sample, lib, round_file, calls):
     when_imported("sqlalchemy", "SQLAlchemyInstrumentor")
     when_imported("requests", "RequestsInstrumentor")
 
-    def pool(name, module, hook):
+    def pool(name, module, hook, what="pool "):
         def on(m):
             try:
                 hook(m)
             except Exception as e:
-                note("failed pool " + name + " " + type(e).__name__)
+                note("failed " + what + name + " " + type(e).__name__)
         register_post_import_hook(on, module)
+
+    pool("driver", "opentelemetry.instrumentation.dbapi", calls.driver_calls, "parts ")
+    pool("engine", "opentelemetry.instrumentation.sqlalchemy.engine", calls.engine_calls, "parts ")
 
     pool("sqlalchemy", "sqlalchemy.util.queue", calls.sqlalchemy_pool)
     pool("psycopg", "psycopg_pool.pool", calls.psycopg_pool)

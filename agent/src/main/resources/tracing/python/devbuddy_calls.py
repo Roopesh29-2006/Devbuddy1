@@ -224,25 +224,109 @@ def busy_time():
         return None
 
 
+APP, DATABASE, OWN = range(3)
+
+
+class Parts(threading.local):
+    """Whose time this thread is spending: the app's, the database's or DevBuddy's. Always exactly one of them, so no moment
+    counts twice. SQLite works inside the app's process, so its processor time would else look like the app's calculating."""
+
+    def __init__(self):
+        self.now = APP
+        self.since = None
+        self.busy = [0, 0, 0]
+        self.passed = [0, 0, 0]
+
+
+parts = Parts()
+
+
+def turn(part):
+    """From now on this thread's time belongs to {part}. Returns whose it was."""
+    busy, passed = busy_time() or 0, time.perf_counter_ns()
+    before = parts.now
+    if parts.since is not None:
+        parts.busy[before] += busy - parts.since[0]
+        parts.passed[before] += passed - parts.since[1]
+    parts.since = (busy, passed)
+    parts.now = part
+    return before
+
+
+def belongs(call, part):
+    """{call}, with its time counted for {part}."""
+    @functools.wraps(call)
+    def timed_call(*args, **kwargs):
+        before = turn(part)
+        try:
+            return call(*args, **kwargs)
+        finally:
+            turn(before)
+    return timed_call
+
+
+def so_far():
+    """(the app's processor time, the database's time, DevBuddy's time) of this thread in ns; None where Python can't tell."""
+    if busy_time() is None:
+        return None
+    turn(parts.now)
+    return parts.busy[APP], parts.passed[DATABASE], parts.passed[OWN]
+
+
+def driver_calls(module):
+    """OpenTelemetry's wrapper around a driver's calls: the call itself is the database, all around it is DevBuddy."""
+    original = module.CursorTracer.traced_execution
+
+    def traced_execution(self, cursor, query_method, *args, **kwargs):
+        return original(self, cursor, belongs(query_method, DATABASE), *args, **kwargs)
+
+    module.CursorTracer.traced_execution = belongs(traced_execution, OWN)
+
+    def fetch(name):
+        def fetched(self, *args, **kwargs):
+            before = turn(OWN)
+            try:
+                call = getattr(self.__wrapped__, name)
+                # SQLite finds the rows only while they are read; other databases have already sent them
+                turn(DATABASE if in_process(self) else before)
+                return call(*args, **kwargs)
+            finally:
+                turn(before)
+        return fetched
+
+    def in_process(cursor):
+        return cursor._self_cursor_tracer._db_api_integration.database_system == "sqlite"
+
+    for name in ("fetchone", "fetchmany", "fetchall"):
+        setattr(module.TracedCursorProxy, name, fetch(name))
+    module.TracedCursorProxy.__iter__ = lambda self: iter(self.fetchone, None) if in_process(self) else iter(self.__wrapped__)
+
+
+def engine_calls(module):
+    """What OpenTelemetry does before and after each of SQLAlchemy's calls is DevBuddy's time."""
+    module.EngineTracer._before_cur_exec = belongs(module.EngineTracer._before_cur_exec, OWN)
+    module._after_cur_exec = belongs(module._after_cur_exec, OWN)
+
+
 def working(report, before):
-    """A function that says, once, how long this thread has calculated since {before}; None when nobody wants to know."""
+    """A function that says, once, what this thread did since {before}; None when nobody wants to know."""
     tell, thread = getattr(report, "worked", None), threading.get_ident()
     if tell is None or before is None:
         return None
 
     def worked():
         if threading.get_ident() == thread:  # another thread's time says nothing about this request
-            tell(max(0, busy_time() - before))
+            tell(*(max(0, now - then) for now, then in zip(so_far(), before)))
     return worked
 
 
 def counted(call, traced):
     """A WSGI app's __call__, with the answers of traced requests counted. {traced}: () -> a function that takes the
     counts, or None; called with True before the request and with False after it, in the request's thread. When that
-    function has a {worked}, it gets the time this thread calculated for the request."""
+    function has a {worked}, it gets what this thread did for the request: see so_far."""
     @functools.wraps(call)
     def answer(self, environ, start_response):
-        begun, before = time.perf_counter_ns(), busy_time()
+        begun, before = time.perf_counter_ns(), so_far()
         traced(True)
         body = call(self, environ, start_response)
         report = traced(False)

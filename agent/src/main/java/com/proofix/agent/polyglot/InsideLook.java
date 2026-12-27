@@ -99,9 +99,10 @@ public final class InsideLook {
 
     /**
      * What the traced requests of one level say, on average per request. Null fields were not measured. {@code timed}: the
-     * requests {@code cpuMs} comes from.
+     * requests {@code cpuMs} comes from; {@code serverMs}: without DevBuddy's own part; {@code processes}: that answered, 0
+     * when unknown. No moment is in two of the times.
      */
-    public record Inside(long traced, Double dbCalls, List<Repeat> repeated, Double waitMs, Double cpuMs, long timed, Double dbMs, double serverMs) {}
+    public record Inside(long traced, Double dbCalls, List<Repeat> repeated, Double waitMs, Double cpuMs, long timed, Double dbMs, double serverMs, int processes) {}
 
     /** Null when no request of the last check with this many users was traced. */
     public synchronized Inside inside(int users) {
@@ -111,8 +112,8 @@ public final class InsideLook {
         CallSites.Work w = s.work();
         return new Inside(s.traced(), seen ? s.calls() : null, !seen || !s.known() && s.calls() > 0 ? null : s.repeated().stream().map(r -> r.site() == null ? new Repeat(null, null, r.calls())
                 : new Repeat(r.site().at().function(), r.site().at().file() + " line " + r.site().at().line(), r.calls())).toList(),
-                s.waitMeasured() ? (Double) s.waitMs() : null, w == null ? null : (Double) w.cpuMs(), w == null ? 0 : w.requests(),
-                seen && w != null ? (Double) w.dbMs() : null, s.serverMs());
+                s.waitMeasured() ? (Double) s.waitMs() : null, w == null ? null : w.cpuMs(), w == null ? 0 : w.requests(),
+                seen && w != null ? (Double) w.dbMs() : null, Math.max(0, s.serverMs() - (w == null ? 0 : w.ownMs())), w == null ? 0 : w.processes());
     }
 
     synchronized CallSites sites(int users) {
