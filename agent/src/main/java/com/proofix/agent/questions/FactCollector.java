@@ -169,6 +169,7 @@ public final class FactCollector {
             add(f, id, Fact.Kind.TIME, "time" + with(users), timed ? values("ms", round(l.p50Ms()), "slowestMs", round(l.p95Ms()), "requests", l.requests()) : Map.of(), null);
             if (l != null && l.errors() > 0) add(f, id, Fact.Kind.ERRORS, "failed requests" + with(users), values("failed", l.errors(), "requests", l.requests()), null);
         }
+        add(f, id, Fact.Kind.SHARES, "where the time goes" + with(USERS.get(0)), shares(one), null);
         InsideLook.Inside any = one != null ? one : many;
         add(f, id, Fact.Kind.DB_CALLS, "database calls per request", any == null || any.dbCalls() == null ? Map.of() : values("count", Math.round(any.dbCalls())), null);
         InsideLook.Repeat most = any == null || any.repeated() == null || any.repeated().isEmpty() ? null : any.repeated().get(0);
@@ -190,6 +191,22 @@ public final class FactCollector {
         add(f, id, Fact.Kind.NAMES, "names of values in the address", values("names", SafeNames.values(page.path())), null);
         add(f, id, Fact.Kind.LOGIN, "opened with a login", values("value", login), null);
         return new FactSheet(id, name(page), "GET " + SafeNames.page(page.path(), n), f);
+    }
+
+    /**
+     * The measured shares of the request's time, for every page alike; no judgement. They can overlap: reading an answer of
+     * the database is time in the database and calculating. "Other" is what is left, never below 0.
+     */
+    private static Map<String, Object> shares(InsideLook.Inside i) {
+        if (i == null || i.serverMs() <= 0 || i.cpuMs() == null && i.dbMs() == null && i.waitMs() == null) return Map.of();
+        Object other = i.cpuMs() == null || i.dbMs() == null ? Fact.NOT_MEASURED
+                : percent(i.serverMs() - i.cpuMs() - i.dbMs() - (i.waitMs() == null ? 0 : i.waitMs()), i.serverMs());
+        return values("calculating" + Fact.PERCENT, percent(i.cpuMs(), i.serverMs()), "database" + Fact.PERCENT, percent(i.dbMs(), i.serverMs()),
+                "waiting" + Fact.PERCENT, percent(i.waitMs(), i.serverMs()), "other" + Fact.PERCENT, other, "requests", i.cpuMs() == null ? i.traced() : i.timed());
+    }
+
+    private static Object percent(Double ms, double all) {
+        return ms == null ? Fact.NOT_MEASURED : (Object) Math.round(Math.min(100, Math.max(0, ms / all * 100)));
     }
 
     private static String with(int users) {
