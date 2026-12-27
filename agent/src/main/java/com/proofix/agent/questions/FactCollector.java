@@ -181,12 +181,14 @@ public final class FactCollector {
                     i == null || i.cpuMs() == null ? Map.of() : values("ms", round(i.cpuMs()), "requests", i.timed()), null);
             if (one == many) break; // both null
         }
-        add(f, id, Fact.Kind.DB_TIME, "in the database, per request" + with(USERS.get(1)), many == null || many.dbMs() == null ? Map.of() : values("ms", round(many.dbMs())), null);
+        add(f, id, Fact.Kind.DB_TIME, "in the database, with the wait for its turn after each call, per request" + with(USERS.get(1)), many == null || many.dbMs() == null ? Map.of() : values("ms", round(many.dbMs())), null);
         // the visitor's time, not the app's: a request that waits until the app begins with it leaves no trace of that wait
         PolyglotRepoService.LevelSummary crowd = levels.stream().filter(x -> x.users() == USERS.get(1) && x.requests() > x.rateLimited()).findFirst().orElse(null);
         add(f, id, Fact.Kind.OTHER_TIME, "waiting for anything else, such as its turn or another service, per request" + with(USERS.get(1)),
                 crowd == null || many == null || many.cpuMs() == null || many.dbMs() == null ? Map.of()
                         : values("ms", round(Math.max(0, crowd.avgMs() - many.cpuMs() - many.dbMs() - (many.waitMs() == null ? 0 : many.waitMs())))), null);
+        int processes = Math.max(one == null ? 0 : one.processes(), many == null ? 0 : many.processes());
+        add(f, id, Fact.Kind.PROCESSES, "processes of the app that answered", processes == 0 ? Map.of() : values("processes", processes), null);
         add(f, id, Fact.Kind.SIZE, "answer size", values("bytes", look.bytes()), null);
         add(f, id, Fact.Kind.NAMES, "names of values in the address", values("names", SafeNames.values(page.path())), null);
         add(f, id, Fact.Kind.LOGIN, "opened with a login", values("value", login), null);
@@ -194,19 +196,29 @@ public final class FactCollector {
     }
 
     /**
-     * The measured shares of the request's time, for every page alike; no judgement. They can overlap: reading an answer of
-     * the database is time in the database and calculating. "Other" is what is left, never below 0.
+     * The measured shares of the request's time, for every page alike; no judgement. Every moment is in one share only, and
+     * together they are 100%: "other" is what is left. DevBuddy's own time is in none of them.
      */
     private static Map<String, Object> shares(InsideLook.Inside i) {
         if (i == null || i.serverMs() <= 0 || i.cpuMs() == null && i.dbMs() == null && i.waitMs() == null) return Map.of();
-        Object other = i.cpuMs() == null || i.dbMs() == null ? Fact.NOT_MEASURED
-                : percent(i.serverMs() - i.cpuMs() - i.dbMs() - (i.waitMs() == null ? 0 : i.waitMs()), i.serverMs());
-        return values("calculating" + Fact.PERCENT, percent(i.cpuMs(), i.serverMs()), "database" + Fact.PERCENT, percent(i.dbMs(), i.serverMs()),
-                "waiting" + Fact.PERCENT, percent(i.waitMs(), i.serverMs()), "other" + Fact.PERCENT, other, "requests", i.cpuMs() == null ? i.traced() : i.timed());
+        Long database = percent(i.dbMs(), i.serverMs(), 100);
+        Long waiting = percent(i.waitMs(), i.serverMs(), 100 - or0(database));
+        // Windows counts processor time in coarse steps, so its average can be a little more than what is left
+        Long calculating = percent(i.cpuMs(), i.serverMs(), 100 - or0(database) - or0(waiting));
+        Long other = calculating == null || database == null ? null : (Long) (100 - calculating - database - or0(waiting));
+        return values("calculating" + Fact.PERCENT, said(calculating), "database" + Fact.PERCENT, said(database), "waiting" + Fact.PERCENT, said(waiting), "other" + Fact.PERCENT, said(other), "requests", i.cpuMs() == null ? i.traced() : i.timed());
     }
 
-    private static Object percent(Double ms, double all) {
-        return ms == null ? Fact.NOT_MEASURED : (Object) Math.round(Math.min(100, Math.max(0, ms / all * 100)));
+    private static Long percent(Double ms, double all, long most) {
+        return ms == null ? null : (Long) Math.min(most, Math.max(0, Math.round(ms / all * 100)));
+    }
+
+    private static long or0(Long share) {
+        return share == null ? 0 : share;
+    }
+
+    private static Object said(Long share) {
+        return share == null ? Fact.NOT_MEASURED : (Object) share;
     }
 
     private static String with(int users) {

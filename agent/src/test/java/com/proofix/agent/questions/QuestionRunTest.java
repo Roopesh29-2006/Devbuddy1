@@ -161,24 +161,27 @@ class QuestionRunTest {
 
     @Test
     void theFactsOfAPage() {
-        InsideLook.Inside one = new InsideLook.Inside(20, 52.0, List.of(new InsideLook.Repeat("cart_lines", "app.py line 37", 50)), 0.0, 12.3, 20, 60.0, 90);
-        InsideLook.Inside many = new InsideLook.Inside(8, 52.0, List.of(), 200.0, 15.0, 3, 300.0, 600);
+        InsideLook.Inside one = new InsideLook.Inside(20, 52.0, List.of(new InsideLook.Repeat("cart_lines", "app.py line 37", 50)), 0.0, 12.3, 20, 60.0, 90, 1);
+        InsideLook.Inside many = new InsideLook.Inside(8, 52.0, List.of(), 200.0, 15.0, 3, 300.0, 600, 2);
         List<PolyglotRepoService.LevelSummary> levels = List.of(new PolyglotRepoService.LevelSummary(1, 3, 3, 0, 0, 0, 1, 100, 95, 120, 130, 140),
                 new PolyglotRepoService.LevelSummary(10, 80, 78, 2, 0, 2.5, 16, 620, 610, 900, 950, 990));
         FactSheet s = FactCollector.sheet(2, page("GET", "/carts/<int:cart_id>/summary"), new PageLook(200, false, false, 4100, 90), levels, one, many, true);
         assertEquals(List.of("time with 1 user: usually 95 ms, the slowest 5% 120 ms (from 3 requests, too few to rely on)",
                 "time with 10 users: usually 610 ms, the slowest 5% 900 ms (from 80 requests)", "failed requests with 10 users: 2 of 80 requests",
-                "where the time goes with 1 user: calculating 14%, database 67%, waiting for a connection 0%, other 20% (from 20 requests)",
+                "where the time goes with 1 user: calculating 14%, database 67%, waiting for a connection 0%, other 19% (from 20 requests)",
                 "database calls per request: 52", "calls of the same query again and again in one request: 50 in cart_lines (app.py line 37)",
                 "waiting for a free database connection, per request with 10 users: 200 ms", "calculating, per request with 1 user: 12 ms (from 20 requests)",
-                "calculating, per request with 10 users: 15 ms (from 3 requests, too few to rely on)", "in the database, per request with 10 users: 300 ms",
-                "waiting for anything else, such as its turn or another service, per request with 10 users: 105 ms", "answer size: 4100 bytes",
+                "calculating, per request with 10 users: 15 ms (from 3 requests, too few to rely on)", "in the database, with the wait for its turn after each call, per request with 10 users: 300 ms",
+                "waiting for anything else, such as its turn or another service, per request with 10 users: 105 ms", "processes of the app that answered: 2", "answer size: 4100 bytes",
                 "names of values in the address: cart_id", "opened with a login: yes"), s.facts().stream().map(Fact::text).toList());
         assertFalse(s.json().toString().contains("app.py"), "the place in the code stays here");
         assertFalse(s.json().toString().contains("cause"), "shares, never a cause");
-        FactSheet half = FactCollector.sheet(1, page("GET", "/a"), new PageLook(200, false, false, 1, 1), List.of(), new InsideLook.Inside(6, null, null, null, 45.0, 6, null, 50), null, false);
+        FactSheet half = FactCollector.sheet(1, page("GET", "/a"), new PageLook(200, false, false, 1, 1), List.of(), new InsideLook.Inside(6, null, null, null, 45.0, 6, null, 50, 0), null, false);
         assertTrue(half.facts().stream().map(Fact::text).toList().contains("where the time goes with 1 user: calculating 90%, database not measured, waiting for a connection not measured, "
                 + "other not measured (from 6 requests)"), half.facts().toString());
+        // seen on FlaskBB: SQLite's time was also in the calculating, and the shares were more than 100%
+        FactSheet full = FactCollector.sheet(1, page("GET", "/a"), new PageLook(200, false, false, 1, 1), List.of(), new InsideLook.Inside(6, 1.0, List.of(), 0.0, 97.0, 6, 5.0, 100, 1), null, false);
+        assertTrue(full.facts().stream().map(Fact::text).toList().contains("where the time goes with 1 user: calculating 95%, database 5%, waiting for a connection 0%, other 0% (from 6 requests)"), full.facts().toString());
         FactSheet none = FactCollector.sheet(1, page("GET", "/a"), new PageLook(200, false, false, 1, 1), List.of(), null, null, false);
         assertTrue(none.facts().stream().map(Fact::text).toList().contains("where the time goes with 1 user: not measured"));
         assertTrue(none.facts().stream().filter(f -> f.kind() == Fact.Kind.CALCULATING).noneMatch(Fact::measured), "not measured is not 0");

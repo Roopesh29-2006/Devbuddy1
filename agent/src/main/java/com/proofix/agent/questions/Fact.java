@@ -13,7 +13,7 @@ import java.util.Map;
 public record Fact(String id, Kind kind, String what, Map<String, Object> values, String here) {
 
     public enum Kind {
-        TIME, SHARES, ERRORS, DB_CALLS, REPEATED, WAITING, CALCULATING, DB_TIME, OTHER_TIME, SIZE, NAMES, LOGIN;
+        TIME, SHARES, ERRORS, DB_CALLS, REPEATED, WAITING, CALCULATING, DB_TIME, OTHER_TIME, PROCESSES, SIZE, NAMES, LOGIN;
 
         boolean time() {
             return this == TIME || this == WAITING || this == CALCULATING || this == DB_TIME || this == OTHER_TIME;
@@ -74,6 +74,7 @@ public record Fact(String id, Kind kind, String what, Map<String, Object> values
             case ERRORS -> v("failed") + " of " + v("requests") + " requests";
             case DB_CALLS, REPEATED -> String.valueOf(v("count")) + (values.containsKey("function") ? " in " + v("function") + (here == null ? "" : " (" + here + ")") : "");
             case WAITING, CALCULATING, DB_TIME, OTHER_TIME -> v("ms") + " ms" + from();
+            case PROCESSES -> String.valueOf(v("processes"));
             case SIZE -> v("bytes") + " bytes";
             case NAMES -> v("names") instanceof List<?> l && !l.isEmpty() ? String.join(", ", l.stream().map(String::valueOf).toList()) : "none";
             case LOGIN -> Boolean.TRUE.equals(v("value")) ? "yes" : "no";
