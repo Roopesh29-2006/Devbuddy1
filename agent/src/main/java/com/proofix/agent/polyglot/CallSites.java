@@ -25,7 +25,14 @@ import java.util.Set;
  * same query, the line of the app's own code that makes them, and the wait for a pooled connection. Makes the rules' answers
  * ({@link Findings}) exact; without these extras (Node) it changes nothing.
  */
-record CallSites(long traced, double calls, List<Repeated> repeated, boolean known, double waitMs, double serverMs, boolean waitMeasured, Integer poolSize, Sending sending) {
+record CallSites(long traced, double calls, List<Repeated> repeated, boolean known, double waitMs, double serverMs, boolean waitMeasured, Integer poolSize, Sending sending, Work work) {
+
+    CallSites(long traced, double calls, List<Repeated> repeated, boolean known, double waitMs, double serverMs, boolean waitMeasured, Integer poolSize, Sending sending) {
+        this(traced, calls, repeated, known, waitMs, serverMs, waitMeasured, poolSize, sending, null);
+    }
+
+    /** On average per request: the time its thread calculated ({@code cpuMs}, over {@code requests}) and the time its database calls took. */
+    record Work(long requests, double cpuMs, double dbMs) {}
 
     /** A query run at least this often in one request counts as repeated. */
     static final int REPEATS = 5;
@@ -84,6 +91,7 @@ record CallSites(long traced, double calls, List<Repeated> repeated, boolean kno
         Map<String, Integer> sizes = new HashMap<>();
         Map<Call, Call> same = new HashMap<>();
         Map<String, Sending> sent = new HashMap<>();
+        Map<String, long[]> worked = new HashMap<>();
         try (BufferedReader r = Files.newBufferedReader(traces, StandardCharsets.UTF_8)) {
             String line;
             while ((line = r.readLine()) != null) {
@@ -95,7 +103,7 @@ record CallSites(long traced, double calls, List<Repeated> repeated, boolean kno
                 }
                 for (JsonNode rs : root.path("resourceSpans")) {
                     for (JsonNode ss : rs.path("scopeSpans")) {
-                        for (JsonNode span : ss.path("spans")) read(span, method, route, byTrace, waits, server, sizes, same, sent);
+                        for (JsonNode span : ss.path("spans")) read(span, method, route, byTrace, waits, server, sizes, same, sent, worked);
                     }
                 }
             }
@@ -129,7 +137,15 @@ record CallSites(long traced, double calls, List<Repeated> repeated, boolean kno
         double took = server.values().stream().mapToLong(Long::longValue).sum() / 1e6 / n;
         return new CallSites(n, calls / n, List.copyOf(repeated), known, wait, took, server.keySet().stream().anyMatch(waits::containsKey),
                 server.keySet().stream().map(sizes::get).filter(java.util.Objects::nonNull).max(Integer::compare).orElse(null),
-                average(server.keySet().stream().map(sent::get).filter(java.util.Objects::nonNull).toList()));
+                average(server.keySet().stream().map(sent::get).filter(java.util.Objects::nonNull).toList()),
+                work(server.keySet().stream().map(worked::get).filter(java.util.Objects::nonNull).toList(), n));
+    }
+
+    /** Null when no request said how long it calculated. */
+    private static Work work(List<long[]> all, long requests) {
+        List<long[]> timed = all.stream().filter(w -> w[0] > 0).toList();
+        if (timed.isEmpty()) return null;
+        return new Work(timed.size(), timed.stream().mapToLong(w -> w[1]).sum() / 1e6 / timed.size(), all.stream().mapToLong(w -> w[2]).sum() / 1e6 / requests);
     }
 
     private static Sending average(List<Sending> all) {
@@ -143,7 +159,8 @@ record CallSites(long traced, double calls, List<Repeated> repeated, boolean kno
     }
 
     private static void read(JsonNode span, String method, String route, Map<String, Map<Call, Integer>> byTrace,
-                             Map<String, Long> waits, Map<String, Long> server, Map<String, Integer> sizes, Map<Call, Call> same, Map<String, Sending> sent) {
+                             Map<String, Long> waits, Map<String, Long> server, Map<String, Integer> sizes, Map<Call, Call> same, Map<String, Sending> sent,
+                             Map<String, long[]> worked) {
         String trace = span.path("traceId").asText("");
         if (trace.isEmpty()) return;
         Map<String, String> a = new HashMap<>();
@@ -156,6 +173,12 @@ record CallSites(long traced, double calls, List<Repeated> repeated, boolean kno
             sent.put(trace, new Sending(number(a.get("devbuddy.sent.pieces")), number(a.get("devbuddy.sent.bytes")),
                     number(a.get("devbuddy.sent.ns")) / 1e6, number(a.get("devbuddy.sent.total.ns")) / 1e6));
         }
+        String cpu = a.get("devbuddy.cpu.ns");
+        if (cpu != null && cpu.matches("\\d{1,18}")) {
+            long[] w = worked.computeIfAbsent(trace, k -> new long[3]);
+            w[0]++;
+            w[1] += Long.parseLong(cpu);
+        }
         int kind = span.path("kind").asInt();
         if (kind == 3 && a.containsKey("db.system.name")) {
             Place at = Place.of(a.get("devbuddy.site"));
@@ -163,6 +186,7 @@ record CallSites(long traced, double calls, List<Repeated> repeated, boolean kno
                     : new Site(at, Place.of(a.get("devbuddy.caller")), a.containsKey("devbuddy.template")));
             Call known = same.putIfAbsent(c, c);
             byTrace.computeIfAbsent(trace, k -> new HashMap<>()).merge(known == null ? c : known, 1, Integer::sum);
+            worked.computeIfAbsent(trace, k -> new long[3])[2] += Math.max(0, span.path("endTimeUnixNano").asLong() - span.path("startTimeUnixNano").asLong());
         } else if (kind == 2 && method.equalsIgnoreCase(a.get("http.request.method"))
                 && route.equals(a.getOrDefault("http.route", a.get("url.path")))) {
             server.put(trace, Math.max(0, span.path("endTimeUnixNano").asLong() - span.path("startTimeUnixNano").asLong()));

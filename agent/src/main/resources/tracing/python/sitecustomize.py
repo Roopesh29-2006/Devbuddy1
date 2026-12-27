@@ -159,19 +159,22 @@ def install(trace_file, sample, lib, round_file, calls):
         if span is None:
             return None
 
-        def report(pieces, size, sending, total):
+        def write(*pairs):
             begun = time.time_ns()
             line = json.dumps({"resourceSpans": [{"resource": {"attributes": [attribute("service.name", SERVICE)]}, "scopeSpans": [{"spans": [{
                 "traceId": format(span.context.trace_id, "032x"), "spanId": os.urandom(8).hex(),
                 "parentSpanId": format(span.context.span_id, "016x"), "kind": 1,
                 "startTimeUnixNano": str(begun), "endTimeUnixNano": str(begun),
-                "attributes": [attribute("devbuddy.sent." + k, v) for k, v in
-                               (("pieces", pieces), ("bytes", size), ("ns", sending), ("total.ns", total))]}]}]}]}, separators=(",", ":")) + "\n"
+                "attributes": [attribute("devbuddy." + k, v) for k, v in pairs]}]}]}]}, separators=(",", ":")) + "\n"
             try:
                 with lock, open(trace_file, "ab", buffering=0) as f:
                     f.write(line.encode("ascii"))
             except OSError:
                 pass
+
+        def report(pieces, size, sending, total):
+            write(("sent.pieces", pieces), ("sent.bytes", size), ("sent.ns", sending), ("sent.total.ns", total))
+        report.worked = lambda ns: write(("cpu.ns", ns))
         return report
 
     def count_pieces(module, cls):

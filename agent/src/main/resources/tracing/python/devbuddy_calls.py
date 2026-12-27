@@ -9,6 +9,7 @@ import hashlib
 import os
 import re
 import sys
+import threading
 import time
 
 KEY = os.urandom(16)
@@ -175,8 +176,9 @@ def noted(original):
 class Sent:
     """The answer on its way out: counts its pieces and the time the server needs to send them. Changes nothing in it."""
 
-    def __init__(self, body, begun, report):
+    def __init__(self, body, begun, report, worked=None):
         self.body = body
+        self.worked = worked
         self.pieces = iter(body)
         self.begun = begun
         self.report = report
@@ -205,22 +207,50 @@ class Sent:
             if hasattr(self.body, "close"):
                 self.body.close()
         finally:
+            worked, self.worked = self.worked, None
+            if worked is not None:
+                worked()
             report, self.report = self.report, None
             if report is not None and self.count:
                 report(self.count, self.size, self.sending, now - self.begun)
 
 
+def busy_time():
+    """The processor time of this thread so far, in ns; None where Python can't tell. Windows counts it in steps of about
+    16 ms, so only an average over many requests, or a long request, means something."""
+    try:
+        return time.thread_time_ns()
+    except (AttributeError, OSError):
+        return None
+
+
+def working(report, before):
+    """A function that says, once, how long this thread has calculated since {before}; None when nobody wants to know."""
+    tell, thread = getattr(report, "worked", None), threading.get_ident()
+    if tell is None or before is None:
+        return None
+
+    def worked():
+        if threading.get_ident() == thread:  # another thread's time says nothing about this request
+            tell(max(0, busy_time() - before))
+    return worked
+
+
 def counted(call, traced):
     """A WSGI app's __call__, with the answers of traced requests counted. {traced}: () -> a function that takes the
-    counts, or None; called with True before the request and with False after it, in the request's thread."""
+    counts, or None; called with True before the request and with False after it, in the request's thread. When that
+    function has a {worked}, it gets the time this thread calculated for the request."""
     @functools.wraps(call)
     def answer(self, environ, start_response):
-        begun = time.perf_counter_ns()
+        begun, before = time.perf_counter_ns(), busy_time()
         traced(True)
         body = call(self, environ, start_response)
         report = traced(False)
+        worked = working(report, before)
         files = environ.get("wsgi.file_wrapper") if isinstance(environ, dict) else None
         if report is None or hasattr(body, "__len__") or isinstance(files, type) and isinstance(body, files):
+            if worked is not None:
+                worked()
             return body  # one piece, or a file that the server sends in its own way
-        return Sent(body, begun, report)
+        return Sent(body, begun, report, worked)
     return answer

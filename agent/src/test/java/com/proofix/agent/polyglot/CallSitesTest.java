@@ -14,6 +14,7 @@ import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
@@ -221,12 +222,49 @@ class CallSitesTest {
                 assert App()({}, None) is App.body, "one piece stays as it is"
                 App.body = Body()
                 assert App()({"wsgi.file_wrapper": Body}, None) is App.body, "a file stays as it is"
+                import threading, time
+                told = []
+                def report(*a): pass
+                report.worked = told.append
+                def busy(self, environ, start_response):
+                    end = time.thread_time_ns() + 60_000_000
+                    while time.thread_time_ns() < end: pass
+                    time.sleep(0.2)
+                    return self.body
+                class Slow:
+                    body = [b"x"]
+                Slow.__call__ = d.counted(busy, lambda before: None if before else report)
+                Slow()({}, None)
+                assert len(told) == 1 and 60_000_000 <= told[0] < 180_000_000, ("calculating counts, sleeping doesn't", told)
+                class Late(Body):
+                    def close(self): pass
+                Slow.body = Late()
+                answer = Slow()({}, None)
+                assert len(told) == 1, "not before the answer is sent"
+                other = threading.Thread(target=answer.close); other.start(); other.join()
+                assert len(told) == 1, "another thread's time says nothing"
+                answer = Slow()({}, None); answer.close(); answer.close()
+                assert len(told) == 2, told
                 print("fine")
                 """.formatted(dir, pkg));
         Process p = new ProcessBuilder(python, "main.py").directory(app.toFile()).redirectErrorStream(true).start();
         String out = new String(p.getInputStream().readAllBytes());
         p.waitFor();
         assertEquals("fine", out.strip());
+    }
+
+    /** The time a request calculated, and the time its database calls took. */
+    @Test
+    void calculatingAndTheDatabase() throws Exception {
+        calls("a", 3, "q", "app.py|3|page");
+        request("a", 100);
+        assertNull(read().work(), "not measured is not zero");
+        span("a", 1, 0, "devbuddy.cpu.ns", "80" + MS);
+        request("b", 100);
+        span("b", 1, 0, "devbuddy.cpu.ns", "40" + MS);
+        span("another page", 1, 0, "devbuddy.cpu.ns", "900" + MS);
+        CallSites.Work w = read().work();
+        assertEquals(new CallSites.Work(2, 60, 1.5), w);
     }
 
     private void sent(String trace, int pieces, int bytes, int ms, int total) {
