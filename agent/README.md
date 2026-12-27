@@ -405,7 +405,7 @@ level's final numbers are exact and computed as before (`LoadProgressTest` in th
   "not on the map".
 - The page shows a resumed chat's earlier reports as they were printed then.
 
-## "What could break my app?" (Flask and Django, no button yet)
+## "What could break my app?" (Flask and Django)
 
 An AI agent reads what DevBuddy measured on every page and asks questions about the suspicious ones. It asks; it tests
 nothing, and it never says that something broke, held or is safe.
@@ -422,11 +422,16 @@ nothing, and it never says that something broke, held or is safe.
    (1 call). At most 10 calls, 15 minutes in all. Google's own library would repeat a failed call without telling; that is
    switched off here, so 10 means 10.
 4. **Code checks every question.** Its fact must exist, belong to the page and be measured. Every number must be a fact of
-   the page or marked "(to try)", and a time or a share must be said about what it was measured for. Rejected questions are kept, with the reason.
+   the page or listed as one to try, and a time or a share must be said about what it was measured for. Rejected questions are kept, with the reason.
+5. **The page** shows the best 5 as cards, the rest under "More questions". A card has the question, who gets hurt, "We measured:
+   ..." (written by code from the fact) and the test or "no test yet". A number to try has its own line: "We will try: 50 users"
+   when the card's test can do it, else "To try, no test yet: 100 lines". A measured number is never listed there.
 
 - **Only an app that DevBuddy started**, because only then it can look inside. Pages behind a login are opened with the test
   account that is already logged in; without one they are listed as "not looked at, needs login". Pages whose names say that
   they change something are never opened (the same list as Quick Check).
+- **Not reliable.** If the app refused more than half of a page's requests ("too many requests"), with 1 user or with 10, the
+  page is listed as "not reliable" and the AI gets nothing about it.
 - **What is sent** (`FactSheet.json`): page names, function names, names of values in the address, and numbers. Never code,
   SQL, values, cookies, passwords, host names, files or lines. A name that isn't a plain name is sent as "page 3". Before each
   call the text is searched for secrets once more; if one is found, nothing is sent.
@@ -437,10 +442,11 @@ nothing, and it never says that something broke, held or is safe.
   questions will be weak.
 - Each run is saved in DevBuddy's data folder under `questions`, with the model's name, the instruction and every text sent.
 - **Calculating time** is the processor time of the request's own thread, without the time inside database calls (SQLite works
-  inside the app's process) and without DevBuddy's own tracing. Windows counts it in steps of about 16 ms, so only the average
-  of several requests says something. It is not measured for async apps, nor when DevBuddy can't time the database driver.
+  inside the app's process) and without DevBuddy's own tracing. On Windows it is read from the processor's cycle counter: the
+  usual clock looks only every 16 ms and saw 1.1 of 7.3 ms on a page with many database calls. It is
+  not measured for async apps, nor when DevBuddy can't time the database driver.
 - **What tracing costs.** Measured on 27 Dec 2026 with 1 user: a page with 52 database calls needs 18 ms of processor time
-  without tracing and 39 ms with it, a page with 6 calls 18 and 20 ms. Most of that is taken out of the facts; about 0.1 ms per
+  without tracing and 39 ms with it, a page with 6 calls 18 and 20 ms. Most of that is taken out of the facts; 0.1 to 0.2 ms per
   database call stays in "calculating".
 - **With 10 users**, a database call also includes the wait until Python lets the request go on; the fact says so. How many of
   the app's processes answered is a fact too: one process calculates one request at a time.
