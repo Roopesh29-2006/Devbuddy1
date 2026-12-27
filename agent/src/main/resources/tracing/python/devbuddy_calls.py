@@ -215,9 +215,39 @@ class Sent:
                 report(self.count, self.size, self.sending, now - self.begun)
 
 
+def thread_cycles():
+    """Windows only: a function that gives this thread's processor time in ns from the processor's own counter; None when
+    it can't be used. Python's thread_time_ns looks only every 16 ms who is working there, and misses most of the short
+    work between two database calls: measured 1.1 ms of 7.3 ms."""
+    try:
+        import ctypes
+        kernel = ctypes.WinDLL("kernel32")
+        ask, thread = kernel.QueryThreadCycleTime, ctypes.c_void_p(-2)  # -2: always the thread that asks
+        ask.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+
+        def cycles():
+            count = ctypes.c_ulonglong()
+            return count.value if ask(thread, ctypes.byref(count)) else None
+
+        speed = 0  # cycles per ns, which never changes; the best of a few looks, as other programs can only lower it
+        for _ in range(10):
+            begun, first = time.perf_counter_ns(), cycles()
+            while time.perf_counter_ns() - begun < 2_000_000:
+                pass
+            last = cycles()
+            speed = max(speed, (last - first) / (time.perf_counter_ns() - begun))
+        return (lambda: int(cycles() / speed)) if speed > 0 else None
+    except (ImportError, OSError, AttributeError, TypeError):
+        return None
+
+
+_cycles = thread_cycles() if sys.platform == "win32" else None
+
+
 def busy_time():
-    """The processor time of this thread so far, in ns; None where Python can't tell. Windows counts it in steps of about
-    16 ms, so only an average over many requests, or a long request, means something."""
+    """The processor time of this thread so far, in ns; None where Python can't tell."""
+    if _cycles is not None:
+        return _cycles()
     try:
         return time.thread_time_ns()
     except (AttributeError, OSError):

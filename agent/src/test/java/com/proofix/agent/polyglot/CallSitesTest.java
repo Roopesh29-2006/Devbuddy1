@@ -227,8 +227,8 @@ class CallSitesTest {
                 def report(*a): pass
                 report.worked = lambda *a: told.append(a[0])
                 def busy(self, environ, start_response):
-                    end = time.thread_time_ns() + 60_000_000
-                    while time.thread_time_ns() < end: pass
+                    end = d.busy_time() + 60_000_000
+                    while d.busy_time() < end: pass
                     time.sleep(0.2)
                     return self.body
                 class Slow:
@@ -247,8 +247,8 @@ class CallSitesTest {
                 assert len(told) == 2, told
                 # SQLite works inside the app's process: the app, the database and DevBuddy each get their own part, once
                 def burn(ms):
-                    end = time.thread_time_ns() + ms * 1_000_000
-                    while time.thread_time_ns() < end: pass
+                    end = d.busy_time() + ms * 1_000_000
+                    while d.busy_time() < end: pass
                 class Kind:
                     database_system = "sqlite"
                 class dbapi:
@@ -279,11 +279,20 @@ class CallSitesTest {
                 class Shop: pass
                 Shop.__call__ = d.counted(page, lambda before: None if before else report)
                 Shop()({}, None); Shop()({}, None)
-                for cpu, database, own in all:  # Windows counts in steps of 16 ms
+                for cpu, database, own in all:
                     assert 125 <= cpu <= 235 and 175 <= database <= 700 and 24 <= own <= 300, all
                 assert len(all) == 2, all
                 Kind.database_system = "postgresql"
                 assert list(dbapi.TracedCursorProxy(Cursor())) == ["whole"], "another driver's rows are already here"
+                # short work between waits, like a page with many database calls: Windows' usual clock missed 6 of 7 ms
+                worked = passed = 0
+                for _ in range(200):
+                    before, begun = d.busy_time(), time.perf_counter_ns()
+                    while time.perf_counter_ns() - begun < 500_000: pass
+                    worked += d.busy_time() - before
+                    passed += time.perf_counter_ns() - begun
+                    time.sleep(0.001)
+                assert 0.5 < worked / passed < 1.2, (worked, passed)
                 print("fine")
                 """.formatted(dir, pkg));
         Process p = new ProcessBuilder(python, "main.py").directory(app.toFile()).redirectErrorStream(true).start();
