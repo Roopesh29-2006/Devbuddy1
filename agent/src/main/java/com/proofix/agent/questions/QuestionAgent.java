@@ -246,6 +246,7 @@ public final class QuestionAgent {
             try {
                 JsonNode a = send(text + note);
                 if (!a.path("questions").isArray()) throw new BadAnswer("it has no list \"questions\"");
+                if (a.path("questions").isEmpty()) rejected.add(new Question.Rejected(page.page(), "", "(no question)", "", "the AI wrote no question for this page"));
                 int n = 0;
                 for (JsonNode q : a.path("questions")) {
                     if (++n > MOST_PER_PAGE) break;

@@ -69,6 +69,7 @@ class QuestionRunTest {
             String facts = ((List<Map<String, Object>>) done.get("pages")).get(0).get("facts").toString();
             assertTrue(facts.contains("database calls per request: not measured"), facts);
             assertTrue(facts.matches("(?s).*time with 10 users: usually .* ms \\(from \\d+ requests\\).*"), facts);
+            assertEquals(QuestionRun.BLIND, done.get("blind"), "no look inside: said, not hidden");
             assertEquals("some-model", done.get("model"));
             assertTrue(Files.readString(Path.of((String) done.get("saved"))).contains("\"model\" : \"some-model\""));
         }

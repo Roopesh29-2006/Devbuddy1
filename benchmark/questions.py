@@ -120,7 +120,7 @@ def show(done, title, out):
     say(f"\n## {title}\n")
     say(f"Model {done.get('model')}, {done.get('calls', 0)} of {done.get('mostCalls', 10)} AI calls, {done.get('tokens', 0)} tokens{'' if done.get('tokensComplete', True) else ' or more'}, "
         f"{done.get('seconds', 0)} s, \"too many requests\": {done.get('busyAnswers', 0)}")
-    for key in ("error", "setup", "trouble", "power"):
+    for key in ("error", "setup", "trouble", "blind", "power"):
         if done.get(key):
             say(f"\n**{done[key]}**")
     for p in done.get("pages", []):

@@ -76,6 +76,15 @@ class QuestionAgentTest {
         assertTrue(o.rejected().stream().anyMatch(r -> r.reason().contains("not one JSON object")));
     }
 
+    /** Seen on FlaskBB: five pages, five empty lists, and nothing told the person. */
+    @Test
+    void anEmptyAnswerIsListed() {
+        ai.reply(pick(1)).reply("{\"questions\":[]}");
+        QuestionAgent.Outcome o = run(pages(1), false);
+        assertEquals(List.of("the AI wrote no question for this page"), o.rejected().stream().map(Question.Rejected::reason).toList());
+        assertEquals(2, o.calls());
+    }
+
     /** The AI may name a page as it reads it; a page that doesn't exist, or a name two pages share, is refused. */
     @Test
     void aPageMayBeGivenByItsName() {

@@ -79,6 +79,9 @@ public final class QuestionRun {
     }
 
     /** What the {@code questions_done} event says; also saved, with the model's name. */
+    static final String BLIND = "DevBuddy couldn't look inside your app, so it knows only how long the pages take: no database calls, no calculating time. "
+            + "The questions will be weaker. When you started the app, did you say no to installing DevBuddy's tracing packages?";
+
     public Map<String, Object> run(List<PolyglotEndpoint> pages, boolean namesOnly) throws InterruptedException {
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("model", ai.name());
@@ -104,6 +107,12 @@ public final class QuestionRun {
         out.put("pages", facts.sheets().stream().map(s -> Map.of("id", s.id(), "page", s.page(), "sentAs", s.name(), "facts", s.facts().stream().map(f -> Map.of("id", f.id(), "kind", f.kind().name(), "text", f.text())).toList())).toList());
         out.put("notLooked", facts.notLooked().stream().map(n -> Map.of("page", n.page(), "why", n.why())).toList());
         if (facts.sheets().isEmpty()) return without(out, "No page could be opened, so nothing was sent to the AI.", false);
+        boolean blind = !namesOnly && facts.sheets().stream().flatMap(s -> s.facts().stream())
+                .noneMatch(f -> f.measured() && (f.kind() == Fact.Kind.DB_CALLS || f.kind() == Fact.Kind.CALCULATING));
+        if (blind) {
+            out.put("blind", BLIND);
+            events.accept("notice", Map.of("text", BLIND));
+        }
         progress("Asking the AI about " + facts.sheets().size() + " pages...");
         QuestionAgent.Outcome o = new QuestionAgent(ai.model(), ai.name(), ai.sleeper(), ai.timer(), clock, begun.plus(MOST), line -> events.accept("notice", Map.of("text", line)), secret, ai.redact())
                 .run(facts.sheets(), namesOnly, q -> events.accept("question", q.json()));
