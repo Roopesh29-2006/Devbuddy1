@@ -409,4 +409,19 @@ class RepoProofTest {
             s.stop(0);
         }
     }
+
+    /** Tracing made Flask and Django pages up to 44% slower: it counts in starts of its own, and no time comes from those. */
+    @Test
+    void theTimesComeFromStartsWithoutTracing() {
+        List<RepoProof.Start> go = RepoProof.order(false);
+        assertEquals(List.of(false, true, true, false), go.stream().map(RepoProof.Start::fix).toList());
+        assertTrue(go.stream().noneMatch(RepoProof.Start::look), "Go as before");
+        List<RepoProof.Start> python = RepoProof.order(true);
+        assertEquals(List.of(new RepoProof.Start(false, true), new RepoProof.Start(true, true)), python.subList(0, 2));
+        assertEquals(go, python.subList(2, 6), "the same four timed starts");
+        com.proofix.agent.proof.ChangeChecks.Change change = com.proofix.agent.proof.ChangeChecks.of("M\ta.py", " 1 file changed, 1 insertion(+)");
+        String q = new RepoProof.Proposal("branch x", "abc", change, true, List.of("/a"), List.of(5), 4, java.time.Duration.ofSeconds(38), List.of(), true, false, true).question();
+        assertTrue(q.contains("each copy runs once for a short look that counts its database calls; the times are measured without tracing."), q);
+        assertTrue(q.contains("at most 6 times, or 8 when the first runs leave a doubt"), q);
+    }
 }
