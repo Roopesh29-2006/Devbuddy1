@@ -17,6 +17,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** Unit tests for {@link JourneyRunner}: multi-step GET -> POST flows, JSON extraction, cookies, and fault hook. */
@@ -111,6 +112,28 @@ class JourneyRunnerTest {
         assertEquals(0, result.completedJourneys());
         assertTrue(result.failedJourneys() > 0);
         assertEquals(0, getCount.get(), "step 2 should not run when step 1 fails");
+    }
+
+    @Test
+    void refusesATargetThatIsNotThisMachine() {
+        for (String base : List.of("http://example.com", "http://127.0.0.1.example.com", "http://user@127.0.0.1:8080", "http://192.0.2.1")) {
+            JourneyConfig cfg = JourneyConfig.fromEndpoints("Remote", base, List.of("GET /"), 1, 1);
+            IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> JourneyRunner.run(cfg), base);
+            assertTrue(e.getMessage().startsWith("refused:"), e.getMessage());
+        }
+    }
+
+    @Test
+    void neverFollowsARedirect() {
+        server.createContext("/api/moved", ex -> {
+            ex.getResponseHeaders().add("Location", baseUrl + "/api/accounts");
+            ex.sendResponseHeaders(302, -1);
+            ex.close();
+        });
+        JourneyResult result = JourneyRunner.run(
+                JourneyConfig.fromEndpoints("Redirect", baseUrl, List.of("GET /api/moved"), 1, 1));
+        assertTrue(result.failedJourneys() > 0, "a 302 is outside the step's default 2xx range");
+        assertEquals(0, getCount.get(), "the redirect target must not be called");
     }
 
     @Test

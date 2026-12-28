@@ -3,6 +3,8 @@ package com.proofix.agent.journey;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.proofix.agent.settings.ExperimentKnobs;
+import com.proofix.runner.angio.AngioException;
+import com.proofix.runner.angio.LoopbackGuard;
 
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -32,6 +34,9 @@ import java.util.regex.Pattern;
  * Node.js, Go, etc.). Each virtual user executes the configured sequence of steps in order,
  * carrying extracted JSON variables and session cookies between steps, and records per-step and
  * end-to-end journey latencies and error rates.
+ *
+ * <p>[SEC] Only against this machine ({@link LoopbackGuard}); redirects are never followed and no proxy is
+ * used, so a response cannot send the traffic anywhere else. A step that expects a redirect must allow 3xx.
  */
 public final class JourneyRunner {
     private JourneyRunner() {}
@@ -47,13 +52,21 @@ public final class JourneyRunner {
     /**
      * Runs the journey to completion, optionally emitting 1-second {@link JourneyProgress} snapshots
      * to {@code onProgress}.
+     *
+     * @throws IllegalArgumentException when the base URL is not on this machine (nothing is sent)
      */
     public static JourneyResult run(JourneyConfig config, Consumer<JourneyProgress> onProgress) {
         if (config == null) throw new IllegalArgumentException("config must not be null");
+        try {
+            LoopbackGuard.check(config.baseUrl());
+        } catch (AngioException e) {
+            throw new IllegalArgumentException(e.getMessage(), e);
+        }
 
         HttpClient client = HttpClient.newBuilder()
                 .connectTimeout(Duration.ofMillis(Math.min(config.requestTimeoutMs(), 5000)))
-                .followRedirects(HttpClient.Redirect.NORMAL)
+                .followRedirects(HttpClient.Redirect.NEVER)
+                .proxy(HttpClient.Builder.NO_PROXY)
                 .build();
 
         int stepCount = config.steps().size();

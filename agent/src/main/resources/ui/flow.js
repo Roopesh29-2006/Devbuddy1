@@ -82,6 +82,7 @@ const DBFlow = (() => {
     if (st === "DEGRADED") return "warn";
     if (st === "ERROR" || st === "NOT_FOUND") return "bad";
     if (st === "AUTH" || st === "SCHEMA") return "auth";
+    if (st === "SKIPPED") return "waiting";
     if (measured) {
       if (n.band === "bad") return "bad";
       if (n.band === "warn") return "warn";

@@ -244,7 +244,7 @@ const DBRepo = (() => {
   function badgeClass(status) {
     if (status === "PASS") return "pass";
     if (status === "DEGRADED") return "degraded";
-    if (status === "SCHEMA" || status === "AUTH" || status === "NOT_FOUND") return "auth";
+    if (status === "SCHEMA" || status === "AUTH" || status === "NOT_FOUND" || status === "SKIPPED") return "auth";
     return "err";
   }
 
@@ -291,7 +291,7 @@ const DBRepo = (() => {
       const tdMs = document.createElement("td");
       tdMs.className = "mono";
       const msVal = typeof r.p95Ms === "number" ? r.p95Ms : r.probeMs;
-      tdMs.textContent = (typeof msVal === "number" ? msVal.toFixed(1) + " ms" : "-") + (r.loadTested ? " (load)" : "");
+      tdMs.textContent = r.status === "SKIPPED" ? "not called" : (typeof msVal === "number" ? msVal.toFixed(1) + " ms" : "-") + (r.loadTested ? " (load)" : "");
       tr.appendChild(tdMs);
 
       const tdRps = document.createElement("td");
@@ -301,7 +301,7 @@ const DBRepo = (() => {
 
       const tdErr = document.createElement("td");
       tdErr.className = "mono";
-      tdErr.textContent = typeof r.errorRatePct === "number" ? r.errorRatePct.toFixed(1) + "%" : "-";
+      tdErr.textContent = r.status !== "SKIPPED" && typeof r.errorRatePct === "number" ? r.errorRatePct.toFixed(1) + "%" : "-";
       tr.appendChild(tdErr);
 
       tbody.appendChild(tr);
@@ -392,7 +392,8 @@ const DBRepo = (() => {
     const note = $("sweep-note");
     const schemaPart = (e.schemaRequired || 0) > 0 ? ", " + e.schemaRequired + " SCHEMA" : "";
     const summary = "Done: " + (e.passed || 0) + " PASS, " + (e.degraded || 0) + " DEGRADED"
-      + schemaPart + ", " + (e.authRequired || 0) + " AUTH, " + (e.errors || 0) + " ERROR";
+      + schemaPart + ", " + (e.authRequired || 0) + " AUTH, " + (e.errors || 0) + " ERROR"
+      + ((e.skipped || 0) > 0 ? ", " + e.skipped + " SKIPPED (write endpoints, not called)" : "");
     if (note) note.textContent = summary;
     setStatus("All Endpoints Sweep -> " + summary, (e.errors || 0) > 0 || (e.degraded || 0) > 0 ? "bad" : "good");
   });

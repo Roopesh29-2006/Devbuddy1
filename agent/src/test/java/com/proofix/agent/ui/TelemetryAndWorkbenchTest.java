@@ -239,7 +239,13 @@ class TelemetryAndWorkbenchTest {
             x.sendResponseHeaders(401, resp.length);
             try (var o = x.getResponseBody()) { o.write(resp); }
         });
-        target.createContext("/create", x -> {
+        java.util.List<String> writes = java.util.Collections.synchronizedList(new java.util.ArrayList<>());
+        target.createContext("/items", x -> {
+            writes.add(x.getRequestMethod());
+            x.sendResponseHeaders(204, -1);
+            x.close();
+        });
+        target.createContext("/form", x -> {
             byte[] resp = "{\"detail\":\"Missing field\"}".getBytes(StandardCharsets.UTF_8);
             x.sendResponseHeaders(422, resp.length);
             try (var o = x.getResponseBody()) { o.write(resp); }
@@ -252,7 +258,11 @@ class TelemetryAndWorkbenchTest {
                             + "@app.get('/ok')\ndef ok(): return {'ok': True}\n"
                             + "@app.get('/slow')\ndef slow(): return {'slow': True}\n"
                             + "@app.get('/admin')\ndef admin(): return {'admin': False}\n"
-                            + "@app.post('/create')\ndef create(): return {'created': True}\n");
+                            + "@app.get('/form')\ndef form(): return {}\n"
+                            + "@app.post('/items')\ndef create(): return {}\n"
+                            + "@app.put('/items/{id}')\ndef replace(id): return {}\n"
+                            + "@app.patch('/items/{id}')\ndef change(id): return {}\n"
+                            + "@app.delete('/items/{id}')\ndef remove(id): return {}\n");
 
             ByteArrayOutputStream sink = new ByteArrayOutputStream();
             try (Page page = Page.start(0, new PrintStream(sink, true, StandardCharsets.UTF_8), Clock.systemUTC())) {
@@ -267,6 +277,16 @@ class TelemetryAndWorkbenchTest {
                         .POST(HttpRequest.BodyPublishers.ofString(JSON.writeValueAsString(Map.of("source", tmp.toString()))))
                         .build(), HttpResponse.BodyHandlers.ofString());
                 assertEquals(200, cloneRes.statusCode(), cloneRes.body());
+
+                // A target that is not this machine is refused before anything is sent, and does not block the next sweep.
+                HttpResponse<String> remoteRes = http.send(HttpRequest.newBuilder(URI.create(uiBase + "/repo/check-all"))
+                        .header(UiServer.TOKEN_HEADER, token)
+                        .header("Content-Type", "application/json")
+                        .POST(HttpRequest.BodyPublishers.ofString(JSON.writeValueAsString(Map.of("baseUrl", "http://192.0.2.1"))))
+                        .build(), HttpResponse.BodyHandlers.ofString());
+                assertEquals(409, remoteRes.statusCode(), remoteRes.body());
+                assertTrue(remoteRes.body().contains("refused: load is only sent to this machine"), remoteRes.body());
+                assertTrue(page.events().of("sweep_start").isEmpty());
 
                 String sweepBody = JSON.writeValueAsString(Map.of(
                         "baseUrl", targetBase,
@@ -287,7 +307,9 @@ class TelemetryAndWorkbenchTest {
                 }
                 assertTrue(!doneEvents.isEmpty(), "Expected sweep_done event");
                 Map<String, Object> done = doneEvents.get(0);
-                assertEquals(4, ((Number) done.get("total")).intValue());
+                assertEquals(8, ((Number) done.get("total")).intValue());
+                assertEquals(4, ((Number) done.get("skipped")).intValue());
+                assertEquals(java.util.List.of(), writes, "The sweep must not call write endpoints");
                 assertEquals(1, ((Number) done.get("authRequired")).intValue());
                 assertEquals(1, ((Number) done.get("schemaRequired")).intValue());
                 assertEquals(0, ((Number) done.get("errors")).intValue());

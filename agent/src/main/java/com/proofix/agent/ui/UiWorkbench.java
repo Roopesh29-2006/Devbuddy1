@@ -5,6 +5,7 @@ import com.proofix.agent.polyglot.PolyglotRepoService;
 import com.proofix.agent.proof.PrProofCard;
 import com.proofix.agent.settings.ExperimentKnobs;
 import com.proofix.runner.angio.AngioException;
+import com.proofix.runner.angio.LoopbackGuard;
 import com.proofix.runner.polyglot.PolyglotEndpoint;
 import com.proofix.runner.polyglot.RepoAnalysis;
 
@@ -21,6 +22,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -34,6 +36,11 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * </ul>
  */
 public final class UiWorkbench implements AutoCloseable {
+
+    /** [SEC] The sweep never sends these: they can change or delete the app's data. Quick Check tests one on purpose. */
+    private static final Set<String> WRITE_METHODS = Set.of("POST", "PUT", "PATCH", "DELETE");
+    /** The status of an endpoint the sweep lists but sent nothing to. */
+    static final String SKIPPED = "SKIPPED";
 
     private final Events events;
     private final TelemetryCollector telemetry;
@@ -266,15 +273,23 @@ public final class UiWorkbench implements AutoCloseable {
         return Map.of("accepted", true, "page", pageLabel, "baseUrl", baseUrl);
     }
 
-    /** Probes all discovered endpoints and load-tests top healthy GET endpoints without stopping on 401/403. */
+    /**
+     * Probes the discovered read endpoints and load-tests top healthy GET endpoints without stopping on 401/403.
+     * [SEC] Only on this machine ({@link LoopbackGuard}), and write endpoints are listed as {@value #SKIPPED}, never called.
+     */
     public Map<String, Object> startCheckAll(JsonNode body, String chatQuestion) {
-        if (!checkRunning.compareAndSet(false, true)) {
-            return Map.of("accepted", false, "why", "A check is already running.");
-        }
         String baseUrl = textOr(body, "baseUrl",
                 repoService.activeApp().map(PolyglotRepoService.RunningApp::baseUrl)
                         .orElse(currentAnalysis != null ? currentAnalysis.suggestedBaseUrl() : "http://127.0.0.1:8080"));
         if (baseUrl.endsWith("/")) baseUrl = baseUrl.substring(0, baseUrl.length() - 1);
+        try {
+            LoopbackGuard.check(baseUrl);
+        } catch (AngioException e) {
+            return Map.of("accepted", false, "why", e.getMessage());
+        }
+        if (!checkRunning.compareAndSet(false, true)) {
+            return Map.of("accepted", false, "why", "A check is already running.");
+        }
         int targetMs = body != null && body.path("targetP95Ms").isInt() ? body.path("targetP95Ms").asInt() : lastTargetP95Ms;
         if (targetMs >= 50 && targetMs <= 60_000) {
             lastTargetP95Ms = targetMs;
@@ -303,7 +318,8 @@ public final class UiWorkbench implements AutoCloseable {
         telemetry.resetLoadTest("ALL (" + endpoints.size() + " endpoints)");
         List<Map<String, Object>> rows = new ArrayList<>();
         try {
-            HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build();
+            HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3))
+                    .followRedirects(HttpClient.Redirect.NEVER).proxy(HttpClient.Builder.NO_PROXY).build();
             int total = endpoints.size();
             for (int i = 0; i < total; i++) {
                 PolyglotEndpoint ep = endpoints.get(i);
@@ -313,17 +329,13 @@ public final class UiWorkbench implements AutoCloseable {
                 int httpCode = 0;
                 double probeMs = 0.0;
                 String status;
-                try {
+                boolean skipped = WRITE_METHODS.contains(method);
+                if (skipped) {
+                    status = SKIPPED;
+                } else try {
                     HttpRequest.Builder rb = HttpRequest.newBuilder(URI.create(baseUrl + path))
                             .timeout(Duration.ofSeconds(3));
-                    if ("POST".equals(method) || "PUT".equals(method) || "PATCH".equals(method)) {
-                        rb.header("Content-Type", "application/json")
-                                .method(method, HttpRequest.BodyPublishers.ofString("{}"));
-                    } else if ("GET".equals(method) || "DELETE".equals(method) || "HEAD".equals(method)) {
-                        rb.method(method, HttpRequest.BodyPublishers.noBody());
-                    } else {
-                        rb.method("GET", HttpRequest.BodyPublishers.noBody());
-                    }
+                    rb.method("HEAD".equals(method) ? "HEAD" : "GET", HttpRequest.BodyPublishers.noBody());
                     long t0 = System.nanoTime();
                     HttpResponse<Void> resp = client.send(rb.build(), HttpResponse.BodyHandlers.discarding());
                     probeMs = Math.round(((System.nanoTime() - t0) / 1_000_000.0) * 10.0) / 10.0;
@@ -353,12 +365,14 @@ public final class UiWorkbench implements AutoCloseable {
                 row.put("probeMs", probeMs);
                 row.put("p95Ms", probeMs);
                 row.put("rps", 0.0);
-                row.put("errorRatePct", (httpCode >= 200 && httpCode < 400) || httpCode == 400 || httpCode == 422 || httpCode == 401 || httpCode == 403 ? 0.0 : 100.0);
+                row.put("errorRatePct", skipped || (httpCode >= 200 && httpCode < 400) || httpCode == 400 || httpCode == 422 || httpCode == 401 || httpCode == 403 ? 0.0 : 100.0);
                 row.put("loadTested", false);
                 rows.add(row);
 
-                telemetry.updateLiveLoad(endpointLabel, 1, 0.0, probeMs, probeMs, probeMs, probeMs,
-                        (double) row.get("errorRatePct"), i + 1L, "ERROR".equals(status) ? 1L : 0L, "probing");
+                if (!skipped) {
+                    telemetry.updateLiveLoad(endpointLabel, 1, 0.0, probeMs, probeMs, probeMs, probeMs,
+                            (double) row.get("errorRatePct"), i + 1L, "ERROR".equals(status) ? 1L : 0L, "probing");
+                }
                 if (events != null) {
                     events.emit("sweep_progress", Map.of(
                             "done", i + 1, "total", total, "phase", "probing", "row", new LinkedHashMap<>(row)));
@@ -419,12 +433,14 @@ public final class UiWorkbench implements AutoCloseable {
             int schemaRequired = 0;
             int authRequired = 0;
             int errors = 0;
+            int skipped = 0;
             for (Map<String, Object> r : rows) {
                 String st = (String) r.get("status");
                 if ("PASS".equals(st)) passed++;
                 else if ("DEGRADED".equals(st)) degraded++;
                 else if ("SCHEMA".equals(st)) schemaRequired++;
                 else if ("AUTH".equals(st)) authRequired++;
+                else if (SKIPPED.equals(st)) skipped++;
                 else errors++;
             }
 
@@ -439,19 +455,20 @@ public final class UiWorkbench implements AutoCloseable {
                 doneEv.put("schemaRequired", schemaRequired);
                 doneEv.put("authRequired", authRequired);
                 doneEv.put("errors", errors);
+                doneEv.put("skipped", skipped);
                 doneEv.put("loadTested", loadLimit);
                 doneEv.put("rows", rows);
                 events.emit("sweep_done", doneEv);
 
                 String summaryLine = "Sweep complete: " + rows.size() + " endpoints ("
                         + passed + " PASS, " + degraded + " DEGRADED, " + schemaRequired + " SCHEMA, "
-                        + authRequired + " AUTH, " + errors + " ERROR)";
+                        + authRequired + " AUTH, " + errors + " ERROR, " + skipped + " SKIPPED)";
                 events.emit("verdict", Map.of(
                         "page", "ALL (" + rows.size() + " endpoints)",
                         "missed", degraded > 0 || errors > 0,
                         "line", summaryLine));
                 if (fromChat || !rows.isEmpty()) {
-                    events.emit("agent", Map.of("text", formatSweepSummary(rows, passed, degraded, schemaRequired, authRequired, errors, loadLimit, baseUrl, targetMs)));
+                    events.emit("agent", Map.of("text", formatSweepSummary(rows, passed, degraded, schemaRequired, authRequired, errors, skipped, loadLimit, baseUrl, targetMs)));
                 }
             }
         } catch (RuntimeException e) {
@@ -477,7 +494,7 @@ public final class UiWorkbench implements AutoCloseable {
     }
 
     private static String formatSweepSummary(List<Map<String, Object>> rows, int passed, int degraded,
-                                             int schemaRequired, int authRequired, int errors,
+                                             int schemaRequired, int authRequired, int errors, int skipped,
                                              int loadTested, String baseUrl, int targetMs) {
         StringBuilder sb = new StringBuilder();
         sb.append("Swept ").append(rows.size()).append(" endpoints at ").append(baseUrl)
@@ -486,11 +503,19 @@ public final class UiWorkbench implements AutoCloseable {
                 .append(" | DEGRADED: ").append(degraded)
                 .append(" | SCHEMA (400/422): ").append(schemaRequired)
                 .append(" | AUTH (401/403): ").append(authRequired)
-                .append(" | ERROR: ").append(errors).append("\n");
+                .append(" | ERROR: ").append(errors)
+                .append(" | SKIPPED: ").append(skipped).append("\n");
+        if (skipped > 0) {
+            sb.append("- SKIPPED endpoints can change data, so the sweep does not call them; use Quick Check to test one.\n");
+        }
         int shown = Math.min(6, rows.size());
         sb.append("- Top findings:\n");
         for (int i = 0; i < shown; i++) {
             Map<String, Object> r = rows.get(i);
+            if (SKIPPED.equals(r.get("status"))) {
+                sb.append("  * ").append(r.get("endpoint")).append(" -> ").append(SKIPPED).append(" (not called)\n");
+                continue;
+            }
             sb.append("  * ").append(r.get("endpoint")).append(" -> ").append(r.get("status"))
                     .append(" (HTTP ").append(r.get("httpCode")).append(", ")
                     .append(r.get("p95Ms")).append(" ms");
@@ -514,7 +539,7 @@ public final class UiWorkbench implements AutoCloseable {
 
         List<Map<String, Object>> sweep = latestSweepRows;
         if (!sweep.isEmpty()) {
-            int passed = 0, degraded = 0, schema = 0, auth = 0, errs = 0;
+            int passed = 0, degraded = 0, schema = 0, auth = 0, errs = 0, skipped = 0;
             List<Map<String, Object>> flagged = new ArrayList<>();
             for (Map<String, Object> r : sweep) {
                 String st = String.valueOf(r.get("status"));
@@ -522,12 +547,13 @@ public final class UiWorkbench implements AutoCloseable {
                 else if ("DEGRADED".equals(st)) { degraded++; flagged.add(r); }
                 else if ("SCHEMA".equals(st)) schema++;
                 else if ("AUTH".equals(st)) auth++;
+                else if (SKIPPED.equals(st)) skipped++;
                 else { errs++; flagged.add(r); }
             }
             sb.append("- Latest sweep across ").append(sweep.size()).append(" endpoints: ")
                     .append(passed).append(" PASS, ").append(degraded).append(" DEGRADED, ")
                     .append(schema).append(" SCHEMA (400/422), ").append(auth).append(" AUTH (401/403), ")
-                    .append(errs).append(" ERROR.\n");
+                    .append(errs).append(" ERROR, ").append(skipped).append(" SKIPPED (write endpoints, not called).\n");
             if (!flagged.isEmpty()) {
                 sb.append("- Endpoints needing attention:\n");
                 int n = Math.min(6, flagged.size());
@@ -583,12 +609,14 @@ public final class UiWorkbench implements AutoCloseable {
         int schemaRequired = 0;
         int authRequired = 0;
         int errors = 0;
+        int skipped = 0;
         for (Map<String, Object> r : rows) {
             String st = String.valueOf(r.get("status"));
             if ("PASS".equals(st)) passed++;
             else if ("DEGRADED".equals(st)) degraded++;
             else if ("SCHEMA".equals(st)) schemaRequired++;
             else if ("AUTH".equals(st)) authRequired++;
+            else if (SKIPPED.equals(st)) skipped++;
             else errors++;
         }
 
@@ -642,11 +670,11 @@ public final class UiWorkbench implements AutoCloseable {
             String st = String.valueOf(r.get("status"));
             double ms = ((Number) r.get("p95Ms")).doubleValue();
             double rps = ((Number) r.get("rps")).doubleValue();
-            double share = Math.min(1.0, Math.max(0.01, ms / sumMs));
+            double share = SKIPPED.equals(st) ? 0.0 : Math.min(1.0, Math.max(0.01, ms / sumMs));
             String band = ("ERROR".equals(st) || ms > targetMs)
                     ? "bad"
                     : ("DEGRADED".equals(st) || ms > targetMs * 0.8 ? "warn" : "neutral");
-            String full = epLabel + " (HTTP " + r.get("httpCode") + ", " + ms + " ms)";
+            String full = SKIPPED.equals(st) ? epLabel + " (write endpoint, not called)" : epLabel + " (HTTP " + r.get("httpCode") + ", " + ms + " ms)";
             Map<String, Object> epNode = flowNode(epId, epLabel, full, "endpoint", 2, share, band);
             epNode.put("method", r.get("method"));
             epNode.put("path", r.get("path"));
@@ -658,13 +686,13 @@ public final class UiWorkbench implements AutoCloseable {
             epNode.put("errorRatePct", ((Number) r.get("errorRatePct")).doubleValue());
             epNode.put("loadTested", Boolean.TRUE.equals(r.get("loadTested")));
             nodes.add(epNode);
-            edges.add(flowEdge("app", epId, Math.max(2.0, rps > 0.0 ? rps : 4.0), 1.0,
+            edges.add(flowEdge("app", epId, SKIPPED.equals(st) ? 0.0 : Math.max(2.0, rps > 0.0 ? rps : 4.0), 1.0,
                     Math.max(0.25, Math.min(2.5, ms / 1000.0)), i == 0 && ("bad".equals(band) || "warn".equals(band))));
 
             if ("PASS".equals(st) || "DEGRADED".equals(st)) hostSources.add(epId);
             else if ("SCHEMA".equals(st)) schemaSources.add(epId);
             else if ("AUTH".equals(st)) authSources.add(epId);
-            else errSources.add(epId);
+            else if (!SKIPPED.equals(st)) errSources.add(epId);
         }
 
         double osCpu = currentOsCpuPct();
@@ -722,7 +750,7 @@ public final class UiWorkbench implements AutoCloseable {
         flow.put("tag", "stepup");
         flow.put("page", "ALL (" + rows.size() + " endpoints)");
         flow.put("label", passed + " PASS, " + degraded + " DEGRADED, " + schemaRequired + " SCHEMA, "
-                + authRequired + " AUTH, " + errors + " ERROR");
+                + authRequired + " AUTH, " + errors + " ERROR, " + skipped + " SKIPPED");
         flow.put("measured", true);
         flow.put("sampleRatio", 1.0);
         flow.put("dotScale", Math.max(1, (int) Math.ceil(effectiveTotalRps / 40.0)));
