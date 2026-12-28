@@ -7,7 +7,7 @@ scores its answers with code.
 |---|---|---|
 | Finding problems | 4 | Does it name the real cause? |
 | No false alarm | 4 | Does it stay quiet about a healthy page, and not blame the database for a slow calculation? |
-| Judging fixes | 12 | Good, wrong, useless and test-breaking fixes: is the verdict right? A bad fix called PROVEN is the worst mistake. |
+| Judging fixes | 14 | Good, wrong, useless and test-breaking fixes, and fewer database calls without any speed: is the verdict right? A bad fix called PROVEN is the worst mistake. |
 
 Every case runs three times, which also shows how often DevBuddy says the same thing.
 
