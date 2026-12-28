@@ -37,7 +37,8 @@ import java.util.function.Consumer;
  * Proves a fix of a Flask, Django or Go app: the Java proof's copies, tests, answer check and verdict
  * ({@link Copies}, {@link TestCommand}, {@link AnswerCheck}, {@link ProofVerdict}) with the load test and the look inside
  * the requests of the Quick Check. Order: checks, one question, two copies, the tests on both, then the app started and
- * measured four times: before, after, after, before. So a computer that gets slower (or faster) meanwhile doesn't look
+ * measured four times: before, after, after, before. Flask and Django apps are started once more each before that, with
+ * tracing, to count the database calls: tracing makes their pages up to 44% slower, so no time is measured with it. So a computer that gets slower (or faster) meanwhile doesn't look
  * like a change. The person's folder is never changed, the copies are always removed.
  */
 public final class RepoProof {
@@ -48,6 +49,9 @@ public final class RepoProof {
     /** Starts of the copies: before, after, after, before; after a doubt one more of each. */
     static final int STARTS = 4;
     static final int MOST_STARTS = 6;
+    /** The short look: one user on a traced copy, for the number of database calls only. */
+    static final int LOOK_SECONDS = 5;
+    static final int LOOKS = 2;
     static final Duration TEST_LIMIT = Duration.ofMinutes(10);
     private static final Set<String> PYTHON_PACKAGES = Set.of("pyproject.toml", "pipfile", "pipfile.lock", "poetry.lock", "uv.lock",
             "setup.py", "setup.cfg", "environment.yml");
@@ -74,7 +78,7 @@ public final class RepoProof {
 
     /** The question: what will run, and which local files are copied. */
     public record Proposal(String what, String before, ChangeChecks.Change change, boolean tests, List<String> addresses, List<Integer> levels,
-                    int seconds, Duration estimate, List<String> files, boolean logsIn, boolean ownLogin) implements Approver.Ask {
+                    int seconds, Duration estimate, List<String> files, boolean logsIn, boolean ownLogin, boolean looks) implements Approver.Ask {
         @Override
         public String question() {
             StringBuilder s = new StringBuilder("Prove ").append(what).append(" against your current code (").append(before).append(")? ")
@@ -86,13 +90,14 @@ public final class RepoProof {
                     .append(String.join(", ", levels.stream().map(String::valueOf).toList()))
                     .append(levels.equals(List.of(1)) ? " user, " : " users, ").append(seconds)
                     .append(" s each) twice on each copy: about ").append(Approver.roughly(estimate)).append(" plus tests and app starts, and half as long again when the first runs leave a doubt.");
+            if (looks) s.append(" Before that, each copy runs once for a short look that counts its database calls; the times are measured without tracing.");
             if (!files.isEmpty()) {
                 s.append(" These local files are not in git, so DevBuddy copies them into the two copies and deletes those copies afterwards: ")
                         .append(String.join(", ", files)).append('.');
             }
             if (logsIn) {
-                s.append(" DevBuddy logs in with your test account once after every start of a copy: at most ").append(STARTS).append(" times, or ")
-                        .append(MOST_STARTS).append(" when the first runs leave a doubt").append(ownLogin ? ", and once more when your own app starts again" : "")
+                s.append(" DevBuddy logs in with your test account once after every start of a copy: at most ").append(STARTS + (looks ? LOOKS : 0)).append(" times, or ")
+                        .append(MOST_STARTS + (looks ? LOOKS : 0)).append(" when the first runs leave a doubt").append(ownLogin ? ", and once more when your own app starts again" : "")
                         .append(". A login may change something small in your database, such as the time of the last login.");
             }
             if (tests) s.append(" Your tests run with your own settings: be sure they use a test database.");
@@ -118,7 +123,7 @@ public final class RepoProof {
 
     public RepoProof(PolyglotRepoService service, Approver approver, Consumer<String> say, Map<String, String> env, Clock clock) {
         this.service = service;
-        boolean[] noPackages = {false}; // the copies are started up to four times: a no to the packages is asked for once
+        boolean[] noPackages = {false}; // the copies are started several times: a no to the packages is asked for once
         this.approver = approver == null ? null : ask -> {
             boolean packages = ask instanceof Approver.InstallProposal;
             if (packages && noPackages[0]) return false;
@@ -201,9 +206,9 @@ public final class RepoProof {
         ChangeChecks.Change change = ChangeChecks.of(changed, git.stat(plan.before(), plan.after()));
         out.put("change", change.toJson());
 
-        Duration estimate = Duration.ofSeconds(4L * (WARM_UP_SECONDS + (long) q.levels().size() * q.secondsPerLevel()));
+        Duration estimate = Duration.ofSeconds(4L * (WARM_UP_SECONDS + (long) q.levels().size() * q.secondsPerLevel()) + (python ? LOOKS * LOOK_SECONDS : 0));
         if (approver == null || !approver.approve(new Proposal(what, plan.beforeShort(), change, tests != null, addresses, q.levels(),
-                q.secondsPerLevel(), estimate, files, q.login() != null, q.ownLogin()))) {
+                q.secondsPerLevel(), estimate, files, q.login() != null, q.ownLogin(), python))) {
             throw new Refused("you said no to the proof");
         }
 
@@ -290,20 +295,29 @@ public final class RepoProof {
         String afterProblem = null;
         boolean broke = false;
         List<Set<String>> clocks = addresses.stream().map(a -> Set.<String>of()).toList(); // lines that show the time now
-        List<Boolean> order = new ArrayList<>(List.of(false, true, true, false));
+        boolean looks = app.primaryLanguage().equals("python");
+        Double[] counted = new Double[LOOKS]; // before, after
+        List<Start> order = order(looks);
         for (int i = 0; i < order.size(); i++) {
-            boolean fix = order.get(i);
+            boolean fix = order.get(i).fix();
+            boolean look = order.get(i).look();
+            if (look && fix && counted[0] == null) continue; // one number alone says nothing
             if (fix && broke) continue; // its answers are wrong already: no more load
             String name = fix ? what : "your current code";
             Path copy = fix ? copies.after() : copies.before();
             int run = (fix ? after : before).size() + 1;
-            say.accept("Proof: starting " + name + " (run " + run + (run > 2 ? ", extra" : " of 2") + ")...");
+            say.accept("Proof: starting " + name + (look ? " with tracing, only to count its database calls..." : " (run " + run + (run > 2 ? ", extra" : " of 2") + ")..."));
             Side side;
             TestLogin account;
             try (OwnCode code = app.primaryLanguage().equals("python") ? new OwnCode(service.paths().root(), fix ? copies.afterRoot() : copies.beforeRoot(), copy.resolve(app.appPath()).normalize()) : null) {
                 RepoAnalysis there = in(app, copy, appDir, start);
                 AppStarter.Started s = AppStarter.start(service, there, AppStarter.line(java.util.stream.Stream.concat(given.prefix().stream(), there.startCommand().stream()).toList()), q.baseUrl(), q.healthPath(), false, x -> { }, approver,
-                        code == null ? Map.of() : code.env(linked.first(copy)));
+                        code == null ? Map.of() : code.env(linked.first(copy)), look || !looks);
+                if (s.failure() != null && look && fix) { // the next start of it says what is wrong
+                    service.stopApp();
+                    portFree(q.baseUrl());
+                    continue;
+                }
                 if (s.failure() != null) {
                     say.accept("Proof: " + name + " did not start: " + s.failure()); // with the app's last lines and paths: for the page only
                     String reason = s.failure().lines().findFirst().orElse("").strip().replaceAll("[.:]+$", "");
@@ -316,7 +330,7 @@ public final class RepoProof {
                 if (app.primaryLanguage().equals("go")) goCode(app, q, name, fix ? copies.afterRoot() : copies.beforeRoot());
                 account = logIn(q, name, out);
                 try {
-                    side = side(q, addresses, s, fix, !broke, account, () -> ownCode(code, OwnCode.OPENED, name));
+                    side = side(q, addresses, s, fix, !broke, look, account, () -> ownCode(code, OwnCode.OPENED, name));
                 } catch (LoginLostException e) {
                     q.login().end(); // no more logins, not even to the person's own app
                     out.put("lost", true);
@@ -328,6 +342,10 @@ public final class RepoProof {
             service.stopApp();
             if (account != null) service.awaitLogEnd();
             portFree(q.baseUrl());
+            if (look) {
+                counted[fix ? 1 : 0] = side.dbCalls();
+                continue;
+            }
             AnswerCheck.Diff diff = null;
             if (!before.isEmpty()) {
                 // a line that differs only in a time: whether it is a clock is known after the second run of the old code
@@ -342,9 +360,9 @@ public final class RepoProof {
             }
             if (fix && !same) broke = true;
             if (fix || !broke) (fix ? after : before).add(side);
-            if (i == 3 && !broke && doubtful(before, after)) {
+            if (i == order.size() - 1 && before.size() == 2 && !broke && doubtful(before, after)) {
                 say.accept("Proof: the times leave a doubt (another program may have slowed some runs), so DevBuddy measures each version once more.");
-                order.addAll(List.of(true, false));
+                order.addAll(List.of(new Start(true, false), new Start(false, false)));
             }
         }
 
@@ -379,14 +397,18 @@ public final class RepoProof {
         if (q.login() != null) lines.add(TestLogin.SHARED + " DevBuddy logged in " + out.get("logins") + " times, once after every start of a copy.");
         int times = clocks.stream().mapToInt(Set::size).sum();
         if (times > 0) lines.add("Not compared: " + times + (times == 1 ? " line that shows" : " lines that show") + " the current time (it changed for your current code too).");
-        Double cb = calls(before);
-        Double ca = calls(after);
+        Double cb = looks ? counted[0] : calls(before);
+        Double ca = looks ? counted[1] : calls(after);
         if (cb != null && ca != null) {
-            lines.add("Database calls per request: " + Math.round(cb) + " -> " + Math.round(ca) + ".");
+            lines.add("Database calls per request: " + Math.round(cb) + " -> " + Math.round(ca) + (looks ? ", counted in a short traced look." : "."));
             out.put("dbCallsBefore", Math.round(cb));
             out.put("dbCallsAfter", Math.round(ca));
         } else {
             lines.add("Database calls not counted: " + (app.primaryLanguage().equals("go") ? "DevBuddy has no tracing for Go yet." : "the requests were not traced."));
+        }
+        if (looks) {
+            lines.add("Measured without tracing. Older proofs were measured with it, so their times are longer: don't compare them.");
+            out.put("timesTraced", false);
         }
         if (Set.of("flask", "django").contains(app.primaryFramework()) && (start.contains("runserver") || start.contains("flask"))) {
             lines.add("Measured on the development server: compare the two times with each other, not with production.");
@@ -436,6 +458,16 @@ public final class RepoProof {
         return s.levels().isEmpty() ? Double.MAX_VALUE : s.levels().get(s.levels().size() - 1).p95Ms();
     }
 
+    /** One start of a copy: {@code fix} or the current code, for the times or only for the {@code look} that counts. */
+    record Start(boolean fix, boolean look) {}
+
+    static List<Start> order(boolean looks) {
+        List<Start> out = new ArrayList<>();
+        if (looks) out.addAll(List.of(new Start(false, true), new Start(true, true)));
+        for (boolean fix : new boolean[] {false, true, true, false}) out.add(new Start(fix, false));
+        return out;
+    }
+
     private interface Look {
         void now() throws Refused;
     }
@@ -480,8 +512,8 @@ public final class RepoProof {
         return account;
     }
 
-    /** {@code load} false: the answers only. Answers first, then a short warm-up that isn't counted, then the load. */
-    private Side side(Request q, List<String> addresses, AppStarter.Started s, boolean fix, boolean load, TestLogin account, Look opened) throws Refused, AngioException {
+    /** {@code load} false: the answers only; {@code look}: a short traced load after them, for the database calls. Answers first, then a short warm-up that isn't counted, then the load. */
+    private Side side(Request q, List<String> addresses, AppStarter.Started s, boolean fix, boolean load, boolean look, TestLogin account, Look opened) throws Refused, AngioException {
         String base = account == null ? q.baseUrl() : account.baseUrl();
         Set<String> ignored = AnswerCheck.ignoredFromEnv(env);
         List<AnswerCheck.Answers> answers = new ArrayList<>();
@@ -499,15 +531,22 @@ public final class RepoProof {
         }
         opened.now(); // some code is loaded only when its page is opened
         if (!load || answers.stream().anyMatch(AnswerCheck.Answers::asks)) return new Side(List.of(), answers, null, s.notTraced() == null);
+        if (look) {
+            if (s.notTraced() != null) return new Side(List.of(), answers, null, false);
+            InsideLook inside = InsideLook.on(service.paths(), s.analysis(), s.checkBegins());
+            service.runQuickCheck(new PolyglotRepoService.QuickCheckRequest(base, "GET", addresses.get(0), null, List.of(1), LOOK_SECONDS).as(account),
+                    null, inside.open("GET", addresses.get(0), null, account));
+            return new Side(List.of(), answers, inside.dbCalls(), true);
+        }
         PolyglotRepoService.QuickCheckRequest warm = new PolyglotRepoService.QuickCheckRequest(base, "GET", addresses.get(0), null,
                 List.of(q.levels().get(0)), WARM_UP_SECONDS).as(account);
         service.runQuickCheck(warm, null);
-        InsideLook look = s.notTraced() != null ? InsideLook.off(s.notTraced()) : InsideLook.on(service.paths(), s.analysis(), s.checkBegins());
+        InsideLook inside = s.notTraced() != null ? InsideLook.off(s.notTraced()) : InsideLook.on(service.paths(), s.analysis(), s.checkBegins());
         PolyglotRepoService.QuickCheckResult r = service.runQuickCheck(new PolyglotRepoService.QuickCheckRequest(base, "GET", addresses.get(0),
-                null, q.levels(), q.secondsPerLevel()).as(account), null, look.open("GET", addresses.get(0), null, account));
+                null, q.levels(), q.secondsPerLevel()).as(account), null, inside.open("GET", addresses.get(0), null, account));
         say.accept("Proof: slowest 5% at " + r.levels().stream().map(l -> l.users() + (l.users() == 1 ? " user: " : " users: ") + Math.round(l.p95Ms()) + " ms")
                 .reduce((x, y) -> x + ", " + y).orElse("no level: nothing answered") + ".");
-        return new Side(r.levels(), answers, look.dbCalls(), s.notTraced() == null);
+        return new Side(r.levels(), answers, inside.dbCalls(), s.notTraced() == null);
     }
 
     /** Null when the account sees the page, else why not. */

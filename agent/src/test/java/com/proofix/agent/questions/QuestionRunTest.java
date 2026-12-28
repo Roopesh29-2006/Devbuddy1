@@ -60,7 +60,7 @@ class QuestionRunTest {
         try (LoginApp app = new LoginApp()) {
             ai.reply("{\"suspicious\":[],\"healthy\":[]}");
             Map<String, Object> done = run(app, null, true, false);
-            assertTrue(asked.get(0).contains("up to 4 pages") && asked.get(0).contains("Is this a test database, not real customers' data?") && asked.get(0).contains("2 pages whose names say so stay closed")
+            assertTrue(asked.get(0).contains("up to 4 of its 7 pages") && asked.get(0).contains("Is this a test database, not real customers' data?") && asked.get(0).contains("2 pages whose names say so stay closed")
                     && asked.get(0).contains("at most 10 calls"), asked.toString());
             assertEquals(List.of("GET /about"), texts(done.get("pages"), "page"));
             assertEquals(List.of("never opened: it may change something", "never opened: it may change something", "not looked at, needs login", "not looked at, needs login", "not looked at, needs login"),
@@ -133,10 +133,21 @@ class QuestionRunTest {
 
     @Test
     void missingPackagesAreSaidInTheOneQuestion() {
-        String no = new QuestionRun.Proposal(3, 0, false, "m", java.time.Duration.ofMinutes(1), false, InsideLook.off("you said no to installing the tracing packages").off()).question();
+        String no = new QuestionRun.Proposal(8, 3, 0, false, "m", java.time.Duration.ofMinutes(1), false, InsideLook.off("you said no to installing the tracing packages").off()).question();
         assertTrue(no.startsWith("The questions will be weak: DevBuddy can't look inside your app, because you said no to installing the tracing packages."), no);
         assertTrue(no.contains("start the app again and say yes to installing the tracing packages") && no.contains("Is this a test database"), no);
-        assertTrue(new QuestionRun.Proposal(3, 0, false, "m", java.time.Duration.ofMinutes(1), false, null).question().startsWith("What could break your app?"));
+        assertTrue(new QuestionRun.Proposal(8, 3, 0, false, "m", java.time.Duration.ofMinutes(1), false, null).question().startsWith("What could break your app?"));
+    }
+
+    /** Seen on the page: one long text, with "about 15 min, at most 15 min". */
+    @Test
+    void theApprovalIsShortLinesWithOneTime() {
+        String q = new QuestionRun.Proposal(121, 59, 11, false, "m", java.time.Duration.ofMinutes(15), false, null).question();
+        assertEquals(List.of("What could break your app?", "- DevBuddy opens up to 59 of its 121 pages, without a login.", "- Each page: 1 user for 5 s, then 10 users for 5 s.",
+                "- It takes up to 15 minutes.", "- Opening a page can write something, for example a visit. 11 pages whose names say so stay closed.",
+                "- Google's AI gets page names, function names and numbers (m, at most 10 calls).", "- It never gets your code, SQL, values, cookies or passwords.",
+                "Is this a test database, not real customers' data?", "Yes: start. No: stop. [y/n] "), List.of(q.split("\n")));
+        assertTrue(new QuestionRun.Proposal(3, 3, 0, true, "m", java.time.Duration.ofSeconds(108), false, null).question().contains("up to 2 minutes."));
     }
 
     @Test

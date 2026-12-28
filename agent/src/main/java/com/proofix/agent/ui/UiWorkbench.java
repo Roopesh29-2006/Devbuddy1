@@ -155,8 +155,7 @@ public final class UiWorkbench implements AutoCloseable {
         if (events != null) {
             events.emit("repo_analysis", Map.of("handle", handle, "analysis", analysis));
             events.emit("notice", Map.of("text", (handle.cloned() ? "Cloned " : "Opened ") + analysis.repoName()
-                    + " [" + analysis.primaryLanguage() + " / " + analysis.primaryFramework() + ", "
-                    + analysis.endpoints().size() + " endpoints detected]."));
+                    + " [" + analysis.primaryLanguage() + " / " + analysis.primaryFramework() + "], " + analysis.pagesText() + "."));
             emitInitialAnalysisFlow(analysis);
         }
         Map<String, Object> res = new LinkedHashMap<>();
@@ -214,7 +213,10 @@ public final class UiWorkbench implements AutoCloseable {
             events.emit("repo_app", Map.of("app", s.app()));
             if (s.failure() != null) events.emit("error", Map.of("text", s.failure()));
             else events.emit("notice", Map.of("text", s.app().message()));
-            if (s.analysis() != before) events.emit("repo_pages", Map.of("analysis", s.analysis()));
+            if (s.analysis() != before) {
+                events.emit("repo_pages", Map.of("analysis", s.analysis()));
+                emitInitialAnalysisFlow(s.analysis());
+            }
             for (String note : s.notes()) events.emit("notice", Map.of("text", note));
         }
         Map<String, Object> out = new LinkedHashMap<>();
@@ -868,10 +870,9 @@ public final class UiWorkbench implements AutoCloseable {
     }
 
     private static QuestionRun.Ai gemini() {
-        String name = System.getenv(com.proofix.agent.ChatOptions.MODEL_ENV);
-        if (name == null || name.isBlank()) name = com.proofix.agent.Thresholds.DEFAULT_MODEL;
+        String name = QuestionRun.model(System::getenv);
         com.proofix.agent.ApiKey key = com.proofix.agent.ApiKey.read(System::getenv).orElse(null);
-        return new QuestionRun.Ai(key == null ? null : com.proofix.agent.DevBuddyAgent.geminiOnce(name.strip(), key), name.strip(),
+        return new QuestionRun.Ai(key == null ? null : com.proofix.agent.DevBuddyAgent.geminiOnce(name, key), name,
                 com.proofix.agent.model.RetryingLlm.Sleeper.REAL, io.reactivex.rxjava3.schedulers.Schedulers.computation(),
                 new com.proofix.agent.chats.Redact(System.getenv(com.proofix.agent.ApiKey.ENV)));
     }
@@ -1742,7 +1743,8 @@ public final class UiWorkbench implements AutoCloseable {
         Map<String, Object> flow = new LinkedHashMap<>();
         flow.put("tag", "stepup");
         flow.put("page", primaryPage);
-        flow.put("label", analysis.endpoints().size() + " endpoints detected");
+        flow.put("label", analysis.pagesText());
+        flow.put("pagesUnknown", count == 0);
         flow.put("measured", false);
         flow.put("sampleRatio", 1.0);
         flow.put("dotScale", 1);

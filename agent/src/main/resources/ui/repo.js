@@ -84,6 +84,12 @@ const DBRepo = (() => {
     syncHeaderAndPrompt();
   }
 
+  /** One path is one page, however many methods it takes (as RepoAnalysis.pages counts). */
+  function pagesText(eps) {
+    const n = new Set(eps.map(ep => ep.path)).size;
+    return n === 0 ? "pages not known yet" : n + (n === 1 ? " page" : " pages");
+  }
+
   function syncHeaderAndPrompt() {
     if (!currentAnalysis) return;
     const baseUrl = ($("repo-base-url") && $("repo-base-url").value.trim()) || currentAnalysis.suggestedBaseUrl || "";
@@ -94,7 +100,7 @@ const DBRepo = (() => {
     if (barMap) {
       barMap.textContent = (currentAnalysis.repoName || "repo") + " ("
         + (currentAnalysis.primaryLanguage || "unknown") + "/" + (currentAnalysis.primaryFramework || "generic")
-        + ", " + eps.length + " endpoints)";
+        + ", " + pagesText(eps) + ")";
     }
     const selected = ($("repo-endpoint") && $("repo-endpoint").value) || "GET /";
     const ask = $("ask-text");
@@ -157,10 +163,9 @@ const DBRepo = (() => {
         applyAnalysis(r.json.analysis);
         const h = r.json.handle || {};
         const a = r.json.analysis || {};
-        const epCount = (a.endpoints || []).length;
         setStatus((h.cloned ? "Cloned " : "Opened ") + (a.repoName || h.name || "repo")
           + " (" + (a.primaryLanguage || "unknown") + " / " + (a.primaryFramework || "generic")
-          + ", " + epCount + " endpoints)" + (a.summary ? ". " + a.summary : ""), "good");
+          + ")" + (a.summary ? ". " + a.summary : ""), "good");
       } else {
         setStatus((r.json && r.json.why) || "Failed to clone or scan repository.", "bad");
       }
@@ -423,7 +428,7 @@ const DBRepo = (() => {
         ...writeConsent(),
       });
       if (r.status === 202 || (r.status === 200 && r.json && r.json.accepted)) {
-        setStatus("Sweeping " + (r.json.total || 0) + " endpoints...", "good");
+        setStatus("Checking " + (r.json.total || 0) + " page and method pairs (GET and POST of one page are two)...", "good");
       } else {
         setStatus((r.json && r.json.why) || "Could not start endpoint sweep.", "bad");
         busy = false;

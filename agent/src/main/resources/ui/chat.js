@@ -42,7 +42,7 @@
     $("bar-url").textContent = e.baseUrl || "";
     $("bar-map").textContent = e.map ? "map " + e.map : "";
     $("bar-target").textContent = e.target || "";
-    $("bar-model").textContent = e.model ? "model " + e.model : "";
+    $("bar-model").textContent = e.ai || (e.model ? "model " + e.model : "");
     setBudget(e.testsLeft, e.tests);
     const example = e.pages && e.pages.length ? e.pages[0] : "a page";
     const empty = $("chat-empty");
@@ -249,7 +249,7 @@
     card.dataset.id = e.id;
     const kind = e.kind === "proof" ? "Prove a fix" : e.kind === "experiment" ? "Experiment" : e.kind === "install" ? "Install" : e.kind === "questions" ? "What could break my app?" : "Load test";
     card.appendChild(el("span", "approval-kind", kind));
-    card.appendChild(el("span", "approval-q", e.question));
+    card.appendChild(el("span", "approval-q", String(e.question).replace(/\s*\[y\/n\]\s*$/, "")));
     const actions = el("div", "approval-actions");
     const yes = el("button", "btn btn-primary", "Yes");
     const no = el("button", "btn", "No");

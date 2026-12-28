@@ -34,24 +34,39 @@ import java.util.function.Predicate;
 public final class QuestionRun {
 
     static final Duration MOST = Duration.ofMinutes(15);
+    /** The AI model that gets the facts. */
+    public static String model(java.util.function.UnaryOperator<String> env) {
+        String name = env.apply(com.proofix.agent.ChatOptions.MODEL_ENV);
+        return name == null || name.isBlank() ? com.proofix.agent.Thresholds.DEFAULT_MODEL : name.strip();
+    }
+
     static final String NO_KEY = "There is no key for Google's AI (" + com.proofix.agent.ApiKey.ENV + " is not set), so nothing was opened and nobody was asked.";
 
     /**
      * The one approval. The person also says that the app uses a test database. {@code blind}: why DevBuddy can't look inside
-     * the app, said before anything runs; null when it can.
+     * the app, said before anything runs; null when it can. {@code all}: every page of the app, {@code pages}: those it may open.
      */
-    public record Proposal(int pages, int closed, boolean login, String model, Duration estimate, boolean namesOnly, String blind) implements Approver.Ask {
+    public record Proposal(long all, int pages, int closed, boolean login, String model, Duration estimate, boolean namesOnly, String blind) implements Approver.Ask {
         @Override
         public String question() {
-            return (blind == null ? "" : "The questions will be weak: DevBuddy can't look inside your app, because " + blind + ". It will only know how long the pages take."
-                    + (blind.contains("tracing packages") ? " For better questions say no, start the app again and say yes to installing the tracing packages." : "") + " ")
-                    + "What could break your app? DevBuddy opens up to " + pages + (pages == 1 ? " page" : " pages") + " of your app"
-                    + (namesOnly ? ", twice each" : ", each with " + FactCollector.USERS.get(0) + " user and then with " + FactCollector.USERS.get(1) + " users for " + FactCollector.SECONDS + " s")
-                    + (login ? ", with the test login that is open" : ", without a login") + ". This takes about " + Approver.roughly(estimate) + ", at most " + MOST.toMinutes()
-                    + " min. Then page names" + (namesOnly ? "" : ", function names and numbers") + " go to Google's AI (" + model + ", at most " + CallLimit.MOST
-                    + " calls); never your code, SQL, values, cookies or passwords. Opening a page can write something, for example a visit"
-                    + (closed == 0 ? "." : "; " + closed + (closed == 1 ? " page whose name says" : " pages whose names say") + " so stay closed.")
-                    + " Is this a test database, not real customers' data? Yes: start. No: stop. [y/n] ";
+            List<String> lines = new java.util.ArrayList<>();
+            if (blind != null) {
+                lines.add("The questions will be weak: DevBuddy can't look inside your app, because " + blind + ". It will only know how long the pages take."
+                        + (blind.contains("tracing packages") ? " For better questions say no, start the app again and say yes to installing the tracing packages." : ""));
+            }
+            lines.add("What could break your app?");
+            lines.add("- DevBuddy opens up to " + pages + " of its " + all + (all == 1 ? " page" : " pages") + (login ? ", with the test login that is open." : ", without a login."));
+            lines.add(namesOnly ? "- Each page is opened twice." : "- Each page: " + FactCollector.USERS.get(0) + " user for " + FactCollector.SECONDS + " s, then " + FactCollector.USERS.get(1)
+                    + " users for " + FactCollector.SECONDS + " s.");
+            long minutes = Math.min(MOST.toMinutes(), (estimate.toSeconds() + 59) / 60);
+            lines.add("- It takes up to " + minutes + (minutes == 1 ? " minute." : " minutes."));
+            lines.add("- Opening a page can write something, for example a visit."
+                    + (closed == 0 ? "" : " " + closed + (closed == 1 ? " page whose name says so stays closed." : " pages whose names say so stay closed.")));
+            lines.add("- Google's AI gets page names" + (namesOnly ? "" : ", function names and numbers") + " (" + model + ", at most " + CallLimit.MOST + " calls).");
+            lines.add("- It never gets your code, SQL, values, cookies or passwords.");
+            lines.add("Is this a test database, not real customers' data?");
+            lines.add("Yes: start. No: stop. [y/n] ");
+            return String.join("\n", lines);
         }
     }
 
@@ -97,7 +112,7 @@ public final class QuestionRun {
         if (open == 0) return without(out, "DevBuddy found no page that it may open.", true);
         String blindBefore = namesOnly ? null : inside == null ? "it has no tracing for this start" : inside.off();
         Duration estimate = Duration.ofSeconds(Math.min(MOST.toSeconds(), 60 + (namesOnly ? 1 : FactCollector.ONE_PAGE.toSeconds()) * open));
-        if (approver == null || !approver.approve(new Proposal(open, FactCollector.reading(pages).size() - open, login != null, ai.name(), estimate, namesOnly, blindBefore))) {
+        if (approver == null || !approver.approve(new Proposal(pages.stream().map(PolyglotEndpoint::path).distinct().count(), open, FactCollector.reading(pages).size() - open, login != null, ai.name(), estimate, namesOnly, blindBefore))) {
             return without(out, "You said no, so nothing was opened and nothing was sent.", false);
         }
         Instant begun = clock.instant();

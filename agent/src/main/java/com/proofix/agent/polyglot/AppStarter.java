@@ -56,6 +56,12 @@ public final class AppStarter {
     /** {@code more}: environment variables for this one start; its PYTHONPATH goes before the app's own. */
     public static Started start(PolyglotRepoService service, RepoAnalysis analysis, String command, String baseUrl, String healthPath,
                          boolean countRows, Consumer<String> output, Approver approver, Map<String, String> more) {
+        return start(service, analysis, command, baseUrl, healthPath, countRows, output, approver, more, true);
+    }
+
+    /** {@code trace} false: exactly the app itself, for times that DevBuddy's own tracing would make longer. */
+    static Started start(PolyglotRepoService service, RepoAnalysis analysis, String command, String baseUrl, String healthPath,
+                         boolean countRows, Consumer<String> output, Approver approver, Map<String, String> more, boolean trace) {
         PolyglotRepoService.StartAppRequest asked = PolyglotRepoService.StartAppRequest.custom(
                 analysis.repoPath(), command == null || command.isBlank() ? analysis.startCommandDisplay() : command, baseUrl, healthPath);
         List<String> notes = new ArrayList<>();
@@ -109,7 +115,7 @@ public final class AppStarter {
             }
             if (output != null) output.accept(line);
         };
-        Tracers.Setup tracing = tracing(service, analysis, req, approver, keep);
+        Tracers.Setup tracing = trace ? tracing(service, analysis, req, approver, keep) : Tracers.Setup.off(CLEAN);
         PolyglotRepoService.RunningApp app = service.startApp(tracing.on() ? withWords(withEnv(req, pathAfterBoot(tracing.env(), req.env())), tracing.words()) : req, keep);
         String notTraced = Tracers.notTraced(tracing);
         RepoAnalysis said = analysis;
@@ -177,6 +183,8 @@ public final class AppStarter {
         if (rows != null) notes.add(rows);
         return new Started(app, known, notes, null, notTraced, tracing.round());
     }
+
+    static final String CLEAN = "this start is for the times only";
 
     static final String ENDED_AT_ONCE = "The start command ended by itself without an error. Either it only prepares something, or it puts the app in the background, where "
             + "DevBuddy can't look after it. Use a start command that keeps running until you stop it (many programs have an option such as --no-daemon). "

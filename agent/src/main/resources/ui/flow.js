@@ -240,6 +240,13 @@ const DBFlow = (() => {
     return { byTarget: byTarget, bySource: bySource };
   }
 
+  /** One path is one page: GET and POST of it are two lines, but one page. */
+  function pagesText(f, endpoints) {
+    if (f.pagesUnknown) return "pages not known yet";
+    const n = new Set(endpoints.map(e => parseEndpoint(e).path)).size;
+    return n + (n === 1 ? " page" : " pages");
+  }
+
   function renderEndpointRows(v, endpoints, f, nodeById, edgeIdx) {
     const stream = v.streamEl;
     if (!stream) return;
@@ -254,15 +261,13 @@ const DBFlow = (() => {
       : endpoints;
 
     if (v.countEl) {
-      const total = endpoints.length;
-      const word = total === 1 ? "endpoint" : "endpoints";
-      v.countEl.textContent = q && visible.length !== total
-        ? visible.length + " of " + total + " " + word
-        : total + " " + word;
+      v.countEl.textContent = q && visible.length !== endpoints.length
+        ? pagesText(f, visible) + " of " + pagesText(f, endpoints)
+        : pagesText(f, endpoints);
     }
 
     if (visible.length === 0) {
-      stream.appendChild(DB.el("div", "flow-ep-empty secondary", "No endpoints match \"" + v.filter.trim() + "\"."));
+      stream.appendChild(DB.el("div", "flow-ep-empty secondary", "No page matches \"" + v.filter.trim() + "\"."));
       return;
     }
 
@@ -409,8 +414,7 @@ const DBFlow = (() => {
     const epTone = endpoints.some(n => endpointTone(n, live) === "bad")
       ? "bad"
       : (endpoints.some(n => endpointTone(n, live) === "warn") ? "warn" : (live ? "good" : "waiting"));
-    const epStageLabel = endpoints.length + (endpoints.length === 1 ? " endpoint" : " endpoints");
-    railFlow.appendChild(railStep(epStageLabel, live ? "all routes" : "discovered", epTone, true));
+    railFlow.appendChild(railStep(pagesText(f, endpoints), live ? "tested" : "", epTone, true));
 
     if (downstream.length > 0) {
       railFlow.appendChild(railConnector(activePulse));
@@ -445,7 +449,7 @@ const DBFlow = (() => {
     // 2. Summary & optional filter bar
     const bar = DB.el("div", "flow-ep-bar");
     const left = DB.el("div", "flow-ep-summary");
-    const countEl = DB.el("span", "flow-ep-count mono", endpoints.length + (endpoints.length === 1 ? " endpoint" : " endpoints"));
+    const countEl = DB.el("span", "flow-ep-count mono", pagesText(f, endpoints));
     v.countEl = countEl;
     left.appendChild(countEl);
 
@@ -478,8 +482,8 @@ const DBFlow = (() => {
       const input = document.createElement("input");
       input.type = "search";
       input.className = "flow-filter-input mono";
-      input.placeholder = "Filter endpoints...";
-      input.setAttribute("aria-label", "Filter endpoints");
+      input.placeholder = "Filter pages...";
+      input.setAttribute("aria-label", "Filter pages");
       input.value = v.filter;
       input.addEventListener("input", () => {
         v.filter = input.value;
@@ -506,13 +510,11 @@ const DBFlow = (() => {
 
     // 4. Footer note
     if (live) {
-      v.note.textContent = "Showing all " + endpoints.length + (endpoints.length === 1 ? " endpoint" : " endpoints")
-        + ". Click any endpoint for route details."
+      v.note.textContent = pagesText(f, endpoints) + " tested. Click a page for its details."
         + (measuring ? " Measuring live load..." : "");
     } else {
-      v.note.textContent = "All " + endpoints.length + " discovered "
-        + (endpoints.length === 1 ? "endpoint" : "endpoints")
-        + " from the repo scan. Live status, latency, and throughput appear when a check or sweep runs.";
+      v.note.textContent = f.pagesUnknown ? "No pages found in the code yet. For many apps the list comes when the app starts."
+        : pagesText(f, endpoints) + ". A page that takes several methods, such as GET and POST, has a line for each. Times appear after a check.";
     }
   }
 
