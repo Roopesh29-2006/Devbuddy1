@@ -36,7 +36,7 @@ class AppAgainTest {
     private static final ObjectMapper JSON = new ObjectMapper();
     /** Arguments: the port, a folder. Every start and every login is a line of log.txt; "refuse" in the folder: no login works. */
     private static final String SERVER = """
-            import glob, os, sys, time, uuid
+            import glob, os, sys, threading, time, uuid
             from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
             port, folder = int(sys.argv[1]), sys.argv[2]
@@ -46,9 +46,10 @@ class AppAgainTest {
                 with open(max(glob.glob(folder + "/data/tracers/status/*.txt"), key=os.path.getmtime), "w") as f:
                     f.write("ready\\n")
             sessions = set()
+            one = threading.Lock()  # two requests writing at once lose a line
 
             def note(text):
-                with open(folder + "/log.txt", "a") as f:
+                with one, open(folder + "/log.txt", "a") as f:
                     f.write(text + " " + mode + "\\n")
 
             class App(BaseHTTPRequestHandler):
