@@ -1,0 +1,13 @@
+diff --git a/CTFd/api/v1/users.py b/CTFd/api/v1/users.py
+index 647aa13..953f82d 100644
+--- a/CTFd/api/v1/users.py
++++ b/CTFd/api/v1/users.py
+@@ -125,7 +125,7 @@ class UserList(Resource):
+             users = (
+                 Users.query.filter_by(banned=False, hidden=False, **query_args)
+                 .filter(*filters)
+-                .paginate(per_page=50, max_per_page=100, error_out=False)
++                .paginate(per_page=10, max_per_page=100, error_out=False)
+             )
+ 
+         response = UserSchema(view="user", many=True).dump(users.items)

@@ -1,0 +1,26 @@
+diff --git a/src/oscar/apps/offer/abstract_models.py b/src/oscar/apps/offer/abstract_models.py
+index 4e3682a..f79853c 100644
+--- a/src/oscar/apps/offer/abstract_models.py
++++ b/src/oscar/apps/offer/abstract_models.py
+@@ -521,7 +521,7 @@ class AbstractConditionalOffer(models.Model):
+             return Product.objects.none()
+ 
+         queryset = self.condition.range.all_products()
+-        return queryset.filter(is_discountable=True).browsable()
++        return queryset.filter(is_discountable=True).browsable().base_queryset()
+ 
+     @cached_property
+     def combined_offers(self):
+diff --git a/src/oscar/templates/oscar/offer/list.html b/src/oscar/templates/oscar/offer/list.html
+index 686040e..a75a28a 100644
+--- a/src/oscar/templates/oscar/offer/list.html
++++ b/src/oscar/templates/oscar/offer/list.html
+@@ -34,7 +34,7 @@
+         {% endif %}
+         {% if offer.has_products %}
+             <ul class="row list-unstyled mx-0">
+-                {% for product in offer.products|slice:":12" %}
++                {% for product in offer.products|slice:":11" %}
+                 <li class="col-sm-4 col-md-3 col-lg-3">{% render_product product %}</li>
+                 {% endfor %}
+             </ul>

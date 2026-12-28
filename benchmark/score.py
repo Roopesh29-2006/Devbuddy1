@@ -64,9 +64,9 @@ def totals(rows):
     return out
 
 
-def report(rows, about):
+def report(rows, about, on="practice shops", notes=None):
     t = totals(rows)
-    s = ["# DevBuddy benchmark: practice shops", ""] + [f"- {k}: {v}" for k, v in about.items()] + ["",
+    s = ["# DevBuddy benchmark: " + on, ""] + [f"- {k}: {v}" for k, v in about.items()] + ["",
          "| Part | Right | Wrong | No answer | Asked |", "|---|---|---|---|---|"]
     for part, name in PARTS.items():
         p = t[part]
@@ -83,12 +83,12 @@ def report(rows, about):
         mine = [r for r in rows if r["id"] == i]
         said = "<br>".join(f"{r['outcome']}: {r['said']}".replace("|", "/").replace("\n", " ")[:300] for r in mine)
         s.append(f"| {i} | {mine[0]['about']} | {expected(mine[0]['expect'])} | {said} |")
-    s += ["", "## How to read this", "",
+    s += ["", "## How to read this", ""] + (notes or [
           "- These are DevBuddy's own practice shops. The first 12 fix cases and the repeated calls were used while DevBuddy was built, "
           "so a good score here doesn't show how it does on an app it has never seen.",
           "- The right answers are in `cases.json`, written before the first run. `score.py` compares; no AI is involved.",
           "- 22 cases are too few for a claim such as \"95% accurate\".",
-          "- Not covered: Java (its demo no longer has the planted problem) and causes in Go (DevBuddy can't name them yet)."]
+          "- Not covered: Java (its demo no longer has the planted problem) and causes in Go (DevBuddy can't name them yet)."])
     return "\n".join(s) + "\n"
 
 

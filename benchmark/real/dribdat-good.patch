@@ -1,0 +1,13 @@
+diff --git a/dribdat/public/api.py b/dribdat/public/api.py
+index 58d1727..b6f2f22 100644
+--- a/dribdat/public/api.py
++++ b/dribdat/public/api.py
+@@ -114,7 +114,7 @@ def project_list_csv(event_id, event_name):
+         + event_name + '_projects_dribdat.csv'
+     }
+     csvlist = gen_csv(request_project_list(event_id))
+-    return Response(stream_with_context(csvlist),
++    return Response(csvlist,
+                     mimetype='text/csv',
+                     headers=headers)
+ 

@@ -1,0 +1,16 @@
+diff --git a/CTFd/schemas/users.py b/CTFd/schemas/users.py
+index 1965c9e..f21745a 100644
+--- a/CTFd/schemas/users.py
++++ b/CTFd/schemas/users.py
+@@ -334,7 +334,10 @@ class UserSchema(ma.ModelSchema):
+         """
+         # Gather all possible fields
+         removed_field_ids = []
+-        fields = UserFields.query.all()
++        # the same for every user of one answer, so asked for once
++        fields = getattr(self, "_all_fields", None)
++        if fields is None:
++            fields = self._all_fields = UserFields.query.all()
+ 
+         if isinstance(self.view, string_types) is False or self.view not in self.views:
+             # TODO: CTFd 4.0 Passing a list of fields to UserSchema as the view will be removed
