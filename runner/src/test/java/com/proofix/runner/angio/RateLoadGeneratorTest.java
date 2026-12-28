@@ -153,4 +153,34 @@ class RateLoadGeneratorTest {
                 10_000_000, n, n, lat, st, lag, 1_000_000_000L, 1_000_000_000L, 0.1, 0.5, null, 0, Duration.ofSeconds(1));
         assertFalse(r.health().limited());
     }
+
+    /** In a program of its own: the first level used to leave 120 to 315 ms late there, before the client was even built. */
+    @Test
+    void theFirstLevelOfAFreshProgramIsNotLateAndTheAppSeesOnlyItsRequests() throws Exception {
+        Process p = new ProcessBuilder(java.nio.file.Path.of(System.getProperty("java.home"), "bin", "java").toString(), "-cp",
+                System.getProperty("java.class.path"), Fresh.class.getName()).redirectErrorStream(true).start();
+        String said = new String(p.getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8).strip();
+        assertEquals(0, p.waitFor(), said);
+        String[] last = said.substring(said.lastIndexOf("lag ")).split(" ");
+        assertTrue(Double.parseDouble(last[1]) < RateLoadGenerator.LAG_P99_LIMIT_MS, said);
+        assertEquals("100", last[3], "no extra request for the app: " + said);
+    }
+
+    static final class Fresh {
+        public static void main(String[] args) throws Exception {
+            java.util.concurrent.atomic.AtomicInteger seen = new java.util.concurrent.atomic.AtomicInteger();
+            HttpServer app = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 100);
+            app.createContext("/", x -> {
+                seen.incrementAndGet();
+                x.sendResponseHeaders(200, -1);
+                x.close();
+            });
+            app.start();
+            VerifiedTarget t = VerifiedTarget.loopback("http://127.0.0.1:" + app.getAddress().getPort());
+            RateLoadGenerator.LevelResult r = new RateLoadGenerator(RequestAuth.none()).run(List.of(RateLoadGenerator.Page.of(t, "a", "GET", "/a", null, null)),
+                    new RateLoadGenerator.LevelSpec(50, Duration.ofSeconds(2)), CAPS, null);
+            System.out.println("lag " + r.health().lagP99Ms() + " seen " + seen.get());
+            System.exit(0);
+        }
+    }
 }

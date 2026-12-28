@@ -241,6 +241,10 @@ public final class RateLoadGenerator {
         java.util.concurrent.atomic.AtomicReference<String> stopReason = new java.util.concurrent.atomic.AtomicReference<>();
         java.util.concurrent.atomic.AtomicLong relogged = new java.util.concurrent.atomic.AtomicLong();
 
+        warmUp(); // all of this before the start time: it takes up to half a second in a fresh program
+        ExecutorService pool = Executors.newVirtualThreadPerTaskExecutor();
+        HttpClient client = client(pool);
+
         com.sun.management.OperatingSystemMXBean os = osBean();
         long cpu0 = os == null ? -1 : os.getProcessCpuTime();
         double[] systemCpu = {0, 0};
@@ -283,10 +287,6 @@ public final class RateLoadGenerator {
         }, 1000, 1000, TimeUnit.MILLISECONDS);
 
         int sentUpTo = 0;
-        ExecutorService pool = Executors.newVirtualThreadPerTaskExecutor();
-        HttpClient client = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1)
-                .followRedirects(HttpClient.Redirect.NEVER).proxy(HttpClient.Builder.NO_PROXY)
-                .connectTimeout(Duration.ofSeconds(5)).executor(pool).build();
         try (BoundedClose closing = new BoundedClose(client, pool)) {
             ExecutorService senders = Executors.newVirtualThreadPerTaskExecutor();
             for (int i = 0; i < scheduled && !stop.get(); i++) {
@@ -343,6 +343,49 @@ public final class RateLoadGenerator {
                     genCpu, sysCpu, stopReason.get(), relogged.get(), drain);
         } finally {
             ticker.shutdownNow();
+        }
+    }
+
+    private static HttpClient client(ExecutorService pool) {
+        return HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1)
+                .followRedirects(HttpClient.Redirect.NEVER).proxy(HttpClient.Builder.NO_PROXY)
+                .connectTimeout(Duration.ofSeconds(5)).executor(pool).build();
+    }
+
+    private static final AtomicBoolean WARM = new AtomicBoolean();
+    private static final int WARM_REQUESTS = 20;
+
+    /**
+     * The first client and the first requests of a Java program are slow (250 and 110 ms measured), which made the first level
+     * look limited by the test machine on every computer. Once per program they go to a little server of DevBuddy's own on
+     * this machine; the app under test never sees them. A failure only means a cold start, as before.
+     */
+    private static void warmUp() {
+        if (!WARM.compareAndSet(false, true)) return;
+        ExecutorService pool = Executors.newVirtualThreadPerTaskExecutor();
+        HttpClient client = client(pool);
+        try (java.net.ServerSocket server = new java.net.ServerSocket(0, 50, java.net.InetAddress.getLoopbackAddress());
+             BoundedClose closing = new BoundedClose(client, pool)) {
+            server.setSoTimeout(1000);
+            Thread answers = Thread.ofVirtual().start(() -> {
+                for (int i = 0; i < WARM_REQUESTS; i++) {
+                    try (java.net.Socket s = server.accept()) {
+                        s.setSoTimeout(1000);
+                        java.io.BufferedReader in = new java.io.BufferedReader(new java.io.InputStreamReader(s.getInputStream(), java.nio.charset.StandardCharsets.US_ASCII));
+                        for (String line = in.readLine(); line != null && !line.isEmpty(); line = in.readLine()) { }
+                        s.getOutputStream().write("HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n".getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+                    } catch (IOException e) {
+                        return;
+                    }
+                }
+            });
+            HttpRequest r = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + server.getLocalPort() + "/")).timeout(Duration.ofSeconds(1)).build();
+            for (int i = 0; i < WARM_REQUESTS; i++) client.send(r, HttpResponse.BodyHandlers.discarding());
+            answers.join(1000);
+        } catch (IOException | RuntimeException e) {
+            // a cold start then
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
         }
     }
 
