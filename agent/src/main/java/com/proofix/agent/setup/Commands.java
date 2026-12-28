@@ -1,10 +1,14 @@
 package com.proofix.agent.setup;
 
+import com.proofix.agent.security.Gitleaks;
+import com.proofix.agent.security.SecurityCommand;
+import com.proofix.agent.security.Trivy;
+
 import java.io.PrintStream;
 import java.nio.file.Path;
 
 /**
- * The commands besides {@code chat}: {@code init}, {@code verify-host} and {@code test}. None of them calls the model.
+ * The commands besides {@code chat}: {@code init}, {@code verify-host}, {@code test} and {@code security}. None of them calls the model.
  */
 public final class Commands {
     private Commands() {}
@@ -15,6 +19,7 @@ public final class Commands {
                    devbuddy doctor [--config devbuddy.yml]
                    devbuddy verify-host <https-url>
                    devbuddy test --config devbuddy.yml [--i-own-this-host]
+                   devbuddy security <path-to-app> [--all]
                    devbuddy chat ...   (see chat --help)""";
 
     static TestCommand.Env defaultEnv(Path cwd) throws com.proofix.runner.angio.AngioException {
@@ -51,6 +56,20 @@ public final class Commands {
                 } catch (com.proofix.runner.angio.AngioException e) {
                     err.println("test: " + e.getMessage());
                     yield 1;
+                }
+            }
+            case "security" -> {
+                try {
+                    com.proofix.runner.angio.AngioPaths paths = com.proofix.runner.angio.AngioPaths.fromSystem();
+                    java.io.BufferedReader in = new java.io.BufferedReader(
+                            new java.io.InputStreamReader(System.in, java.nio.charset.Charset.defaultCharset()));
+                    yield SecurityCommand.run(args, new SecurityCommand.Env(cwd, paths.root().resolve("worktrees").resolve(".no-hooks"),
+                            System.getenv(), () -> Gitleaks.installed(paths, System.getenv()),
+                            () -> Trivy.installed(paths, System.getenv()),
+                            new com.proofix.agent.approval.ConsoleApprover(in, out)), out, err);
+                } catch (com.proofix.runner.angio.AngioException e) {
+                    err.println("security: " + e.getMessage());
+                    yield 2;
                 }
             }
             default -> {
