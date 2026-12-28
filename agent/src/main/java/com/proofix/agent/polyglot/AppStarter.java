@@ -60,7 +60,7 @@ public final class AppStarter {
     }
 
     /** {@code trace} false: exactly the app itself, for times that DevBuddy's own tracing would make longer. */
-    static Started start(PolyglotRepoService service, RepoAnalysis analysis, String command, String baseUrl, String healthPath,
+    public static Started start(PolyglotRepoService service, RepoAnalysis analysis, String command, String baseUrl, String healthPath,
                          boolean countRows, Consumer<String> output, Approver approver, Map<String, String> more, boolean trace) {
         PolyglotRepoService.StartAppRequest asked = PolyglotRepoService.StartAppRequest.custom(
                 analysis.repoPath(), command == null || command.isBlank() ? analysis.startCommandDisplay() : command, baseUrl, healthPath);

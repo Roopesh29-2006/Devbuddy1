@@ -8,9 +8,16 @@ import java.util.Map;
 
 /**
  * One measured fact about a page. {@code values}: what is sent to the AI and shown; empty: not measured, which is never the
- * same as 0. {@code here}: shown on the person's own computer only (a file and a line).
+ * same as 0. {@code here}: shown on the person's own computer only (a file and a line). {@code traced}: measured with
+ * DevBuddy's tracing, which makes requests slower, so it never fits exactly to the page's time.
  */
-public record Fact(String id, Kind kind, String what, Map<String, Object> values, String here) {
+public record Fact(String id, Kind kind, String what, Map<String, Object> values, String here, boolean traced) {
+
+    public Fact(String id, Kind kind, String what, Map<String, Object> values, String here) {
+        this(id, kind, what, values, here, false);
+    }
+
+    static final String TRACED = "measured with tracing";
 
     public enum Kind {
         TIME, SHARES, ERRORS, DB_CALLS, REPEATED, WAITING, CALCULATING, DB_TIME, OTHER_TIME, PROCESSES, SIZE, NAMES, LOGIN;
@@ -41,6 +48,7 @@ public record Fact(String id, Kind kind, String what, Map<String, Object> values
         m.put("what", what);
         if (!measured()) m.put("notMeasured", true);
         m.putAll(values);
+        if (measured() && traced) m.put("note", TRACED);
         return m;
     }
 
@@ -63,8 +71,11 @@ public record Fact(String id, Kind kind, String what, Map<String, Object> values
 
     /** As a person reads it. */
     public String text() {
-        if (!measured()) return what + ": not measured";
-        String value = switch (kind) {
+        return what + ": " + (measured() ? value() + (traced ? ", " + TRACED : "") : NOT_MEASURED);
+    }
+
+    private String value() {
+        return switch (kind) {
             case TIME -> "usually " + v("ms") + " ms, the slowest 5% " + v("slowestMs") + " ms" + from();
             case SHARES -> String.join(", ", values.entrySet().stream().filter(e -> e.getKey().endsWith(PERCENT))
                     .map(e -> switch (e.getKey().replace(PERCENT, "")) {
@@ -79,17 +90,20 @@ public record Fact(String id, Kind kind, String what, Map<String, Object> values
             case NAMES -> v("names") instanceof List<?> l && !l.isEmpty() ? String.join(", ", l.stream().map(String::valueOf).toList()) : "none";
             case LOGIN -> Boolean.TRUE.equals(v("value")) ? "yes" : "no";
         };
-        return what + ": " + value;
     }
 
     /** The end of "We measured: ...", in simple words, written by code. */
     String said() {
         if (!measured()) return "nothing about this.";
+        return plain() + (traced ? ", " + TRACED : "") + ".";
+    }
+
+    private String plain() {
         int at = what.lastIndexOf(" with ");
         String with = at >= 0 && what.substring(at).matches(" with \\d+ users?") ? what.substring(at) : "";
         return switch (kind) {
             case TIME -> "the page usually takes " + v("ms") + " ms" + with + ", and the slowest 5% take " + v("slowestMs") + " ms or more" + from();
-            case SHARES -> "where the time of one request goes" + with + ": " + text().substring(what.length() + 2);
+            case SHARES -> "where the time of one request goes" + with + ": " + value();
             case ERRORS -> v("failed") + " of " + v("requests") + " requests failed" + with;
             case DB_CALLS -> "one request makes " + times("count", "database call");
             case REPEATED -> !values.containsKey("function") ? "no query is repeated again and again in one request"
@@ -100,9 +114,9 @@ public record Fact(String id, Kind kind, String what, Map<String, Object> values
             case OTHER_TIME -> "one request waits " + v("ms") + " ms for anything else" + with + ", such as its turn or another service";
             case PROCESSES -> times("processes", "process") + " of the app answered";
             case SIZE -> "the answer has " + v("bytes") + " bytes";
-            case NAMES -> v("names") instanceof List<?> l && !l.isEmpty() ? "the address takes " + text().substring(what.length() + 2) : "the address takes no values";
+            case NAMES -> v("names") instanceof List<?> l && !l.isEmpty() ? "the address takes " + value() : "the address takes no values";
             case LOGIN -> "the page was opened " + (Boolean.TRUE.equals(v("value")) ? "with" : "without") + " a login";
-        } + ".";
+        };
     }
 
     private String times(String key, String thing) {

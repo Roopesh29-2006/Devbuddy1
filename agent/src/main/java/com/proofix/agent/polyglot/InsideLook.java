@@ -25,6 +25,12 @@ public final class InsideLook {
         }
     }
 
+    /** The same, said to come from a start of its own with tracing, whose times are longer than the page's. */
+    public static Seen measuredWithTracing(Seen s) {
+        return new Seen(s.text().replaceFirst("^Inside the requests ", "Inside the requests, measured with tracing "), s.findings().stream()
+                .map(f -> new Finding(f.kind(), f.role(), f.text() + " (Measured with tracing.)", f.evidence(), f.numbers())).toList());
+    }
+
     public static final Seen NOTHING = new Seen("", List.of());
 
     private final AngioPaths paths;

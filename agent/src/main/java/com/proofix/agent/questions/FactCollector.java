@@ -1,6 +1,7 @@
 package com.proofix.agent.questions;
 
 import com.proofix.agent.budget.Budget;
+import com.proofix.agent.polyglot.AppAgain;
 import com.proofix.agent.polyglot.InsideLook;
 import com.proofix.agent.polyglot.LoginGate;
 import com.proofix.agent.polyglot.PageLook;
@@ -33,7 +34,9 @@ public final class FactCollector {
     public static final int SECONDS = 5;
     /** What is left of the 15 minutes is for the AI. */
     public static final Duration MOST = Duration.ofMinutes(11);
-    /** One page: both levels, and waiting for their traces. */
+    /** Stopping the app, starting it again, logging in and opening its pages once. */
+    static final Duration START = Duration.ofSeconds(45);
+    /** One page in one start of the app: both levels, and waiting for their traces. */
     public static final Duration ONE_PAGE = Duration.ofSeconds(16);
 
     public record NotLooked(String page, String why) {}
@@ -52,19 +55,18 @@ public final class FactCollector {
     private record Open(PolyglotEndpoint page, String address, PageLook look) {}
 
     private final PolyglotRepoService service;
-    private final InsideLook inside;
+    private final AppAgain app;
     private final String baseUrl;
-    private final TestLogin login;
     private final Budget budget;
     private final BooleanSupplier stopped;
     private final Consumer<String> progress;
+    /** The app as it runs before {@link AppAgain#other}. */
+    private AppAgain.Running running;
 
-    /** {@code inside}: null when nothing can be seen inside the requests; {@code login}: null for nobody. */
-    public FactCollector(PolyglotRepoService service, InsideLook inside, String baseUrl, TestLogin login, Budget budget, BooleanSupplier stopped, Consumer<String> progress) {
+    public FactCollector(PolyglotRepoService service, AppAgain app, String baseUrl, Budget budget, BooleanSupplier stopped, Consumer<String> progress) {
         this.service = service;
-        this.inside = inside;
+        this.app = app;
         this.baseUrl = baseUrl;
-        this.login = login;
         this.budget = budget;
         this.stopped = stopped;
         this.progress = progress;
@@ -87,44 +89,90 @@ public final class FactCollector {
         for (PolyglotEndpoint p : reading(all)) if (RealAddresses.pageActs(p.path())) not.add(new NotLooked(name(p), "never opened: it may change something"));
         budget.start();
         try {
+            running = app.first();
             List<Open> open = look(openable(all), all, not);
             open.sort(Comparator.comparingDouble((Open o) -> -o.look().ms()));
             List<FactSheet> sheets = new ArrayList<>();
-            Thread.sleep(1000); // the traces of the looks are written, so they don't count for the first page
-            int tooLate = 0;
-            for (Open o : open) {
-                int n = sheets.size() + 1;
-                if (namesOnly) {
+            if (namesOnly) {
+                for (Open o : open) {
+                    int n = sheets.size() + 1;
                     sheets.add(new FactSheet("P" + n, name(o.page()), "GET " + SafeNames.page(o.page().path(), n), List.of()));
-                    continue;
                 }
-                if (stopped.getAsBoolean()) throw new StoppedException();
-                if (!budget.fits(ONE_PAGE)) {
-                    not.add(new NotLooked(name(o.page()), "no time left"));
-                    tooLate++;
-                    continue;
+                return new Facts(List.copyOf(sheets), List.copyOf(not), sheets.size());
+            }
+            boolean twice = app.starts() > 0;
+            List<Open> now = new ArrayList<>();
+            for (Open o : open) {
+                Duration needed = ONE_PAGE.multipliedBy((now.size() + 1) * (twice ? 2L : 1L)).plus(twice ? START : Duration.ZERO);
+                if (budget.fits(needed)) now.add(o);
+                else not.add(new NotLooked(name(o.page()), "no time left"));
+            }
+            int tooLate = open.size() - now.size();
+            Map<Open, Pass> first = measure(now, running, twice, not);
+            if (!twice) {
+                for (Map.Entry<Open, Pass> e : first.entrySet()) sheets.add(sheet(sheets.size() + 1, e.getKey(), e.getValue(), e.getValue()));
+            } else if (!first.isEmpty()) {
+                progress.accept(running.traced() ? "Starting your app again without tracing, for the times of the pages..." : "Starting your app again with tracing, to look inside the requests...");
+                AppAgain.Running other = app.other();
+                Map<Open, Pass> second = measure(List.copyOf(first.keySet()), other, true, not);
+                for (Open o : first.keySet()) {
+                    if (!second.containsKey(o)) continue;
+                    Pass timed = running.traced() ? second.get(o) : first.get(o);
+                    sheets.add(sheet(sheets.size() + 1, o, timed, running.traced() ? first.get(o) : second.get(o)));
                 }
-                progress.accept("Measuring page " + n + " of " + open.size() + ": " + name(o.page()));
-                String no = login == null ? null : login.open(o.address());
-                if (TestLogin.LOST.equals(no)) throw new LoginLostException();
-                if (no != null) {
-                    not.add(new NotLooked(name(o.page()), no));
-                    continue;
-                }
-                PolyglotRepoService.LevelRun run = inside == null ? new LoadGenerator()::run : inside.open("GET", o.address(), baseUrl, login);
-                PolyglotRepoService.QuickCheckResult r = service.runQuickCheck(
-                        new PolyglotRepoService.QuickCheckRequest(baseUrl, "GET", o.address(), null, USERS, SECONDS, login), p -> { }, run);
-                if (stopped.getAsBoolean()) throw new StoppedException();
-                if (mostRefused(r.levels())) {
-                    not.add(new NotLooked(name(o.page()), NOT_RELIABLE));
-                    continue;
-                }
-                sheets.add(sheet(n, o.page(), o.look(), r.levels(), inside == null ? null : inside.inside(USERS.get(0)), inside == null ? null : inside.inside(USERS.get(1)), login != null));
             }
             return new Facts(List.copyOf(sheets), List.copyOf(not), sheets.size() + tooLate);
         } finally {
             budget.finish();
         }
+    }
+
+    /** What one page answered in one start of the app; {@code one}, {@code many}: see {@link #sheet}. */
+    private record Pass(List<PolyglotRepoService.LevelSummary> levels, InsideLook.Inside one, InsideLook.Inside many) {}
+
+    /** The pages under load, in this order; one that can't be used is said in {@code not} and left out. */
+    private Map<Open, Pass> measure(List<Open> pages, AppAgain.Running at, boolean oneOfTwo, List<NotLooked> not) throws AngioException, InterruptedException, StoppedException {
+        Map<Open, Pass> out = new LinkedHashMap<>();
+        InsideLook inside = oneOfTwo && !at.traced() ? null : at.inside();
+        if (at != running && !pages.isEmpty()) {
+            try (HttpClient http = PageLook.client()) { // a fresh start: its first answers take long and count for nothing
+                for (Open o : pages) {
+                    if (stopped.getAsBoolean()) throw new StoppedException();
+                    PageLook.at(http, baseUrl, o.address(), at.login());
+                }
+            }
+        }
+        Thread.sleep(1000); // the traces of the looks are written, so they don't count for the first page
+        int n = 0;
+        for (Open o : pages) {
+            n++;
+            if (stopped.getAsBoolean()) throw new StoppedException();
+            if (!budget.fits(ONE_PAGE)) {
+                not.add(new NotLooked(name(o.page()), "no time left"));
+                continue;
+            }
+            progress.accept((!oneOfTwo ? "Measuring page " : at.traced() ? "Looking inside page " : "Timing page ") + n + " of " + pages.size() + ": " + name(o.page()));
+            String no = at.login() == null ? null : at.login().open(o.address());
+            if (TestLogin.LOST.equals(no)) throw new LoginLostException();
+            if (no != null) {
+                not.add(new NotLooked(name(o.page()), no));
+                continue;
+            }
+            PolyglotRepoService.LevelRun run = inside == null ? new LoadGenerator()::run : inside.open("GET", o.address(), baseUrl, at.login());
+            PolyglotRepoService.QuickCheckResult r = service.runQuickCheck(
+                    new PolyglotRepoService.QuickCheckRequest(baseUrl, "GET", o.address(), null, USERS, SECONDS, at.login()), p -> { }, run);
+            if (stopped.getAsBoolean()) throw new StoppedException();
+            if (mostRefused(r.levels())) {
+                not.add(new NotLooked(name(o.page()), NOT_RELIABLE));
+                continue;
+            }
+            out.put(o, new Pass(r.levels(), inside == null ? null : inside.inside(USERS.get(0)), inside == null ? null : inside.inside(USERS.get(1))));
+        }
+        return out;
+    }
+
+    private FactSheet sheet(int n, Open o, Pass timed, Pass traced) {
+        return sheet(n, o.page(), o.look(), timed.levels(), traced.levels(), traced.one(), traced.many(), running.login() != null);
     }
 
     /** With 1 user or with 10: what is left says nothing about the page, only about the app's limit. */
@@ -137,6 +185,7 @@ public final class FactCollector {
     }
 
     private List<Open> look(List<PolyglotEndpoint> pages, List<PolyglotEndpoint> all, List<NotLooked> not) throws AngioException, InterruptedException, StoppedException {
+        TestLogin login = running.login();
         progress.accept("Looking which of " + pages.size() + " pages open...");
         List<Open> open = new ArrayList<>();
         try (HttpClient http = PageLook.client()) { // built first: the first one of a program takes long, and must not count for a page
@@ -164,14 +213,22 @@ public final class FactCollector {
     }
 
     private String why(PageLook look, boolean madeUp) {
-        if (look.asksForLogin()) return login == null ? "not looked at, needs login" : LoginGate.NOT_ALLOWED;
+        if (look.asksForLogin()) return running.login() == null ? "not looked at, needs login" : LoginGate.NOT_ALLOWED;
         if (look.sentOn()) return "it only sends visitors to another page";
         if (look.status() == 0) return "it gave no answer";
         return look.status() == 404 && madeUp ? "no real address found for it" : "it answered with an error (HTTP " + look.status() + ")";
     }
 
-    /** {@code one}, {@code many}: what the traces of the two levels say; null: nothing. */
     static FactSheet sheet(int n, PolyglotEndpoint page, PageLook look, List<PolyglotRepoService.LevelSummary> levels, InsideLook.Inside one, InsideLook.Inside many, boolean login) {
+        return sheet(n, page, look, levels, levels, one, many, login);
+    }
+
+    /**
+     * {@code levels}: where the page's times come from; {@code traced}: the levels of the start with tracing, where everything
+     * from inside the requests comes from. The two are never mixed in one number. {@code one}, {@code many}: what the traces of
+     * the two levels say; null: nothing.
+     */
+    static FactSheet sheet(int n, PolyglotEndpoint page, PageLook look, List<PolyglotRepoService.LevelSummary> levels, List<PolyglotRepoService.LevelSummary> traced, InsideLook.Inside one, InsideLook.Inside many, boolean login) {
         List<Fact> f = new ArrayList<>();
         String id = "P" + n;
         for (int users : USERS) {
@@ -194,7 +251,7 @@ public final class FactCollector {
         }
         add(f, id, Fact.Kind.DB_TIME, "in the database, with the wait for its turn after each call, per request" + with(USERS.get(1)), many == null || many.dbMs() == null ? Map.of() : values("ms", round(many.dbMs())), null);
         // the visitor's time, not the app's: a request that waits until the app begins with it leaves no trace of that wait
-        PolyglotRepoService.LevelSummary crowd = levels.stream().filter(x -> x.users() == USERS.get(1) && x.requests() > x.rateLimited()).findFirst().orElse(null);
+        PolyglotRepoService.LevelSummary crowd = traced.stream().filter(x -> x.users() == USERS.get(1) && x.requests() > x.rateLimited()).findFirst().orElse(null);
         add(f, id, Fact.Kind.OTHER_TIME, "waiting for anything else, such as its turn or another service, per request" + with(USERS.get(1)),
                 crowd == null || many == null || many.cpuMs() == null || many.dbMs() == null ? Map.of()
                         : values("ms", round(Math.max(0, crowd.avgMs() - many.cpuMs() - many.dbMs() - (many.waitMs() == null ? 0 : many.waitMs())))), null);
@@ -237,7 +294,11 @@ public final class FactCollector {
     }
 
     private static void add(List<Fact> facts, String page, Fact.Kind kind, String what, Map<String, Object> values, String here) {
-        facts.add(new Fact(page + ".F" + (facts.size() + 1), kind, what, values, here));
+        boolean traced = switch (kind) {
+            case SHARES, DB_CALLS, REPEATED, WAITING, CALCULATING, DB_TIME, OTHER_TIME, PROCESSES -> true;
+            case TIME, ERRORS, SIZE, NAMES, LOGIN -> false;
+        };
+        facts.add(new Fact(page + ".F" + (facts.size() + 1), kind, what, values, here, traced));
     }
 
     private static Map<String, Object> values(Object... pairs) {
