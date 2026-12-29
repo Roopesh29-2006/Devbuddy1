@@ -16,6 +16,7 @@ import java.io.InputStream;
 import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.URI;
+import java.net.http.HttpRequest;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
@@ -28,6 +29,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
 import java.util.stream.Stream;
 
@@ -78,6 +80,18 @@ public final class IsolatedCopy implements AutoCloseable {
     private Path folder;
     private final List<Path> made = new ArrayList<>();
     private Thread hook;
+    /** Starts the copy, again too. */
+    private interface Start {
+        void go() throws IOException, RepoProof.Refused, Refused;
+    }
+
+    private Start start;
+    private final AtomicLong locked = new AtomicLong();
+    /** Every saved state has a folder of its own. */
+    private final AtomicLong saves = new AtomicLong();
+    /** Logged in to this copy: only what must not reach its log is still known. */
+    private final List<TestLogin> accounts = new java.util.concurrent.CopyOnWriteArrayList<>();
+    private boolean loggedIn;
     private String baseUrl;
     private RepoAnalysis running;
     private boolean closed;
@@ -135,7 +149,8 @@ public final class IsolatedCopy implements AutoCloseable {
             boolean up = false;
             try {
                 copy.make(commit, folder, top, files);
-                copy.start(app, given, start, port, q.healthPath(), top, appDir, linked);
+                copy.start = () -> copy.start(app, given, start, port, q.healthPath(), top, appDir, linked);
+                copy.start.go();
                 copy.check();
                 up = true;
                 return copy;
@@ -219,7 +234,7 @@ public final class IsolatedCopy implements AutoCloseable {
             env.put("DEVBUDDY_ISOLATION_WRITES", String.join(File.pathSeparator, System.getProperty("java.io.tmpdir"),
                     service.paths().root().resolve("tools").toString(), service.paths().root().resolve("code-check").toString()));
             String line = AppStarter.line(Stream.concat(given.prefix().stream(), known.stream()).toList());
-            AppStarter.Started s = AppStarter.start(service, there, line, url, health, false, x -> { }, null, env, false);
+            AppStarter.Started s = AppStarter.start(service, there, line, url, health, false, this::line, null, env, false);
             if (s.failure() != null) {
                 Seen seen = seen();
                 throw new Refused(seen.old() != null ? "The app uses Python " + seen.old() + "; keeping a copy away from real data needs Python 3.11 or newer"
@@ -236,6 +251,72 @@ public final class IsolatedCopy implements AutoCloseable {
             if (why != null) throw new Refused(why);
         } catch (AngioException e) {
             throw new Refused(e.getMessage());
+        }
+    }
+
+    private void line(String printed) {
+        if (printed.contains("database is locked") || printed.contains("database table is locked")) locked.incrementAndGet();
+    }
+
+    /** How many lines the copy has printed so far that say its database is locked. */
+    public long lockedLines() {
+        return locked.get();
+    }
+
+    /** Stops the copy and starts it again on the same files and address. */
+    public void restart() throws Refused {
+        service.stopApp();
+        if (!RepoProof.portFree(baseUrl)) throw new Refused("the copy's address is still in use, so it could not be started again");
+        try {
+            start.go();
+            loggedIn = false;
+            check();
+            cleanLog();
+        } catch (RepoProof.Refused e) {
+            throw new Refused(e.getMessage());
+        } catch (IOException e) {
+            throw new Refused("the copy could not be started again (" + e.getClass().getSimpleName() + ")");
+        }
+    }
+
+    private void cleanLog() {
+        if (accounts.isEmpty()) return;
+        service.cleanLog(l -> {
+            for (TestLogin a : accounts) l = a.clean(l);
+            return l;
+        }, () -> { });
+        service.goLog();
+    }
+
+    /**
+     * Logs a test account in, at most once after every start, and gives its cookies. {@code members}: a page that only opens
+     * after a login. The password is forgotten right away.
+     */
+    public Map<String, String> logIn(String user, String password, String page, String members) throws Refused {
+        if (loggedIn) throw new IllegalStateException("one login for each start");
+        check();
+        loggedIn = true;
+        try {
+            TestLogin account = new TestLogin(baseUrl, user, password);
+            accounts.add(account);
+            cleanLog();
+            String why = account.logIn(List.of(page), List.of(members));
+            if (why != null) throw new Refused("DevBuddy couldn't log in to the copy: " + why);
+            URI at = URI.create(baseUrl + members);
+            HttpRequest.Builder b = HttpRequest.newBuilder(at);
+            account.apply(b, at);
+            Map<String, String> out = new java.util.LinkedHashMap<>();
+            for (String c : b.build().headers().firstValue("Cookie").orElse("").split("; ")) {
+                int is = c.indexOf('=');
+                if (is > 0) out.put(c.substring(0, is), c.substring(is + 1));
+            }
+            account.end();
+            return out;
+        } catch (AngioException e) {
+            throw new Refused(e.getMessage());
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new Refused("it was stopped");
         }
     }
 
@@ -326,7 +407,7 @@ public final class IsolatedCopy implements AutoCloseable {
     public DatabaseReset save() throws Refused, DatabaseReset.ResetFailed {
         check();
         try {
-            return DatabaseReset.take(root, databases(), root.resolve(".devbuddy-state"));
+            return DatabaseReset.take(root, databases(), root.resolve(".devbuddy-state").resolve(String.valueOf(saves.incrementAndGet())));
         } catch (IOException e) {
             throw new Refused(NOT_WATCHED);
         }
@@ -342,6 +423,8 @@ public final class IsolatedCopy implements AutoCloseable {
         if (closed) return;
         closed = true;
         service.stopApp();
+        if (!accounts.isEmpty()) service.awaitLogEnd();
+        accounts.forEach(TestLogin::forget);
         boolean all;
         synchronized (made) {
             all = LocalFiles.delete(made); // first: they may hold passwords

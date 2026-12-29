@@ -170,6 +170,16 @@ class IsolatedCopyTest {
                     reset.reset();
                     assertTrue(reset.unchanged());
                 }
+                send(copy, "POST", "/buy");
+                try (DatabaseReset later = copy.save()) { // a second saved state leaves the first alone
+                    send(copy, "POST", "/buy");
+                    later.reset();
+                    assertEquals("9", send(copy, "GET", "/"));
+                }
+                reset.reset();
+                assertEquals("10", send(copy, "GET", "/"));
+                copy.restart();
+                assertEquals("10", send(copy, "GET", "/"));
                 copy.check();
                 assertEquals(List.of(), copy.blocked());
                 assertEquals(before.get("app.db"), folder().get("app.db"), "the real database, while the copy runs");
