@@ -1,0 +1,420 @@
+package com.proofix.agent.polyglot;
+
+import com.proofix.agent.app.CommandWords;
+import com.proofix.agent.app.ReadyCheck;
+import com.proofix.agent.approval.Approver;
+import com.proofix.agent.consistency.DatabaseReset;
+import com.proofix.agent.proof.Copies;
+import com.proofix.agent.proof.Git;
+import com.proofix.runner.angio.AngioException;
+import com.proofix.runner.angio.LoopbackGuard;
+import com.proofix.runner.polyglot.RepoAnalysis;
+
+import java.io.File;
+import java.io.IOException;
+import java.io.InputStream;
+import java.net.InetAddress;
+import java.net.ServerSocket;
+import java.net.URI;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeSet;
+import java.util.UUID;
+import java.util.function.Consumer;
+import java.util.stream.Stream;
+
+/**
+ * One running copy of a Flask or Django app that may be written to: a git worktree of the current commit, with copies of the
+ * local files git leaves out. Unlike the copies of {@link RepoProof}, which share the app's database server, this one is kept
+ * away from everything real by {@code devbuddy_isolation.py}: SQLite databases inside the copy only, no other program or
+ * computer, no file outside. {@link #check} is what allows a request that changes data; in any doubt it refuses.
+ *
+ * <p>The person's folder is never changed and their own app may keep running. {@link #close} removes everything, also on Ctrl+C.
+ */
+public final class IsolatedCopy implements AutoCloseable {
+
+    /** Empty {@code startCommand} or {@code healthPath}: what the analysis suggests. */
+    public record Request(String startCommand, String healthPath) {}
+
+    /** The question before anything is made. */
+    public record Proposal(String commit, List<String> files) implements Approver.Ask {
+        @Override
+        public String question() {
+            return "Make a temporary copy of your current code (" + commit + ") and start it? "
+                    + (files.isEmpty() ? "" : "These local files are not in git, so DevBuddy copies them too: " + String.join(", ", files) + ". ")
+                    + "The copy can use only its own SQLite database: no database server, no mail, no other program or computer. "
+                    + "Your folder and your database are not changed, and the copy is deleted afterwards. [y/n] ";
+        }
+    }
+
+    /** Why there is no safe copy, in words for the person. */
+    public static final class Refused extends Exception {
+        Refused(String why) {
+            super(why);
+        }
+    }
+
+    static final String NOT_WATCHED = "DevBuddy couldn't confirm that the copy is kept away from your real data, so nothing was sent to it. "
+            + "Start the app with its own Python and without the options -E, -I and -S";
+    static final String NO_DATABASE = "The copy hasn't opened a SQLite database, so DevBuddy can't tell where its data goes. Only SQLite works for now.";
+    private static final int COPY_TRIES = 3;
+    private static final Set<String> FRAMEWORKS = Set.of("flask", "django");
+
+    private final PolyglotRepoService service;
+    private final Consumer<String> say;
+    private final Git git;
+    private final Path root;
+    private final Path boot;
+    private final Path said;
+    /** In the copy, what the person's folder is in the repository. */
+    private Path folder;
+    private final List<Path> made = new ArrayList<>();
+    private Thread hook;
+    private String baseUrl;
+    private RepoAnalysis running;
+    private boolean closed;
+
+    private IsolatedCopy(PolyglotRepoService service, Consumer<String> say, Git git, Path root, Path checks) {
+        this.service = service;
+        this.say = say;
+        this.git = git;
+        this.root = root;
+        this.boot = checks.resolve("boot");
+        this.said = checks.resolve("said");
+    }
+
+    /** Asks, makes the copy, starts it and {@linkplain #check checks} it. */
+    public static IsolatedCopy open(PolyglotRepoService service, RepoAnalysis app, Request q, Approver approver, Consumer<String> say,
+                                    Map<String, String> env) throws Refused {
+        if (!app.primaryLanguage().equals("python") || !FRAMEWORKS.contains(app.primaryFramework())) {
+            throw new Refused("consistency checks cover Flask and Django apps with SQLite for now");
+        }
+        try {
+            Path folder = app.repoPath();
+            Path data = service.paths().root();
+            Git git = new Git(folder, data.resolve("worktrees").resolve(".no-hooks"), env);
+            Path top = git.toplevel();
+            if (top == null) throw new Refused(Copies.NOT_A_REPO);
+            List<String> changed = Copies.changed(git, top);
+            if (!changed.isEmpty()) {
+                throw new Refused("Your folder has uncommitted changes; commit or stash them first, so the copy is exactly your code. Changed: "
+                        + String.join(", ", changed.subList(0, Math.min(3, changed.size()))) + (changed.size() > 3 ? " and " + (changed.size() - 3) + " more" : ""));
+            }
+            String commit = git.commit("HEAD");
+            if (commit == null) throw new Refused("Your repository has no commit yet.");
+
+            CommandWords.WithSettings given = CommandWords.settings(CommandWords.split(q.startCommand().isBlank() ? app.startCommandDisplay() : q.startCommand()));
+            if (given.words().isEmpty()) throw new Refused("the start command has only settings, no program");
+            if (skipsGuard(given.words())) throw new Refused(NOT_WATCHED);
+            int port = freePort();
+            List<String> start = onPort(given.words(), port);
+            if (start == null) {
+                throw new Refused("DevBuddy starts the copy on its own port, which works for \"flask run\" and \"manage.py runserver\" for now. "
+                        + "Give a start command of one of these kinds");
+            }
+            Path appDir = folder.resolve(app.appPath()).normalize();
+            LinkedInstall linked = LinkedInstall.find(CommandWords.resolveIn(start, appDir).get(0), top);
+            List<String> files = LocalFiles.find(folder, git.ignored());
+            if (files.size() > LocalFiles.MAX_FILES || LocalFiles.bytes(folder, files) > LocalFiles.MAX_BYTES) {
+                throw new Refused("the app's local files (.env and SQLite databases) are too many or too big to copy");
+            }
+            if (approver == null || !approver.approve(new Proposal(commit.substring(0, 7), files))) throw new Refused("you said no to the copy");
+
+            String id = "check-" + UUID.randomUUID().toString().substring(0, 8);
+            IsolatedCopy copy = new IsolatedCopy(service, say, git, data.resolve("worktrees").resolve(id), data.resolve("isolation").resolve(id));
+            copy.hook = new Thread(copy::close, "devbuddy-remove-isolated-copy");
+            Runtime.getRuntime().addShutdownHook(copy.hook);
+            boolean up = false;
+            try {
+                copy.make(commit, folder, top, files);
+                copy.start(app, given, start, port, q.healthPath(), top, appDir, linked);
+                copy.check();
+                up = true;
+                return copy;
+            } finally {
+                if (!up) copy.close();
+            }
+        } catch (RepoProof.Refused e) {
+            throw new Refused(e.getMessage());
+        } catch (CommandWords.CommandException e) {
+            throw new Refused("the start command can't be read");
+        } catch (Git.GitException e) {
+            throw new Refused("DevBuddy could not read your repository: " + e.getMessage());
+        } catch (IOException e) {
+            throw new Refused("the copy could not be made (" + e.getClass().getSimpleName() + ")");
+        }
+    }
+
+    private void make(String commit, Path person, Path top, List<String> files) throws IOException, Git.GitException, Refused {
+        Files.createDirectories(root.getParent());
+        git.addWorktree(root, commit);
+        folder = root.resolve(top.toRealPath().relativize(person.toRealPath())).normalize();
+        for (int i = 1; ; i++) {
+            List<String> before = stamps(person, files);
+            synchronized (made) {
+                made.addAll(LocalFiles.copy(person, files, folder));
+            }
+            boolean whole = before.equals(stamps(person, files));
+            for (String f : files) whole = whole && (!sqlite(folder.resolve(f)) || DatabaseReset.whole(folder.resolve(f)));
+            if (whole) break;
+            synchronized (made) {
+                if (!LocalFiles.delete(made)) throw new IOException("a half copied file could not be deleted");
+                made.clear();
+            }
+            if (i == COPY_TRIES) throw new Refused("your app was writing to its database while DevBuddy copied it. Stop your app and try again");
+        }
+        say.accept("Made a temporary copy of your code" + (files.isEmpty() ? "." : " and of " + String.join(", ", files) + "."));
+    }
+
+    private static List<String> stamps(Path folder, List<String> files) throws IOException {
+        List<String> out = new ArrayList<>();
+        for (String f : files) {
+            for (String end : List.of("", "-wal", "-journal")) {
+                Path p = folder.resolve(f + end);
+                out.add(Files.isRegularFile(p) ? Files.size(p) + " " + Files.getLastModifiedTime(p) : "none");
+            }
+        }
+        return out;
+    }
+
+    private static boolean sqlite(Path f) throws IOException {
+        if (!Files.isRegularFile(f)) return false;
+        try (InputStream in = Files.newInputStream(f)) {
+            return new String(in.readNBytes(15), StandardCharsets.US_ASCII).equals("SQLite format 3");
+        }
+    }
+
+    private void start(RepoAnalysis app, CommandWords.WithSettings given, List<String> start, int port, String healthPath, Path top, Path appDir,
+                       LinkedInstall linked) throws IOException, RepoProof.Refused, Refused {
+        Path dir = folder.resolve(app.appPath()).normalize();
+        linked.check(root, dir, System.getenv());
+        Files.createDirectories(boot);
+        Files.createDirectories(said);
+        try (InputStream in = IsolatedCopy.class.getResourceAsStream("/python/devbuddy_isolation.py")) {
+            if (in == null) throw new IOException("missing from this build: devbuddy_isolation.py");
+            Files.copy(in, boot.resolve("sitecustomize.py"), StandardCopyOption.REPLACE_EXISTING);
+        }
+        String url = "http://127.0.0.1:" + port;
+        String health = healthPath.isBlank() ? app.healthPath() : healthPath;
+        List<String> known = RepoProof.words(start, appDir, dir);
+        RepoAnalysis there = new RepoAnalysis(app.repoName(), folder, app.primaryLanguage(), app.primaryFramework(), app.runtime(), app.defaultPort(), url,
+                app.healthPath(), app.installCommand(), known, AppStarter.line(known), app.stacks(), app.endpoints(), app.totalFilesScanned(),
+                app.hasJavaCodeMapSupport(), app.warnings(), app.appPath(), app.database(), app.testCommand(), app.pagesFrom());
+        say.accept("Starting the copy, kept away from your real data...");
+        try (OwnCode code = new OwnCode(service.paths().root(), root, dir)) {
+            Map<String, String> env = new HashMap<>(code.env(linked.first(root)));
+            env.put("PYTHONPATH", boot + File.pathSeparator + env.get("PYTHONPATH"));
+            env.put("PYTHONDONTWRITEBYTECODE", "1"); // the app's own .venv is in the person's folder
+            env.put("DEVBUDDY_ISOLATION", said.toString());
+            env.put("DEVBUDDY_ISOLATION_COPY", root.toRealPath().toString());
+            env.put("DEVBUDDY_ISOLATION_HOME", top.toRealPath().toString());
+            env.put("DEVBUDDY_ISOLATION_WRITES", String.join(File.pathSeparator, System.getProperty("java.io.tmpdir"),
+                    service.paths().root().resolve("tools").toString(), service.paths().root().resolve("code-check").toString()));
+            String line = AppStarter.line(Stream.concat(given.prefix().stream(), known.stream()).toList());
+            AppStarter.Started s = AppStarter.start(service, there, line, url, health, false, x -> { }, null, env, false);
+            if (s.failure() != null) {
+                Seen seen = seen();
+                throw new Refused(seen.old() != null ? "The app uses Python " + seen.old() + "; keeping a copy away from real data needs Python 3.11 or newer"
+                        : outside(seen) != null ? outside(seen) : "the copy did not start (" + s.failure().lines().findFirst().orElse("").strip()
+                        + "). A copy has only what is in git, .env files and SQLite databases" + more(seen));
+            }
+            baseUrl = LoopbackGuard.check(url).toString();
+            running = s.analysis();
+            String why = code.ask(OwnCode.STARTED, x -> say.accept("The copy loaded " + x.module() + " from " + x.file() + "."));
+            if (why == null) {
+                ReadyCheck.answers(baseUrl + "/"); // many apps open their database, or load code, with the first page only
+                why = code.ask(OwnCode.OPENED, x -> say.accept("The copy loaded " + x.module() + " from " + x.file() + "."));
+            }
+            if (why != null) throw new Refused(why);
+        } catch (AngioException e) {
+            throw new Refused(e.getMessage());
+        }
+    }
+
+    /** What the copy's programs said so far. {@code watched}: their process ids. */
+    record Seen(Set<Long> watched, Set<Path> databases, Set<String> blocked, Set<String> outside, String old) {}
+
+    private Seen seen() throws IOException {
+        Seen seen = new Seen(new TreeSet<>(), new TreeSet<>(), new TreeSet<>(), new TreeSet<>(), null);
+        String old = null;
+        if (Files.isDirectory(said)) try (Stream<Path> all = Files.list(said)) {
+            for (Path f : all.toList()) {
+                for (String line : new String(Files.readAllBytes(f), StandardCharsets.UTF_8).split("\\R")) {
+                    String[] w = line.split("\t");
+                    switch (w[0]) {
+                        case "on" -> seen.watched().add(Long.parseLong(f.getFileName().toString().replace(".txt", "")));
+                        case "old" -> old = w[1];
+                        case "database" -> {
+                            try {
+                                seen.databases().add(Path.of(w[1]));
+                            } catch (InvalidPathException e) {
+                                seen.outside().add(w[1]);
+                            }
+                        }
+                        case "blocked" -> {
+                            seen.blocked().add(w[1] + ": " + w[2]);
+                            if (w[1].equals("database")) seen.outside().add(w[2]);
+                        }
+                        default -> { }
+                    }
+                }
+            }
+        }
+        return new Seen(seen.watched(), seen.databases(), seen.blocked(), seen.outside(), old);
+    }
+
+    private static String outside(Seen s) {
+        return s.outside().isEmpty() ? null : "The copy tried to open a database outside itself (" + s.outside().iterator().next()
+                + "), and DevBuddy stopped it. The app's settings name that file with its full path; a check needs a setting that is relative to the app's folder";
+    }
+
+    private static String more(Seen s) {
+        return s.blocked().isEmpty() ? "" : ". DevBuddy did not let it use " + String.join("; ", s.blocked());
+    }
+
+    /**
+     * Refuses unless every program that answers at the copy's address is watched, and every database it opened is a SQLite
+     * file inside the copy. Asked before the first request that changes data, and again after them.
+     */
+    public void check() throws Refused {
+        try {
+            LoopbackGuard.check(baseUrl);
+            List<ProcessHandle> answering = OwnApps.answering(URI.create(baseUrl).getPort());
+            Seen seen = seen();
+            if (answering.isEmpty() || !answering.stream().allMatch(p -> seen.watched().contains(p.pid()))) throw new Refused(NOT_WATCHED);
+            if (outside(seen) != null) throw new Refused(outside(seen));
+            if (databases().isEmpty()) throw new Refused(NO_DATABASE + more(seen));
+            Path top = root.toRealPath();
+            for (Path d : databases()) if (!d.toRealPath().startsWith(top)) throw new Refused(NOT_WATCHED);
+        } catch (AngioException e) {
+            throw new Refused(e.getMessage());
+        } catch (IOException e) {
+            throw new Refused(NOT_WATCHED);
+        }
+    }
+
+    /** The SQLite databases the copy has opened so far, all inside it. */
+    public List<Path> databases() throws IOException {
+        List<Path> out = new ArrayList<>();
+        for (Path d : seen().databases()) if (sqlite(d)) out.add(d);
+        return out;
+    }
+
+    /** What the copy wanted to use and was not given, such as "network: this computer, port 6379"; for the person. */
+    public List<String> blocked() throws IOException {
+        return List.copyOf(seen().blocked());
+    }
+
+    public String baseUrl() {
+        return baseUrl;
+    }
+
+    /** The app as it runs in the copy, with its page list. */
+    public RepoAnalysis app() {
+        return running;
+    }
+
+    /** Saves the state of the copy's databases; it lies inside the copy and goes with it. */
+    public DatabaseReset save() throws Refused, DatabaseReset.ResetFailed {
+        check();
+        try {
+            return DatabaseReset.take(root, databases(), root.resolve(".devbuddy-state"));
+        } catch (IOException e) {
+            throw new Refused(NOT_WATCHED);
+        }
+    }
+
+    Path root() {
+        return root;
+    }
+
+    /** Stops the copy and deletes it with everything in it. */
+    @Override
+    public synchronized void close() {
+        if (closed) return;
+        closed = true;
+        service.stopApp();
+        boolean all;
+        synchronized (made) {
+            all = LocalFiles.delete(made); // first: they may hold passwords
+        }
+        for (int i = 0; i < 25 && Files.exists(root); i++) { // Windows: a program that just ended may still hold a file
+            if (i > 0) pause();
+            git.removeWorktree(root);
+        }
+        git.prune();
+        all &= gone(boot.getParent());
+        if (!all || Files.exists(root)) say.accept("DevBuddy could not delete the whole temporary copy. Please delete " + root + ": it may hold your local files.");
+        try {
+            if (hook != null) Runtime.getRuntime().removeShutdownHook(hook);
+        } catch (IllegalStateException e) {
+            // DevBuddy is ending; this is the hook
+        }
+    }
+
+    private static boolean gone(Path folder) {
+        for (int i = 0; i < 25 && Files.exists(folder); i++) {
+            if (i > 0) pause();
+            try (Stream<Path> all = Files.walk(folder)) {
+                for (Path f : all.sorted(java.util.Comparator.reverseOrder()).toList()) Files.deleteIfExists(f);
+            } catch (IOException | java.io.UncheckedIOException e) {
+                // once more
+            }
+        }
+        return !Files.exists(folder);
+    }
+
+    private static void pause() {
+        try {
+            Thread.sleep(200);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    private static int freePort() throws IOException {
+        try (ServerSocket s = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
+            return s.getLocalPort();
+        }
+    }
+
+    /** Python's options that leave out PYTHONPATH or sitecustomize, and so the guard. */
+    static boolean skipsGuard(List<String> words) {
+        if (!SafeStart.program(words).startsWith("py")) return false;
+        for (String w : words.subList(1, words.size())) {
+            if (!w.startsWith("-") || w.startsWith("-c") || w.startsWith("-m")) return false;
+            if (!w.startsWith("--") && w.matches("-[A-Za-z]*[EIS].*")) return true;
+        }
+        return false;
+    }
+
+    /** The command on 127.0.0.1 and {@code port}; null for one that isn't "flask run" or "manage.py runserver". */
+    static List<String> onPort(List<String> words, int port) {
+        String framework = SafeStart.framework(words, "");
+        boolean django = framework.equals("django");
+        int run = words.indexOf(django ? "runserver" : "run");
+        if (framework.isEmpty() || run < 0) return null;
+        List<String> out = new ArrayList<>(words.subList(0, run + 1));
+        List<String> rest = words.subList(run + 1, words.size());
+        for (int i = 0; i < rest.size(); i++) {
+            String w = rest.get(i);
+            if (django) {
+                if (!w.matches("(\\S+:)?\\d{1,5}")) out.add(w);
+            } else if (Set.of("--port", "-p", "--host", "-h").contains(w)) {
+                i++;
+            } else if (!w.startsWith("--port=") && !w.startsWith("--host=")) {
+                out.add(w);
+            }
+        }
+        out.addAll(run + 1, django ? List.of("127.0.0.1:" + port) : List.of("--host", "127.0.0.1", "--port", String.valueOf(port)));
+        return List.copyOf(out);
+    }
+}
