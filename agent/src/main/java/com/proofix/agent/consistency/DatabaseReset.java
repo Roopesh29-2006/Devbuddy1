@@ -122,6 +122,11 @@ public final class DatabaseReset implements AutoCloseable {
         return (SQLiteConnection) c.createConnection("jdbc:sqlite:" + file);
     }
 
+    /** A connection that can only read. */
+    static Connection reader(Path database) throws SQLException {
+        return open(database, true);
+    }
+
     /** Whether SQLite finds this copied file whole: it may have been copied while the app was writing. */
     public static boolean whole(Path database) {
         try (Connection c = open(database, false); Statement s = c.createStatement(); ResultSet r = s.executeQuery("PRAGMA quick_check(1)")) {
