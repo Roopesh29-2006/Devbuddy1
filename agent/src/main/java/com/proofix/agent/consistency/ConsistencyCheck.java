@@ -69,6 +69,8 @@ final class ConsistencyCheck {
             out.println();
             out.print(Report.text(all, runner.watched(), skipped, runner.everyTime(), rules.ignored(), runner.sideTables(), place.refusal() == Answer.CONFLICT));
             return !all.isEmpty() && all.stream().allMatch(Result::clean) ? CLEAN : NOT_CLEAN;
+        } finally {
+            place.close();
         }
     }
 

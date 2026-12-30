@@ -17,7 +17,7 @@ final class PostgresPlace implements PairRunner.Place {
     private final PrivatePostgres server;
     private final LongSupplier refused;
     private final SqlitePlace.Ask<Void> check;
-    /** Only reads; it ends with the server. */
+    /** Only reads. */
     private final Connection reader;
 
     PostgresPlace(String baseUrl, PrivatePostgres server, LongSupplier refused, SqlitePlace.Ask<Void> check) throws ResetFailed {
@@ -27,6 +27,8 @@ final class PostgresPlace implements PairRunner.Place {
         this.check = check;
         try {
             reader = server.admin();
+            // else the driver reads a query's answers in another format from the sixth time on, and 0 becomes 0.0
+            reader.unwrap(org.postgresql.PGConnection.class).setPrepareThreshold(0);
             reader.setAutoCommit(false);
             reader.setReadOnly(true);
         } catch (SQLException e) {
@@ -109,6 +111,15 @@ final class PostgresPlace implements PairRunner.Place {
             return out;
         } catch (SQLException e) {
             throw new ResetFailed("the copy's database could not be read" + PostgresReset.why(e));
+        }
+    }
+
+    @Override
+    public void close() {
+        try {
+            reader.close();
+        } catch (SQLException e) {
+            // it goes with the server
         }
     }
 

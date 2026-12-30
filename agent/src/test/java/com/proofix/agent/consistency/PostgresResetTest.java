@@ -119,6 +119,27 @@ class PostgresResetTest {
     }
 
     @Test
+    void theSameRowsLookTheSameHoweverOftenTheyAreRead() throws Exception {
+        try (Connection c = app()) {
+            run(c, "CREATE TABLE kinds (id serial PRIMARY KEY, f float8, r real, n numeric, d date, t timestamptz, b boolean, raw bytea, j jsonb, u uuid)",
+                    "INSERT INTO kinds (f, r, n, d, t, b, raw, j, u) VALUES (0, 1, 1.50, '2026-01-02', '2026-01-02 03:04:05+01', true, '\\x00ff', '{\"a\": 1}', '00000000-0000-0000-0000-000000000001')");
+        }
+        PostgresPlace place = new PostgresPlace("", server, () -> 0, () -> null);
+        try {
+            Rules rules = Rules.parse("rules:\n  - {name: all, kind: value, table: kinds, columns: [f, r, n, d, t, b, raw, j, u]}\n");
+            var columns = place.columns(rules, java.util.Set.of("kinds"));
+            var values = place.look(rules);
+            assertEquals(9, columns.get("kinds").size());
+            for (int i = 0; i < 15; i++) {
+                assertEquals(columns, place.columns(rules, java.util.Set.of("kinds")), "read " + i);
+                assertEquals(values, place.look(rules), "read " + i);
+            }
+        } finally {
+            place.close();
+        }
+    }
+
+    @Test
     void aCounterAloneIsNoticedAndPutBack() throws Exception {
         try (Connection c = app(); PostgresReset reset = PostgresReset.take(server)) {
             c.setAutoCommit(false);

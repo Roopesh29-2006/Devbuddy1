@@ -65,6 +65,9 @@ public final class PairRunner implements AutoCloseable {
         /** Refuses when the copy is no longer kept away from real data. */
         default void check() throws ResetFailed {}
 
+        /** Ends what this place itself opened; the app goes on. */
+        default void close() {}
+
         /** Counts the lines the app has printed so far that say its database refused an overlap. */
         long lockedLines();
 
