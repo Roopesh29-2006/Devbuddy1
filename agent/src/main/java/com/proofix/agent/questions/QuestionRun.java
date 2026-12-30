@@ -6,7 +6,7 @@ import com.proofix.agent.approval.Approver;
 import com.proofix.agent.budget.Budget;
 import com.proofix.agent.chats.Redact;
 import com.proofix.agent.model.RetryingLlm;
-import com.proofix.agent.polyglot.InsideLook;
+import com.proofix.agent.polyglot.AppAgain;
 import com.proofix.agent.polyglot.PolyglotRepoService;
 import com.proofix.agent.polyglot.TestLogin;
 import com.proofix.runner.angio.AngioException;
@@ -45,8 +45,9 @@ public final class QuestionRun {
     /**
      * The one approval. The person also says that the app uses a test database. {@code blind}: why DevBuddy can't look inside
      * the app, said before anything runs; null when it can. {@code all}: every page of the app, {@code pages}: those it may open.
+     * {@code starts}: how often the app is started again, each time with one login when there is a test login.
      */
-    public record Proposal(long all, int pages, int closed, boolean login, String model, Duration estimate, boolean namesOnly, String blind) implements Approver.Ask {
+    public record Proposal(long all, int pages, int closed, boolean login, String model, Duration estimate, boolean namesOnly, String blind, int starts) implements Approver.Ask {
         @Override
         public String question() {
             List<String> lines = new java.util.ArrayList<>();
@@ -56,8 +57,10 @@ public final class QuestionRun {
             }
             lines.add("What could break your app?");
             lines.add("- DevBuddy opens up to " + pages + " of its " + all + (all == 1 ? " page" : " pages") + (login ? ", with the test login that is open." : ", without a login."));
-            lines.add(namesOnly ? "- Each page is opened twice." : "- Each page: " + FactCollector.USERS.get(0) + " user for " + FactCollector.SECONDS + " s, then " + FactCollector.USERS.get(1)
+            lines.add(namesOnly ? "- Each page is opened twice." : (starts > 0 ? "- Each page, once with DevBuddy's tracing and once without: " : "- Each page: ") + FactCollector.USERS.get(0) + " user for " + FactCollector.SECONDS + " s, then " + FactCollector.USERS.get(1)
                     + " users for " + FactCollector.SECONDS + " s.");
+            if (starts > 0) lines.add("- DevBuddy starts your app again " + times(starts) + (starts == 1 ? ", because its tracing makes pages slower." : ", because its tracing makes pages slower and your code has changed since the start.")
+                    + (login ? " It logs in " + times(starts) + (starts == 1 ? "" : ", once after each start") + ". If a login fails, it stops and never tries again." : ""));
             long minutes = Math.min(MOST.toMinutes(), (estimate.toSeconds() + 59) / 60);
             lines.add("- It takes up to " + minutes + (minutes == 1 ? " minute." : " minutes."));
             lines.add("- Opening a page can write something, for example a visit."
@@ -70,11 +73,15 @@ public final class QuestionRun {
         }
     }
 
+    private static String times(int n) {
+        return n == 1 ? "once" : n + " times";
+    }
+
     /** {@code model}: null without a key. */
     public record Ai(BaseLlm model, String name, RetryingLlm.Sleeper sleeper, Scheduler timer, Redact redact) {}
 
     private final PolyglotRepoService service;
-    private final InsideLook inside;
+    private final AppAgain app;
     private final String baseUrl;
     private final TestLogin login;
     private final Approver approver;
@@ -84,10 +91,10 @@ public final class QuestionRun {
     private final Predicate<String> secret;
     private final BiConsumer<String, Map<String, Object>> events;
 
-    public QuestionRun(PolyglotRepoService service, InsideLook inside, String baseUrl, TestLogin login, Approver approver, Ai ai, Clock clock,
+    public QuestionRun(PolyglotRepoService service, AppAgain app, String baseUrl, TestLogin login, Approver approver, Ai ai, Clock clock,
                        BooleanSupplier stopped, Predicate<String> secret, BiConsumer<String, Map<String, Object>> events) {
         this.service = service;
-        this.inside = inside;
+        this.app = app;
         this.baseUrl = baseUrl;
         this.login = login;
         this.approver = approver;
@@ -110,15 +117,20 @@ public final class QuestionRun {
         if (ai.model() == null) return without(out, NO_KEY, true);
         int open = FactCollector.openable(pages).size();
         if (open == 0) return without(out, "DevBuddy found no page that it may open.", true);
-        String blindBefore = namesOnly ? null : inside == null ? "it has no tracing for this start" : inside.off();
-        Duration estimate = Duration.ofSeconds(Math.min(MOST.toSeconds(), 60 + (namesOnly ? 1 : FactCollector.ONE_PAGE.toSeconds()) * open));
-        if (approver == null || !approver.approve(new Proposal(pages.stream().map(PolyglotEndpoint::path).distinct().count(), open, FactCollector.reading(pages).size() - open, login != null, ai.name(), estimate, namesOnly, blindBefore))) {
+        AppAgain used = namesOnly ? AppAgain.asItRuns(null, login) : app;
+        int starts = used.starts();
+        String blindBefore = namesOnly || starts > 0 ? null : inside() == null ? "it has no tracing for this start" : inside().off();
+        Duration estimate = Duration.ofSeconds(Math.min(MOST.toSeconds(), 60 + starts * FactCollector.START.toSeconds()
+                + (namesOnly ? 1 : FactCollector.ONE_PAGE.toSeconds() * (starts > 0 ? 2 : 1)) * open));
+        if (approver == null || !approver.approve(new Proposal(pages.stream().map(PolyglotEndpoint::path).distinct().count(), open, FactCollector.reading(pages).size() - open, login != null, ai.name(), estimate, namesOnly, blindBefore, starts))) {
             return without(out, "You said no, so nothing was opened and nothing was sent.", false);
         }
         Instant begun = clock.instant();
         FactCollector.Facts facts;
         try {
-            facts = new FactCollector(service, inside, baseUrl, login, Budget.of(clock, 1, FactCollector.MOST), stopped, this::progress).collect(pages, namesOnly);
+            facts = new FactCollector(service, used, baseUrl, Budget.of(clock, 1, FactCollector.MOST), stopped, this::progress).collect(pages, namesOnly);
+        } catch (AppAgain.NotStarted e) {
+            return without(out, e.getMessage() + " Nothing was sent to the AI.", !e.stopped);
         } catch (LoginLostException e) {
             return without(out, TestLogin.LOST + ". Nothing was sent to the AI.", true);
         } catch (FactCollector.StoppedException e) {
@@ -170,6 +182,10 @@ public final class QuestionRun {
     private static void fixed(Map<String, Object> out, String why) {
         out.put("trouble", why + FIXED);
         out.put("fixed", FixedQuestions.ALL);
+    }
+
+    private com.proofix.agent.polyglot.InsideLook inside() {
+        return app.first().inside();
     }
 
     private void progress(String text) {

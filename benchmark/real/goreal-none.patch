@@ -1,0 +1,9 @@
+diff --git a/users/models.go b/users/models.go
+index 92581d3..34ba5e9 100644
+--- a/users/models.go
++++ b/users/models.go
+@@ -146,3 +146,4 @@ func (u UserModel) GetFollowings() []UserModel {
+ 	}
+ 	return followings
+ }
++// a comment, nothing else

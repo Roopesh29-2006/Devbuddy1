@@ -199,6 +199,11 @@ public final class PolyglotRepoService implements AutoCloseable {
             double baselineP95Ms,
             double peakP95Ms) {
 
+        public QuickCheckResult withSummary(String text) {
+            return new QuickCheckResult(baseUrl, method, path, health, levels, breakingPointUsers, breakingPointReason, earlyStopReason,
+                    verdict, text, totalRequests, totalErrors, peakRps, baselineP95Ms, peakP95Ms);
+        }
+
         /**
          * With the label a person reads. {@link #verdict} only knows errors and the breaking point, so a check without
          * either still says when the page missed its target or {@code problem}: a problem was found inside its requests.

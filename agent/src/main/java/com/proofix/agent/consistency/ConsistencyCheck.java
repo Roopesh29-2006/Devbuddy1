@@ -1,0 +1,105 @@
+package com.proofix.agent.consistency;
+
+import com.proofix.agent.approval.Approver;
+import com.proofix.agent.consistency.Actions.Action;
+import com.proofix.agent.consistency.Actions.Check;
+import com.proofix.agent.consistency.Actions.Pair;
+import com.proofix.agent.consistency.Checker.Answer;
+import com.proofix.agent.consistency.DatabaseReset.ResetFailed;
+import com.proofix.agent.consistency.PairRunner.Result;
+import com.proofix.agent.consistency.Rules.Unusable;
+import com.proofix.runner.angio.AngioException;
+
+import java.io.PrintStream;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeSet;
+
+/**
+ * The check of a running app: only its address and its database are used, so it works for an app in any language, however it
+ * was started.
+ */
+final class ConsistencyCheck {
+    private ConsistencyCheck() {}
+
+    static final int CLEAN = 0;
+    static final int STOPPED = 1;
+    static final int NOT_CLEAN = 4;
+
+    /** Every request may write them, so they say nothing about what two actions share. */
+    private static final Set<String> SIDE_TABLES = Set.of("session", "sessions", "log", "logs", "logentry", "logentries", "auditlog");
+
+    /** The question before the check itself. */
+    record Proposal(int pairs, int runs, Duration estimate) implements Approver.Ask {
+        @Override
+        public String question() {
+            return "Check " + pairs + (pairs == 1 ? " pair" : " pairs") + " of actions, " + runs + " overlapped runs each, in the copy? About " + Approver.roughly(estimate)
+                    + ", measured by doing every pair once; longer when the app makes requests wait for its database. [y/n] ";
+        }
+    }
+
+    /** {@code first}, {@code second}: the cookies of the people who were logged in before; empty for none. */
+    static int run(PairRunner.Place place, Actions actions, Rules rules, int runs, Map<String, String> first, Map<String, String> second, Approver approver, PrintStream out)
+            throws AngioException, ResetFailed, Unusable, InterruptedException {
+        try (PairRunner runner = new PairRunner(place, actions, rules, first, second, System.nanoTime())) {
+            List<Check> checks = new ArrayList<>();
+            List<String> skipped = new ArrayList<>();
+            for (Pair p : actions.pairs()) {
+                List<Check> known = actions.checks(p);
+                checks.addAll(known);
+                if (known.isEmpty()) hidden(p, runner, checks, skipped);
+            }
+            double ms = 0;
+            for (Check k : checks) ms += Math.max(0, runner.estimateMs(k, runs));
+            if (!checks.isEmpty() && !approver.approve(new Proposal(checks.size(), runs, Duration.ofMillis(Math.max(1000, (long) ms))))) {
+                out.println("Nothing was checked.");
+                return STOPPED;
+            }
+            List<Result> all = new ArrayList<>();
+            for (Check k : checks) {
+                all.add(runner.run(k, runs));
+                place.check();
+                out.println("  " + all.size() + " of " + checks.size() + " done: " + k.name());
+            }
+            out.println();
+            out.print(Report.text(all, runner.watched(), skipped, place.refusal() == Answer.CONFLICT));
+            return !all.isEmpty() && all.stream().allMatch(Result::clean) ? CLEAN : NOT_CLEAN;
+        }
+    }
+
+    /** The file says that the two share nothing; the database may know better. */
+    private static void hidden(Pair p, PairRunner runner, List<Check> checks, List<String> skipped) throws ResetFailed, Unusable, InterruptedException {
+        Set<String> a = runner.changes(p.a());
+        Set<String> b = runner.changes(p.b());
+        String nothing = p.name() + ": share nothing (" + touches(p.a()) + "; " + touches(p.b()) + ")";
+        if (a == null || b == null) {
+            skipped.add(nothing + "; what they change could not be compared, because \"" + (a == null ? p.a() : p.b()).name() + "\" fails even alone");
+            return;
+        }
+        Set<String> both = new TreeSet<>(a);
+        both.retainAll(b);
+        Set<String> side = new TreeSet<>(both);
+        side.removeIf(t -> !side(t));
+        both.removeAll(side);
+        if (both.isEmpty()) {
+            skipped.add(nothing + (side.isEmpty() ? "" : "; both change only " + String.join(", ", side) + ", which was left out"));
+            return;
+        }
+        String why = "both change the table " + String.join(", ", both) + ", although the actions file says they share nothing";
+        checks.add(new Check(p, true, why));
+        checks.add(new Check(p, false, why));
+    }
+
+    static boolean side(String table) {
+        return Arrays.stream(table.replaceAll("([a-z])([A-Z])", "$1_$2").toLowerCase(Locale.ROOT).split("[^a-z0-9]+")).anyMatch(SIDE_TABLES::contains);
+    }
+
+    private static String touches(Action a) {
+        return a.touches().isEmpty() ? "nothing" : String.join(", ", a.touches());
+    }
+}

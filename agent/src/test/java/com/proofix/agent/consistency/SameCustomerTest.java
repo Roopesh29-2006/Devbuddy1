@@ -1,0 +1,337 @@
+package com.proofix.agent.consistency;
+
+import com.proofix.agent.consistency.Actions.Check;
+import com.proofix.agent.consistency.Actions.Pair;
+import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpServer;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.PrintStream;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.BrokenBarrierException;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicInteger;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/** One customer doing two things at once, in a small shop written in Java: the checker knows only its address and its database. */
+class SameCustomerTest {
+
+    private static final String RULES = """
+            rules:
+              - {name: stock, kind: never_negative, table: stock, value: have}
+              - {name: total, kind: sum, table: sale, total: total, parts: {table: sale_line, key: sale_id, value: amount}}
+              - {name: open basket, kind: basket, table: basket, where: {status: Open}, owner: owner_id, lines: {table: line, key: basket_id, product: product_id, count: quantity}}
+              - {name: others, kind: never_negative, table: note, value: n}
+            """;
+    private static final String SHOP = """
+            personal: [basket, wishlist]
+            shared: [stock, emails]
+            actions:
+              - {name: start, request: POST /start, only_prepares: true}
+              - {name: fill, request: "POST /add?p=1", needs: [start], only_prepares: true}
+            """;
+
+    @TempDir
+    Path dir;
+    private Path db;
+    private HttpServer server;
+    private ExecutorService threads;
+    private boolean fixed;
+    private final CyclicBarrier meeting = new CyclicBarrier(2);
+    private final AtomicInteger inside = new AtomicInteger();
+    private final AtomicInteger mood = new AtomicInteger();
+    private final AtomicInteger saves = new AtomicInteger();
+    private String said;
+
+    private int sql(String sql, Object... values) throws SQLException {
+        try (Connection c = DriverManager.getConnection("jdbc:sqlite:" + db + "?busy_timeout=5000"); PreparedStatement s = c.prepareStatement(sql)) {
+            for (int i = 0; i < values.length; i++) s.setObject(i + 1, values[i]);
+            if (!s.execute()) return s.getUpdateCount();
+            try (ResultSet r = s.getResultSet()) {
+                return r.next() ? r.getInt(1) : -1;
+            }
+        }
+    }
+
+    @BeforeEach
+    void shop() throws Exception {
+        db = dir.resolve("shop.db");
+        for (String s : List.of("create table basket (id integer primary key, owner_id integer, status text)", "create table line (basket_id integer, product_id integer, quantity integer, unique (basket_id, product_id))",
+                "create table stock (product_id integer primary key, have integer)", "insert into stock values (1, 50), (2, 50)", "create table sale (id integer primary key, total integer)",
+                "create table sale_line (sale_id integer, amount integer)", "create table note (what text, n integer)", "create table stats (n integer)", "insert into stats values (0)",
+                "create table access_log (what text)", "create table seen (id integer primary key)")) sql(s);
+        threads = Executors.newFixedThreadPool(8);
+        server = HttpServer.create(new InetSocketAddress(InetAddress.getByName("127.0.0.1"), 0), 0);
+        server.setExecutor(threads);
+        server.createContext("/", x -> {
+            try (x) {
+                inside.incrementAndGet();
+                try {
+                    answer(x);
+                } catch (SQLException e) {
+                    send(x, 500, "<title>Server error</title>");
+                } finally {
+                    inside.decrementAndGet();
+                }
+            }
+        });
+        server.start();
+    }
+
+    @AfterEach
+    void stop() {
+        server.stop(0);
+        threads.shutdownNow();
+    }
+
+    private static void send(HttpExchange x, int status, String page) throws IOException {
+        byte[] b = page.getBytes(StandardCharsets.UTF_8);
+        x.getResponseHeaders().set("Content-Type", "text/html");
+        x.sendResponseHeaders(status, b.length);
+        x.getResponseBody().write(b);
+    }
+
+    private static void go(HttpExchange x, String to) throws IOException {
+        x.getResponseHeaders().set("Location", to);
+        x.sendResponseHeaders(302, -1);
+    }
+
+    /** Both requests have looked before either writes, however busy the computer is; one alone goes on after a moment. */
+    private void think() {
+        try {
+            meeting.await(250, TimeUnit.MILLISECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } catch (TimeoutException | BrokenBarrierException e) {
+            meeting.reset();
+        }
+    }
+
+    private void answer(HttpExchange x) throws IOException, SQLException {
+        String cookie = String.valueOf(x.getRequestHeaders().getFirst("Cookie")).replaceAll("\\D", "");
+        int me = cookie.isEmpty() ? 0 : Integer.parseInt(cookie);
+        switch (x.getRequestURI().getPath()) {
+            case "/start" -> {
+                sql("insert into basket (status) values ('Open')");
+                int id = sql("select max(id) from basket");
+                sql("update basket set owner_id = ? where id = ?", id, id);
+                x.getResponseHeaders().set("Set-Cookie", "customer=" + id + "; Path=/");
+                go(x, "/");
+            }
+            case "/add" -> {
+                int product = Integer.parseInt(x.getRequestURI().getQuery().replaceAll("\\D", ""));
+                if (fixed) {
+                    think();
+                    sql("insert into line values (?, ?, 1) on conflict do update set quantity = quantity + 1", me, product);
+                } else {
+                    int has = sql("select quantity from line where basket_id = ? and product_id = ?", me, product);
+                    think();
+                    if (has < 0) sql("insert or replace into line values (?, ?, 1)", me, product);
+                    else sql("update line set quantity = ? where basket_id = ? and product_id = ?", has + 1, me, product);
+                }
+                go(x, "/basket");
+            }
+            case "/buy" -> { // the planted double-click bug: looks first whether the basket is still open
+                if (fixed ? sql("update basket set status = 'Bought' where id = ? and status = 'Open'", me) == 0 : sql("select count(*) from basket where id = ? and status = 'Open'", me) == 0) {
+                    go(x, "/basket");
+                    return;
+                }
+                think();
+                int n = sql("select sum(quantity) from line where basket_id = ?", me);
+                int sale = sql("insert into sale (total) values (?) returning id", n);
+                sql("insert into sale_line values (?, ?)", sale, n);
+                sql("update stock set have = have - ? where product_id = 1", n);
+                sql("update basket set status = 'Bought' where id = ?", me);
+                go(x, "/thanks");
+            }
+            case "/join", "/wish" -> {
+                sql("insert into note values (?, 1)", x.getRequestURI().getPath());
+                sql("insert into access_log values ('x')");
+                go(x, "/");
+            }
+            case "/news", "/rate" -> {
+                sql(x.getRequestURI().getPath().equals("/news") ? "insert into seen default values" : "update stock set have = have where have < 0");
+                sql("update stats set n = n + 1");
+                go(x, "/");
+            }
+            case "/page" -> { // saves, then says it didn't, when two come at once
+                think();
+                boolean two = inside.get() > 1;
+                sql("insert into note values ('page', 1)");
+                think();
+                send(x, 200, two ? "<title>Something went wrong</title>" : "<title>Saved 1</title>");
+            }
+            case "/mood" -> {
+                think();
+                sql("insert into note values ('mood', 1)");
+                send(x, 200, "<title>Saved " + List.of("well", "fast", "again").get(mood.incrementAndGet() % 3) + "</title>");
+            }
+            case "/first" -> {
+                boolean there = sql("select count(*) from seen where id = 7") > 0;
+                think();
+                if (!there) sql("insert into seen values (7)");
+                sql("insert into note values ('first', 1)");
+                go(x, "/");
+            }
+            default -> send(x, 200, "<title>Shop</title>");
+        }
+    }
+
+    private int check(String actions) throws Exception {
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        PairRunner.Place place = new SqlitePlace("http://127.0.0.1:" + server.getAddress().getPort(), () -> List.of(db),
+                () -> DatabaseReset.take(dir, List.of(db), dir.resolve("saved-" + saves.incrementAndGet())), () -> 0, () -> null);
+        try {
+            return ConsistencyCheck.run(place, Actions.parse(actions), Rules.parse(RULES), 6, Map.of(), Map.of(), q -> true, new PrintStream(bytes, true, StandardCharsets.UTF_8));
+        } finally {
+            said = bytes.toString(StandardCharsets.UTF_8);
+        }
+    }
+
+    private String about(String check) {
+        int at = said.indexOf("\n" + check + ": ");
+        assertTrue(at >= 0, check + " is not in\n" + said);
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("\\n(?! )").matcher(said);
+        return said.substring(at, m.find(at + 1) ? m.start() : said.length());
+    }
+
+    private static final String BUYING = SHOP + """
+              - {name: buy, request: POST /buy, needs: [start, fill], touches: [basket, stock], buys: true}
+              - {name: add, request: "POST /add?p=1", needs: [start], touches: [basket]}
+              - {name: add another, request: "POST /add?p=2", needs: [start], touches: [basket]}
+            """;
+
+    @Test
+    void aDoubleClickIsCaught() throws Exception {
+        assertEquals(ConsistencyCheck.NOT_CLEAN, check(BUYING));
+        String buy = about("buy + buy (same customer)");
+        assertTrue(buy.contains(": INCONSISTENT. 6 of 6 runs overlapped.") && buy.contains("values of \"stock\" that neither order gives") && buy.contains("values of \"total\""), said);
+        assertTrue(about("buy + buy (two customers)").contains(": clean."), said);
+        String add = about("add + add (same customer)");
+        assertTrue(add.contains("INCONSISTENT") && add.contains("values of \"open basket\" that neither order gives"), said);
+        assertTrue(about("add + add another (same customer)").contains(": clean."), said);
+        assertFalse(said.contains("add + add (two customers)"), "a basket is personal\n" + said);
+        assertTrue(said.contains("stock (2 watched)") && said.contains("open basket (2 watched)"), said);
+    }
+
+    @Test
+    void theSameShopWithoutTheBugIsClean() throws Exception {
+        fixed = true;
+        int code = check(BUYING.replaceAll("(?m)^ *- \\{name: add another.*\\n", ""));
+        assertTrue(about("buy + buy (same customer)").contains(": clean. 6 of 6 runs overlapped."), said);
+        assertTrue(about("add + add (same customer)").contains(": clean. 6 of 6 runs overlapped."), said);
+        assertFalse(said.contains("INCONSISTENT") || said.contains("ERROR"), said);
+        assertEquals(said.contains("NOT PROVEN SAFE") ? ConsistencyCheck.NOT_CLEAN : ConsistencyCheck.CLEAN, code, said);
+    }
+
+    @Test
+    void pairsThatShareNothingAreListedButHiddenSharingIsChecked() throws Exception {
+        check(SHOP + """
+                  - {name: join, request: POST /join, touches: [emails]}
+                  - {name: buy, request: POST /buy, needs: [start, fill], touches: [basket, stock], buys: true}
+                  - {name: news, request: POST /news, touches: [emails]}
+                  - {name: rate, request: POST /rate, touches: [wishlist]}
+                """);
+        assertTrue(said.contains("\nNot checked:\n") && said.contains("    join + buy: share nothing (emails; basket, stock)\n"), said);
+        for (String who : List.of("same customer", "two customers")) {
+            assertTrue(about("news + rate (" + who + ")").contains("run because both change the table stats, although the actions file says they share nothing"), said);
+        }
+        assertFalse(said.contains("join + buy ("), said);
+    }
+
+    @Test
+    void sessionAndLogTablesAreLeftOut() throws Exception {
+        sql("create table note_wish (n integer)");
+        check(SHOP + """
+                  - {name: join, request: POST /join, touches: [emails]}
+                  - {name: first, request: POST /first, touches: [wishlist]}
+                """);
+        assertTrue(about("join + first (same customer)").contains("both change the table note,"), said);
+        for (String side : List.of("django_session", "access_log", "sessions", "django_admin_log", "LogEntry", "userSession")) assertTrue(ConsistencyCheck.side(side), side);
+        for (String real : List.of("blog", "catalogue", "login_token", "dialog", "obsession", "stats")) assertFalse(ConsistencyCheck.side(real), real);
+    }
+
+    @Test
+    void anAnswerThatNoOrderGivesHasItsOwnLine() throws Exception {
+        assertEquals(ConsistencyCheck.NOT_CLEAN, check(SHOP + """
+                  - {name: page, request: POST /page, touches: [wishlist]}
+                """));
+        String page = about("page + page (same customer)");
+        assertTrue(page.contains(": ANSWER THAT NEITHER ORDER GIVES in 6 of 6 runs.") && page.contains("6: consistent"), said);
+        assertTrue(page.contains("an answer that neither order gives in 6 of 6 runs (status 200, another page: ") && page.contains("; in 6 of them the data was saved correctly all the same"), said);
+    }
+
+    @Test
+    void answersThatChangeByThemselvesAreNotCounted() throws Exception {
+        check(SHOP + """
+                  - {name: mood, request: POST /mood, touches: [wishlist]}
+                """);
+        String mood = about("mood + mood (same customer)");
+        assertTrue(mood.contains("answers not compared: the same order gave different answers without any overlap") && !mood.contains("an answer that neither"), said);
+    }
+
+    @Test
+    void aServerErrorIsTheHeadline() throws Exception {
+        assertEquals(ConsistencyCheck.NOT_CLEAN, check(SHOP + """
+                  - {name: first, request: POST /first, touches: [stock]}
+                  - {name: page, request: POST /page, touches: [emails]}
+                """));
+        String first = about("first + first (two customers)");
+        assertTrue(first.contains(": SERVER ERROR in ") && first.contains(" of 6 runs. 6 of 6 runs overlapped.") && first.contains("(status 500: "), said);
+        assertTrue(said.indexOf("SERVER ERROR") < said.indexOf("Rules checked"), said);
+    }
+
+    @Test
+    void whoDoesAPairFollowsFromWhatItTouches() throws Exception {
+        Actions a = Actions.parse("""
+                personal: [basket]
+                shared: [stock, emails]
+                actions:
+                  - {name: add, request: POST /a, touches: [basket]}
+                  - {name: both, request: POST /b, touches: [basket, stock]}
+                  - {name: ship, request: POST /c, touches: [stock]}
+                  - {name: join, request: POST /d, touches: [emails]}
+                  - {name: buy, request: POST /e, touches: [stock], buys: true}
+                  - {name: unknown, request: POST /f}
+                """);
+        Map<String, String> expect = Map.of("add + add", "[true]", "both + both", "[true, false]", "add + both", "[true]", "ship + ship", "[false]", "ship + buy", "[true, false]", "buy + buy", "[true, false]",
+                "join + buy", "[]", "add + unknown", "[true, false]", "add + ship", "[]");
+        for (Pair p : a.pairs()) if (expect.containsKey(p.name())) assertEquals(expect.get(p.name()), a.checks(p).stream().map(Check::same).toList().toString(), p.name());
+        for (String bad : List.of("actions:\n  - {name: a, request: POST /a, touches: [basket]}", "personal: [x]\nshared: [x]\nactions:\n  - {name: a, request: POST /a}")) {
+            assertThrows(Rules.Unusable.class, () -> Actions.parse(bad), bad);
+        }
+    }
+
+    @Test
+    void theCheckerKnowsNothingOfPythonOrOfHowTheAppWasStarted() throws Exception {
+        Path main = Path.of("src/main/java/com/proofix/agent/consistency");
+        for (String f : List.of("Actions", "Checker", "ConsistencyCheck", "DatabaseReset", "PairRunner", "Person", "PostgresPlace", "PostgresReset", "PrivatePostgres", "Report", "Rules", "SqlitePlace")) {
+            String code = Files.readString(main.resolve(f + ".java"));
+            assertFalse(code.matches("(?is).*(python|flask|django|isolatedcopy|agent\\.polyglot).*"), f);
+        }
+    }
+}

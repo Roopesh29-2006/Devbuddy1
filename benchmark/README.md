@@ -7,7 +7,7 @@ scores its answers with code.
 |---|---|---|
 | Finding problems | 4 | Does it name the real cause? |
 | No false alarm | 4 | Does it stay quiet about a healthy page, and not blame the database for a slow calculation? |
-| Judging fixes | 12 | Good, wrong, useless and test-breaking fixes: is the verdict right? A bad fix called PROVEN is the worst mistake. |
+| Judging fixes | 14 | Good, wrong, useless and test-breaking fixes, and fewer database calls without any speed: is the verdict right? A bad fix called PROVEN is the worst mistake. |
 
 Every case runs three times, which also shows how often DevBuddy says the same thing.
 
@@ -31,6 +31,20 @@ python benchmark/run.py --rounds 1 --database sqlite
 
 The result is in `benchmark/results/REPORT.md`, with every answer in `results.json` (not in git: it has
 folder paths of your computer).
+
+## Real apps
+
+```
+python benchmark/real.py --apps <folder> --rounds 3
+```
+
+The same three parts on open source apps with their own code and tests: CTFd, dribdat, django-oscar, the Go RealWorld app,
+bakerydemo, wger and pretalx (22 cases in `real_cases.json`, changes in `real/`). The folder needs a clone of each app under
+the name in `real_cases.json`, set up by hand with its own data so that it starts. For every change the clone gets a local
+branch `bench/...`; the branch it is on stays the same. An existing `bench/...` branch is used as it is: after changing a
+patch, delete that branch. The result is in `results/REAL_APPS.md`.
+pretalx needs Redis on port 6379 and the Go app a 64-bit gcc (`CC`). For an app that needs another setup, run the others first
+(`--only`), then that app with `--add`.
 
 ## The questions of "What could break my app?"
 

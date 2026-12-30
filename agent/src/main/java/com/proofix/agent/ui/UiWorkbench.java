@@ -2,6 +2,7 @@ package com.proofix.agent.ui;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.proofix.agent.approval.Approver;
+import com.proofix.agent.polyglot.AppAgain;
 import com.proofix.agent.polyglot.AppStarter;
 import com.proofix.agent.polyglot.GitCloneService;
 import com.proofix.agent.polyglot.InsideLook;
@@ -75,6 +76,12 @@ public final class UiWorkbench implements AutoCloseable {
     private volatile Approver approver;
     private volatile InsideLook inside;
     private final AtomicBoolean starting = new AtomicBoolean(false);
+    /** The running app was started without tracing, for its times; DevBuddy can start it with tracing again. */
+    private volatile boolean cleanStart;
+    /** When the running app was started: code that changed later is not in it. */
+    private volatile long startedAt;
+    /** The person stopped the app, opened another or left since the check began: it must not start the app again. */
+    private volatile boolean stopAsked;
     /** The pages of the last check that need a login; null before a check. */
     private volatile LoginCheck loginCheck;
     /** The test account in use; null: none. */
@@ -133,7 +140,7 @@ public final class UiWorkbench implements AutoCloseable {
         if (source == null || source.isBlank()) {
             throw new IllegalArgumentException("Provide a Git URL or local repository path.");
         }
-        if (proving) throw new IllegalArgumentException(PROVING);
+        if (proving || again) throw new IllegalArgumentException(PROVING);
         String trimmed = source.strip();
         String refusal = GitCloneService.refusal(trimmed); // before the address is shown anywhere
         if (refusal != null) throw new IllegalArgumentException(refusal);
@@ -181,7 +188,7 @@ public final class UiWorkbench implements AutoCloseable {
      */
     public Map<String, Object> startOrAttach(boolean attachOnly, String command, String baseUrl, String healthPath,
                                              String testCommand, boolean countRows) {
-        if (proving) return Map.of("ok", false, "why", PROVING);
+        if (proving || again) return Map.of("ok", false, "why", PROVING);
         forgetLogin();
         RepoAnalysis before = currentAnalysis;
         if (attachOnly || !opened()) {
@@ -200,24 +207,32 @@ public final class UiWorkbench implements AutoCloseable {
 
     private Map<String, Object> startOther(RepoAnalysis before, String command, String baseUrl, String healthPath,
                                            String testCommand, boolean countRows) {
+        return startOther(before, command, baseUrl, healthPath, testCommand, countRows, true, false);
+    }
+
+    /** {@code quiet}: a check starts the app again and says so itself; then nothing is installed either. */
+    private Map<String, Object> startOther(RepoAnalysis before, String command, String baseUrl, String healthPath,
+                                           String testCommand, boolean countRows, boolean trace, boolean quiet) {
+        cleanStart = !trace;
+        startedAt = System.currentTimeMillis();
         confirmedTestCommand = testCommand == null ? "" : testCommand.strip();
         lastStart = new StartArgs(before, command, baseUrl, healthPath, testCommand, countRows);
         AppStarter.Started s = AppStarter.start(repoService, before, command,
                 baseUrl == null || baseUrl.isBlank() ? before.suggestedBaseUrl() : baseUrl.strip(),
                 healthPath == null || healthPath.isBlank() ? before.healthPath() : healthPath.strip(),
-                countRows, appLines(), approver);
+                countRows, appLines(), quiet ? null : approver, Map.of(), trace);
         currentAnalysis = s.analysis();
-        inside = s.failure() != null ? null : s.notTraced() != null ? InsideLook.off(s.notTraced())
+        inside = s.failure() != null ? null : !trace ? InsideLook.off(CLEAN) : s.notTraced() != null ? InsideLook.off(s.notTraced())
                 : InsideLook.on(repoService.paths(), s.analysis(), s.checkBegins());
         if (events != null) {
             events.emit("repo_app", Map.of("app", s.app()));
             if (s.failure() != null) events.emit("error", Map.of("text", s.failure()));
-            else events.emit("notice", Map.of("text", s.app().message()));
-            if (s.analysis() != before) {
+            else if (!quiet) events.emit("notice", Map.of("text", s.app().message()));
+            if (!quiet && s.analysis() != before) {
                 events.emit("repo_pages", Map.of("analysis", s.analysis()));
                 emitInitialAnalysisFlow(s.analysis());
             }
-            for (String note : s.notes()) events.emit("notice", Map.of("text", note));
+            if (!quiet) for (String note : s.notes()) events.emit("notice", Map.of("text", note));
         }
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("ok", s.app().ready());
@@ -225,6 +240,179 @@ public final class UiWorkbench implements AutoCloseable {
         out.put("notes", s.notes());
         if (s.failure() != null) out.put("why", s.failure());
         return out;
+    }
+
+    private static final String CLEAN = "the last check started your app without tracing. To look inside its requests, press Start App again";
+
+    /** A check is starting the person's app again. */
+    private volatile boolean again;
+
+    /** One more start of the person's Flask or Django app for one check: see {@link AppAgain}. */
+    private final class Again implements AppAgain {
+        private final TestLogin account;
+        private final int starts;
+        private Running now;
+
+        private Again(TestLogin account) {
+            this.account = account;
+            this.starts = codeChanged() ? 2 : 1;
+        }
+
+        @Override
+        public int starts() {
+            return starts;
+        }
+
+        @Override
+        public Running first() {
+            if (now == null) now = starts == 2 ? start(true, account) : new Running(!cleanStart, inside, account);
+            return now;
+        }
+
+        @Override
+        public Running other() {
+            now = start(!first().traced(), now.login());
+            return now;
+        }
+
+        private Running start(boolean trace, TestLogin old) {
+            TestLogin next = old == null ? null : old.again();
+            if (stopAsked || old != null && next == null) throw new NotStarted(STOPPED_TEST, true);
+            StartArgs how = lastStart;
+            if (events != null) events.emit("notice", Map.of("text", trace ? "Starting your app again with tracing, to look inside the requests." : "Starting your app again without tracing, which would make the times longer."));
+            again = true;
+            try {
+                forget();
+                repoService.stopApp();
+                if (!tried.isEmpty()) repoService.awaitLogEnd();
+                if (events != null) {
+                    Map<String, Object> none = new LinkedHashMap<>();
+                    none.put("app", null);
+                    events.emit("repo_app", none);
+                }
+                RepoProof.portFree(how.baseUrl() == null || how.baseUrl().isBlank() ? how.analysis().suggestedBaseUrl() : how.baseUrl().strip());
+                boolean up = !stopAsked && Boolean.TRUE.equals(startOther(how.analysis(), how.command(), how.baseUrl(), how.healthPath(), how.testCommand(), how.countRows(), trace, true).get("ok"));
+                if (stopAsked) {
+                    stopNow();
+                    throw new NotStarted(STOPPED_TEST, true);
+                }
+                if (!up) throw new NotStarted("Your app didn't start again, so there is no result.", false);
+                String why = next == null ? null : logInAgain(next);
+                if (stopAsked) {
+                    stopNow();
+                    throw new NotStarted(STOPPED_TEST, true);
+                }
+                if (why != null) throw new NotStarted("The login after the new start failed, so there is no result. DevBuddy doesn't try it again. " + why, false);
+                return new Running(trace, inside, next);
+            } finally {
+                again = false;
+                if (next != null && next != login) next.end();
+            }
+        }
+    }
+
+    /** The app at {@code baseUrl} for one check: with one more start when its times can be taken without tracing. */
+    private AppAgain appFor(String baseUrl, TestLogin account) {
+        RepoAnalysis a = currentAnalysis;
+        InsideLook i = inside;
+        PolyglotRepoService.RunningApp app = repoService.activeApp().orElse(null);
+        boolean can = a != null && List.of("flask", "django").contains(a.primaryFramework()) && lastStart != null && app != null && app.managed()
+                && sameAddress(app.baseUrl(), baseUrl) && (cleanStart || i != null && i.off() == null);
+        return can ? new Again(account) : AppAgain.asItRuns(opened() ? i : null, account);
+    }
+
+    private static final java.util.Set<String> NOT_THE_CODE = java.util.Set.of("node_modules", "__pycache__", "site-packages", "venv", "env");
+
+    /** Whether the running app is older than its code. */
+    private boolean codeChanged() {
+        boolean[] changed = {false};
+        try {
+            java.nio.file.Files.walkFileTree(currentAnalysis.repoPath(), new java.nio.file.SimpleFileVisitor<>() {
+                @Override
+                public java.nio.file.FileVisitResult preVisitDirectory(Path dir, java.nio.file.attribute.BasicFileAttributes at) {
+                    String name = String.valueOf(dir.getFileName());
+                    return !dir.equals(currentAnalysis.repoPath()) && (name.startsWith(".") || NOT_THE_CODE.contains(name))
+                            ? java.nio.file.FileVisitResult.SKIP_SUBTREE : java.nio.file.FileVisitResult.CONTINUE;
+                }
+
+                @Override
+                public java.nio.file.FileVisitResult visitFile(Path file, java.nio.file.attribute.BasicFileAttributes at) {
+                    changed[0] = at.lastModifiedTime().toMillis() > startedAt && String.valueOf(file.getFileName()).matches("(?i).*\\.(?:py|html|jinja2?|j2|env)");
+                    return changed[0] ? java.nio.file.FileVisitResult.TERMINATE : java.nio.file.FileVisitResult.CONTINUE;
+                }
+
+                @Override
+                public java.nio.file.FileVisitResult visitFileFailed(Path file, IOException e) {
+                    return java.nio.file.FileVisitResult.CONTINUE;
+                }
+            });
+        } catch (IOException e) {
+            return false;
+        }
+        return changed[0];
+    }
+
+    /** Before a Quick Check with a test login, because the app is started again and forgets who was logged in. */
+    record LoginAgain(String page, int logins) implements Approver.Ask {
+        @Override
+        public String question() {
+            String times = logins == 1 ? "once" : logins + " times";
+            return "To check " + page + ", DevBuddy starts your app again " + times + (logins == 1 ? "" : ", because your code has changed since the start,")
+                    + " and logs in with the test account " + times + (logins == 1 ? "" : ", once after each start")
+                    + ". If a login fails, it stops and never tries again. Go on? [y/n] ";
+        }
+    }
+
+    /** What one check of a page measured, with its label. */
+    private record Checked(PolyglotRepoService.QuickCheckResult result, InsideLook.Seen seen) {}
+
+    private static final java.util.regex.Pattern CALLS_LINE = java.util.regex.Pattern.compile("Each [^\n]*? made (?:about )?\\d+ database calls?\\.|Database calls could not be counted \\([^\n]*?\\)\\.");
+
+    /** The times from the start without tracing, everything inside the requests from the one with it. */
+    private Checked checkTwice(AppAgain app, PolyglotRepoService.QuickCheckRequest req, int targetMs, java.util.function.Consumer<PolyglotRepoService.QuickCheckProgress> live,
+                               java.util.function.Consumer<String> say) throws AngioException {
+        AppAgain.Running now = app.first();
+        PolyglotRepoService.QuickCheckResult timed = null;
+        PolyglotRepoService.QuickCheckResult judged = null;
+        PolyglotRepoService.QuickCheckResult traced = null;
+        InsideLook.Seen seen = InsideLook.NOTHING;
+        Double calls = null;
+        for (int i = 0; i < 2; i++) {
+            if (i == 1) now = app.other();
+            if (i == 1 || app.starts() == 2) warm(req, now.login());
+            PolyglotRepoService.QuickCheckRequest mine = req.as(now.login());
+            PolyglotRepoService.QuickCheckResult r;
+            if (now.traced()) {
+                say.accept("Looking inside the requests, with tracing...");
+                r = traced = repoService.runQuickCheck(mine, null, now.inside().open(mine.method(), mine.path(), mine.baseUrl(), now.login()));
+                if (!r.levels().isEmpty()) seen = InsideLook.measuredWithTracing(now.inside().seen());
+                calls = now.inside().dbCalls();
+            } else {
+                say.accept("Measuring the times, without tracing...");
+                r = timed = repoService.runQuickCheck(mine, live);
+                // the waiting line is measured on this start too; what is known only later is asked below
+                judged = traced != null && (calls == null || seen.problem()) ? timed : WaitingLine.judge(timed, targetMs, true, false);
+            }
+            if (stopAsked) throw new AppAgain.NotStarted(STOPPED_TEST, true);
+            if (now.login() != null && now.login().ended()) throw new LoginLostException();
+            if (r.levels().isEmpty()) return new Checked(r, InsideLook.NOTHING); // nothing answers there
+        }
+        if (calls == null || seen.problem()) judged = timed;
+        java.util.regex.Matcher counted = CALLS_LINE.matcher(traced.summaryText());
+        String line = !counted.find() ? null : counted.group().startsWith("Each") ? counted.group().replaceFirst("\\.$", ", measured with tracing.") : counted.group();
+        return new Checked((line == null ? judged : judged.withSummary(CALLS_LINE.matcher(judged.summaryText()).replaceFirst(java.util.regex.Matcher.quoteReplacement(line))))
+                .labelled(targetMs, seen.problem()), seen);
+    }
+
+    /** The first answers of a fresh start take long and count for nothing. */
+    private void warm(PolyglotRepoService.QuickCheckRequest req, TestLogin account) throws LoginLostException {
+        try (HttpClient http = com.proofix.agent.polyglot.PageLook.client()) {
+            String path = PolyglotRepoService.sanitizePathParams(req.path());
+            if (account != null && TestLogin.LOST.equals(account.open(path))) throw new LoginLostException();
+            for (int i = 0; i < 2; i++) com.proofix.agent.polyglot.PageLook.at(http, req.baseUrl(), path, account);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     /** How the person started the app, to start it the same way after a proof. */
@@ -389,15 +577,16 @@ public final class UiWorkbench implements AutoCloseable {
     }
 
     public Map<String, Object> stopApp() {
+        if (!proving) stopAsked = true;
         return proving ? Map.of("ok", false, "stopped", false, "why", PROVING) : stopNow();
     }
 
     private Map<String, Object> stopNow() {
         if (login != null && repoService.activeApp().map(a -> !a.managed()).orElse(false)) { // the person's own program goes on
-            forgetLogin();
+            forget();
             return Map.of("ok", true, "stopped", false, "forgot", true);
         }
-        forgetLogin();
+        forget();
         boolean stopped = repoService.stopApp();
         if (!tried.isEmpty()) repoService.awaitLogEnd();
         if (events != null) {
@@ -893,6 +1082,7 @@ public final class UiWorkbench implements AutoCloseable {
         if (!checkRunning.compareAndSet(false, true)) return Map.of("accepted", false, "why", "A check is already running.");
         TestLogin known = login;
         TestLogin account = known != null && !known.ended() && sameAddress(app.baseUrl(), known.baseUrl()) ? known : null;
+        stopAsked = false;
         boolean namesOnly = body.path("namesOnly").asBoolean(false);
         runner.submit(() -> askQuestions(a, app, account, namesOnly));
         return Map.of("accepted", true, "baseUrl", app.baseUrl());
@@ -904,8 +1094,8 @@ public final class UiWorkbench implements AutoCloseable {
         try {
             String at = java.net.URI.create(app.baseUrl()).getAuthority();
             Power.Source before = Power.now();
-            done = new QuestionRun(repoService, inside, account == null ? app.baseUrl() : account.baseUrl(), account, approver, questionAi.get(), java.time.Clock.systemDefaultZone(),
-                    () -> repoService.activeApp().isEmpty() || account != null && account.ended(),
+            done = new QuestionRun(repoService, appFor(app.baseUrl(), account), account == null ? app.baseUrl() : account.baseUrl(), account, approver, questionAi.get(), java.time.Clock.systemDefaultZone(),
+                    () -> stopAsked || repoService.activeApp().isEmpty(),
                     text -> !withoutSecrets(text).equals(text) || text.contains(at) || text.contains("127.0.0.1") || text.contains("localhost"),
                     (type, fields) -> {
                         if (events != null) events.emit(type, fields);
@@ -983,8 +1173,8 @@ public final class UiWorkbench implements AutoCloseable {
         }
     }
 
-    /** After a proof: the person's own app was started again, so its login is gone. The proof's card announced this login. */
-    private void logInAgain(TestLogin account) {
+    /** The person's own app was started again, so its login is gone. A question announced this login. Null when it worked, else why not. */
+    private String logInAgain(TestLogin account) {
         String why = null;
         if (!account.ended()) {
             login = account;
@@ -1001,10 +1191,12 @@ public final class UiWorkbench implements AutoCloseable {
         }
         boolean in = why == null && !account.ended();
         if (!in) dropLogin();
-        if (events == null) return;
+        if (!in && why == null) why = STOPPED_LOGIN;
+        if (events == null) return why;
         events.emit("login_state", Map.of("loggedIn", in));
         events.emit("notice", Map.of("text", in ? "Logged in to your own app again with the test account."
                 : "The test account is no longer logged in. Press Check All Endpoints to log in again."));
+        return why;
     }
 
     private static final String STOPPED_LOGIN = "The app was stopped during the login. Nothing was tested.";
@@ -1055,6 +1247,11 @@ public final class UiWorkbench implements AutoCloseable {
 
     /** On Stop, End session, another app or another repo. */
     void forgetLogin() {
+        stopAsked = true;
+        forget();
+    }
+
+    private void forget() {
         dropLogin();
         tried.forEach(TestLogin::end);
         if (!tried.isEmpty() && !repoService.cleanLog(this::withoutSecrets, this::forgetTried)) forgetTried();
@@ -1388,6 +1585,7 @@ public final class UiWorkbench implements AutoCloseable {
             checkRunning.set(false);
             return;
         }
+        stopAsked = false;
         boolean reading = opened() && "GET".equals(asked.method());
         TestLogin known = login;
         TestLogin account = reading && known != null && !known.ended() && sameAddress(asked.baseUrl(), known.baseUrl()) ? known : null;
@@ -1422,11 +1620,17 @@ public final class UiWorkbench implements AutoCloseable {
             checkRunning.set(false);
             return;
         }
+        AppAgain app = reading ? appFor(req.baseUrl(), account) : AppAgain.asItRuns(opened() ? inside : null, account);
+        boolean twice = app.starts() > 0;
+        if (twice && account != null && (approver == null || !approver.approve(new LoginAgain(pageLabel, app.starts())))) {
+            noResult("You said no, so nothing was measured.", pageLabel, fromChat, false);
+            return;
+        }
         telemetry.resetLoadTest(pageLabel);
         String sessionId = "qc-" + System.currentTimeMillis();
         if (wanted > 0 && events != null && "GET".equals(req.method())) {
             try {
-                sustain(req, pageLabel, targetMs, wanted, sessionId);
+                sustain(app, req, pageLabel, targetMs, wanted, sessionId);
             } finally {
                 telemetry.markLoadFinished();
                 checkRunning.set(false);
@@ -1442,9 +1646,8 @@ public final class UiWorkbench implements AutoCloseable {
         }
         try {
             InsideLook look = opened() ? inside : null;
-            PolyglotRepoService.LevelRun levelRun = look == null ? new LoadGenerator()::run : look.open(req.method(), req.path(), req.baseUrl(), account);
             Power.Source before = Power.now();
-            PolyglotRepoService.QuickCheckResult measured = repoService.runQuickCheck(req, prog -> {
+            java.util.function.Consumer<PolyglotRepoService.QuickCheckProgress> live = prog -> {
                 double errPct = prog.requests() > 0 ? (prog.errors() * 100.0) / prog.requests() : 0.0;
                 telemetry.updateLiveLoad(pageLabel, prog.users(), prog.rps(), prog.avgMs(), prog.p50Ms(), prog.p95Ms(), prog.p99Ms(),
                         errPct, prog.requests(), prog.errors(), prog.phase());
@@ -1464,13 +1667,22 @@ public final class UiWorkbench implements AutoCloseable {
                     pe.put("p99Ms", prog.p99Ms());
                     events.emit("progress", pe);
                 }
-            }, levelRun);
-            if (account != null && account.ended()) throw new LoginLostException();
+            };
+            Checked checked = null;
+            PolyglotRepoService.QuickCheckResult measured;
+            if (twice) {
+                checked = checkTwice(app, req, targetMs, live, text -> say(text, fromChat));
+                measured = checked.result();
+            } else {
+                measured = repoService.runQuickCheck(req, live, look == null ? new LoadGenerator()::run : look.open(req.method(), req.path(), req.baseUrl(), account));
+                if (account != null && account.ended()) throw new LoginLostException();
+            }
             String power = measured.levels().isEmpty() ? null : Power.note(before, Power.now());
             String dev = measured.breakingPointUsers() == null && measured.peakP95Ms() <= targetMs || wanted > 0 ? null : com.proofix.agent.polyglot.DevMode.note(startedWith());
             if (dev != null) power = power == null ? dev : dev + "\n" + power;
-            InsideLook.Seen seen = look == null || measured.levels().isEmpty() ? InsideLook.NOTHING : look.seen();
-            PolyglotRepoService.QuickCheckResult result = WaitingLine.judge(measured, targetMs, look != null && look.dbCalls() != null, seen.problem())
+            if (!reading && traces()) power = (power == null ? "" : power + "\n") + TIMES_WITH_TRACING;
+            InsideLook.Seen seen = twice ? checked.seen() : look == null || measured.levels().isEmpty() ? InsideLook.NOTHING : look.seen();
+            PolyglotRepoService.QuickCheckResult result = twice ? measured : WaitingLine.judge(measured, targetMs, look != null && look.dbCalls() != null, seen.problem())
                     .labelled(targetMs, seen.problem());
 
             latestCheck = result;
@@ -1531,6 +1743,8 @@ public final class UiWorkbench implements AutoCloseable {
                     events.emit("notice", Map.of("text", com.proofix.agent.app.FullSpeed.line()));
                 }
             }
+        } catch (AppAgain.NotStarted e) {
+            noResult(e.getMessage(), pageLabel, fromChat, false);
         } catch (LoginLostException e) {
             withoutVerdict(account, pageLabel, fromChat);
         } catch (AngioException | RuntimeException e) {
@@ -1559,27 +1773,68 @@ public final class UiWorkbench implements AutoCloseable {
 
     /** The login ended during a test: nothing that was measured is shown or kept. */
     private void withoutVerdict(TestLogin account, String pageLabel, boolean fromChat) {
-        boolean stopped = account.ended();
+        boolean stopped = stopAsked;
         if (!stopped) dropLogin();
+        noResult(stopped ? STOPPED_TEST : LOST_TEST, pageLabel, fromChat, !stopped);
+    }
+
+    private void noResult(String text, String pageLabel, boolean fromChat, boolean lost) {
         latestCheck = null;
         telemetry.resetLoadTest(pageLabel);
         telemetry.markLoadFinished();
         if (events != null) {
-            String text = stopped ? STOPPED_TEST : LOST_TEST;
-            events.emit("quick_check_done", Map.of("page", pageLabel, "error", text, "lost", !stopped));
+            events.emit("quick_check_done", Map.of("page", pageLabel, "error", text, "lost", lost));
             events.emit(fromChat ? "agent" : "notice", Map.of("text", pageLabel + ": " + text));
             if (fromChat) events.emit("busy", Map.of("busy", false, "text", ""));
         }
         checkRunning.set(false);
     }
 
-    private void sustain(PolyglotRepoService.QuickCheckRequest req, String pageLabel, int targetMs, long wanted, String sessionId) {
+    private static final String TIMES_WITH_TRACING = "These times were measured with tracing, so they are longer than without it. DevBuddy sends requests that may write only once, so there is no second start for the times.";
+
+    /** Whether the running app is a Flask or Django app with DevBuddy's tracing. */
+    private boolean traces() {
+        InsideLook i = inside;
+        return opened() && i != null && i.off() == null && List.of("flask", "django").contains(currentAnalysis.primaryFramework());
+    }
+
+    private void say(String text, boolean fromChat) {
+        if (events == null) return;
+        if (fromChat) events.emit("busy", Map.of("busy", true, "text", text));
+        else events.emit("notice", Map.of("text", text));
+    }
+
+    private InsideLook.Seen lookWithTracing(AppAgain.Running now, PolyglotRepoService.QuickCheckRequest req) throws AngioException {
+        InsideLook.Seen seen = SustainCheck.look(repoService, now.inside(), req.baseUrl(), req.path(), now.login());
+        if (stopAsked) throw new AppAgain.NotStarted(STOPPED_TEST, true);
+        return InsideLook.measuredWithTracing(seen);
+    }
+
+    private void sustain(AppAgain app, PolyglotRepoService.QuickCheckRequest req, String pageLabel, int targetMs, long wanted, String sessionId) {
         events.emit("notice", Map.of("text", "Testing whether " + pageLabel + " sustains " + Sustain.number(wanted) + " users: " + Sustain.number(Sustain.rateFor(wanted))
                 + " requests per second. DevBuddy warms the app up first; this takes one to three minutes."));
         int first = (int) Math.min(Integer.MAX_VALUE, wanted);
         events.emit("progress", Map.of("tag", "stepup", "state", "warmup", "page", pageLabel, "users", first));
         try {
-            SustainCheck.Outcome o = SustainCheck.run(repoService, inside, req.baseUrl(), req.path(), wanted, targetMs, com.proofix.agent.polyglot.DevMode.instead(startedWith()), req.login(), (rate, seconds, answered, errors, p95) -> {
+            AppAgain.Running now = app.first();
+            SustainCheck.Look look;
+            if (app.starts() == 0) {
+                look = inside == null ? null : () -> SustainCheck.look(repoService, inside, req.baseUrl(), req.path(), req.login());
+            } else if (now.traced()) {
+                say("Looking inside the requests, with tracing...", true);
+                if (app.starts() == 2) warm(req, now.login());
+                InsideLook.Seen early = lookWithTracing(now, req);
+                now = app.other();
+                warm(req, now.login());
+                look = () -> early;
+            } else {
+                look = () -> {
+                    AppAgain.Running traced = app.other();
+                    warm(req, traced.login());
+                    return lookWithTracing(traced, req);
+                };
+            }
+            SustainCheck.Outcome o = SustainCheck.run(look, req.baseUrl(), req.path(), wanted, targetMs, com.proofix.agent.polyglot.DevMode.instead(startedWith()), now.login(), (rate, seconds, answered, errors, p95) -> {
                 int users = (int) Sustain.usersFor(rate);
                 double per = seconds > 0 ? (double) answered / seconds : 0;
                 telemetry.updateLiveLoad(pageLabel, users, per, p95, p95, p95, p95, answered > 0 ? errors * 100.0 / answered : 0, answered, errors, "running");
@@ -1598,6 +1853,8 @@ public final class UiWorkbench implements AutoCloseable {
             events.emit("verdict", Map.of("page", pageLabel, "missed", r.answer() != Sustain.Answer.CAN, "line", r.headline()));
             events.emit("quick_check_done", Map.of("page", pageLabel, "sustain", true, "verdict", r.headline(), "peakRps", most, "summary", o.text(), "inside", o.seen().text(),
                     "findings", com.proofix.agent.findings.Finding.json(o.seen().findings())));
+        } catch (AppAgain.NotStarted e) {
+            noResult(e.getMessage(), pageLabel, true, false);
         } catch (LoginLostException e) {
             withoutVerdict(req.login(), pageLabel, true);
         } catch (AngioException | RuntimeException e) {
@@ -1877,6 +2134,7 @@ public final class UiWorkbench implements AutoCloseable {
 
     @Override
     public void close() {
+        stopAsked = true;
         runner.shutdownNow();
         try {
             repoService.close();

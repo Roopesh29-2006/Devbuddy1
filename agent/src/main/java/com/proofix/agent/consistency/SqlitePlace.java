@@ -1,0 +1,106 @@
+package com.proofix.agent.consistency;
+
+import com.proofix.agent.consistency.Checker.Reading;
+import com.proofix.agent.consistency.DatabaseReset.ResetFailed;
+
+import java.nio.file.Path;
+import java.sql.Connection;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Statement;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
+import java.util.function.LongSupplier;
+
+/** A running app and its SQLite databases, as the {@link PairRunner} uses them. How the app was started is not its business. */
+final class SqlitePlace implements PairRunner.Place {
+
+    /** Something that is asked of whoever started the app. */
+    interface Ask<T> {
+        T get() throws ResetFailed;
+    }
+
+    private final String baseUrl;
+    private final Ask<List<Path>> databases;
+    private final Ask<DatabaseReset> save;
+    private final LongSupplier locked;
+    private final Ask<Void> check;
+
+    SqlitePlace(String baseUrl, Ask<List<Path>> databases, Ask<DatabaseReset> save, LongSupplier locked, Ask<Void> check) {
+        this.baseUrl = baseUrl;
+        this.databases = databases;
+        this.save = save;
+        this.locked = locked;
+        this.check = check;
+    }
+
+    @Override
+    public String baseUrl() {
+        return baseUrl;
+    }
+
+    @Override
+    public void fits(Rules rules) throws ResetFailed, Rules.Unusable {
+        rules.fits(databases.get());
+    }
+
+    @Override
+    public Map<String, Reading> look(Rules rules) throws ResetFailed, Rules.Unusable {
+        return rules.look(databases.get());
+    }
+
+    @Override
+    public PairRunner.Saved save() throws ResetFailed {
+        DatabaseReset saved = save.get();
+        return new PairRunner.Saved() {
+            @Override
+            public void reset() throws ResetFailed {
+                saved.reset();
+            }
+
+            @Override
+            public void close() {
+                saved.close();
+            }
+        };
+    }
+
+    @Override
+    public Map<String, String> tables() throws ResetFailed {
+        Map<String, String> out = new TreeMap<>();
+        for (Path db : databases.get()) {
+            try (Connection c = DatabaseReset.reader(db); Statement s = c.createStatement()) {
+                List<String> names = new ArrayList<>();
+                try (ResultSet r = s.executeQuery("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite!_%' ESCAPE '!' AND sql NOT LIKE 'CREATE VIRTUAL%'")) {
+                    while (r.next()) names.add(r.getString(1));
+                }
+                for (String t : names) {
+                    StringBuilder rows = new StringBuilder();
+                    try (ResultSet r = s.executeQuery("SELECT * FROM \"" + t.replace("\"", "\"\"") + "\"")) {
+                        int columns = r.getMetaData().getColumnCount();
+                        while (r.next()) for (int i = 1; i <= columns; i++) {
+                            byte[] b = r.getBytes(i);
+                            rows.append(b == null ? "-" : b.length + ":" + java.util.HexFormat.of().formatHex(b)).append(',');
+                        }
+                    }
+                    out.merge(t, PostgresReset.sha(rows.toString()), String::concat);
+                }
+            } catch (SQLException e) {
+                throw new ResetFailed("the copy's database could not be read (" + e.getClass().getSimpleName() + ")");
+            }
+        }
+        return out;
+    }
+
+    @Override
+    public long lockedLines() {
+        return locked.getAsLong();
+    }
+
+    @Override
+    public void check() throws ResetFailed {
+        check.get();
+    }
+}

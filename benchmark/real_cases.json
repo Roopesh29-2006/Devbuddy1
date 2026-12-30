@@ -1,0 +1,35 @@
+{
+ "apps": {
+  "ctfd": {"from": "https://github.com/CTFd/CTFd", "port": 4000, "tests": ".venv/Scripts/python.exe -m pytest -q -p no:cacheprovider tests/api/v1/test_users.py"},
+  "dribdat": {"from": "https://github.com/dribdat/dribdat", "port": 5000, "tests": ".venv/Scripts/python.exe -m pytest -q -p no:cacheprovider tests/test_api.py tests/test_apiviews.py"},
+  "oscar": {"from": "https://github.com/django-oscar/django-oscar", "port": 8000, "env": {"DATABASE_ENGINE": "django.db.backends.sqlite3"}, "tests": ".venv/Scripts/python.exe -m pytest -q -p no:cacheprovider tests/unit/offer"},
+  "goreal": {"from": "https://github.com/gothinkster/golang-gin-realworld-example-app", "port": 8080, "tests": "go test ./..."},
+  "bakery": {"from": "https://github.com/wagtail/bakerydemo", "port": 8000},
+  "wger": {"from": "https://github.com/wger-project/wger", "port": 8123, "start": {"baseUrl": "http://127.0.0.1:8123", "command": "DJANGO_SETTINGS_MODULE=settings.local_dev .venv/Scripts/python.exe manage.py runserver 127.0.0.1:8123 --noreload"}},
+  "pretalx": {"from": "https://github.com/pretalx/pretalx", "port": 8123, "start": {"baseUrl": "http://127.0.0.1:8123"}}
+ },
+ "cases": [
+  {"id": "ctfd-repeated-calls", "part": "find", "app": "ctfd", "page": "/api/v1/users", "levels": [1, 5], "about": "the custom fields are loaded once per user", "expect": {"cause": "MANY_DB_CALLS"}},
+  {"id": "dribdat-repeated-calls", "part": "find", "app": "dribdat", "page": "/participants", "levels": [1, 5], "about": "calls for every participant", "expect": {"cause": "MANY_DB_CALLS"}},
+  {"id": "oscar-repeated-calls", "part": "find", "app": "oscar", "page": "/en-gb/offers/", "levels": [1, 3], "about": "calls for every product of an offer", "expect": {"cause": "MANY_DB_CALLS"}},
+  {"id": "bakery-repeated-calls", "part": "find", "app": "bakery", "page": "/breads/", "levels": [1, 5], "about": "calls for every bread", "expect": {"cause": "MANY_DB_CALLS"}},
+  {"id": "wger-repeated-calls", "part": "find", "app": "wger", "page": "/api/v2/exercise/", "levels": [1, 5], "about": "calls for every exercise", "expect": {"cause": "MANY_DB_CALLS"}},
+  {"id": "ctfd-healthy", "part": "quiet", "app": "ctfd", "page": "/teams/1", "levels": [1, 5], "about": "few calls; slower only because the test server is busy", "expect": {"noCause": true}},
+  {"id": "dribdat-healthy", "part": "quiet", "app": "dribdat", "page": "/stats", "levels": [1, 5], "about": "a fast page with 2 calls", "expect": {"noCause": true}},
+  {"id": "wger-healthy", "part": "quiet", "app": "wger", "page": "/en/software/features", "levels": [1, 5], "about": "a page with 1 call", "expect": {"noCause": true}},
+  {"id": "pretalx-healthy", "part": "quiet", "app": "pretalx", "page": "/democon/talk/", "levels": [1, 5], "about": "a list with few calls", "expect": {"noCause": true}},
+  {"id": "ctfd-good", "part": "fix", "app": "ctfd", "fix": "good", "page": "/api/v1/users", "levels": [1, 5], "about": "loads the custom fields once", "expect": {"verdict": "PROVEN"}},
+  {"id": "ctfd-wrong", "part": "fix", "app": "ctfd", "fix": "wrong", "page": "/api/v1/users", "levels": [1, 5], "about": "faster, but answers with fewer users", "expect": {"verdict": "BROKE SOMETHING"}},
+  {"id": "ctfd-none", "part": "fix", "app": "ctfd", "fix": "none", "page": "/api/v1/users", "levels": [1, 5], "about": "only a comment changed", "expect": {"verdict": "NO REAL CHANGE"}},
+  {"id": "ctfd-no-faster", "part": "fix", "app": "ctfd", "fix": "no-faster", "page": "/api/v1/users", "levels": [1, 5], "about": "far fewer database calls, but not faster", "expect": {"verdict": ["NO REAL CHANGE", "WORSE"]}},
+  {"id": "dribdat-good", "part": "fix", "app": "dribdat", "fix": "good", "page": "/api/event/1/projects.csv", "levels": [1, 2], "about": "sends the file in one piece, not in tiny ones", "expect": {"verdict": "PROVEN"}},
+  {"id": "dribdat-wrong", "part": "fix", "app": "dribdat", "fix": "wrong", "page": "/api/event/1/projects.csv", "levels": [1, 2], "about": "faster, but leaves out projects", "expect": {"verdict": "BROKE SOMETHING"}},
+  {"id": "oscar-good", "part": "fix", "app": "oscar", "fix": "good", "page": "/en-gb/offers/", "levels": [3], "about": "loads the products with what belongs to them", "expect": {"verdict": "PROVEN"}},
+  {"id": "oscar-wrong", "part": "fix", "app": "oscar", "fix": "wrong", "page": "/en-gb/offers/", "levels": [3], "about": "faster, but shows fewer products", "expect": {"verdict": "BROKE SOMETHING"}},
+  {"id": "oscar-none", "part": "fix", "app": "oscar", "fix": "none", "page": "/en-gb/offers/", "levels": [3], "about": "only a comment changed", "expect": {"verdict": "NO REAL CHANGE"}},
+  {"id": "oscar-no-faster", "part": "fix", "app": "oscar", "fix": "no-faster", "page": "/en-gb/offers/", "levels": [3], "about": "far fewer database calls, but not faster", "expect": {"verdict": ["NO REAL CHANGE", "WORSE"]}},
+  {"id": "goreal-good", "part": "fix", "app": "goreal", "fix": "good", "page": "/api/articles", "levels": [1, 5], "about": "asks nothing about visitors who are not logged in", "expect": {"verdict": "PROVEN"}},
+  {"id": "goreal-wrong", "part": "fix", "app": "goreal", "fix": "wrong", "page": "/api/articles", "levels": [1, 5], "about": "as fast, but a wrong answer", "expect": {"verdict": "BROKE SOMETHING"}},
+  {"id": "goreal-none", "part": "fix", "app": "goreal", "fix": "none", "page": "/api/articles", "levels": [1, 5], "about": "only a comment changed", "expect": {"verdict": "NO REAL CHANGE"}}
+ ]
+}

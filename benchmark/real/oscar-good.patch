@@ -1,0 +1,13 @@
+diff --git a/src/oscar/apps/offer/abstract_models.py b/src/oscar/apps/offer/abstract_models.py
+index 4e3682a..f79853c 100644
+--- a/src/oscar/apps/offer/abstract_models.py
++++ b/src/oscar/apps/offer/abstract_models.py
+@@ -521,7 +521,7 @@ class AbstractConditionalOffer(models.Model):
+             return Product.objects.none()
+ 
+         queryset = self.condition.range.all_products()
+-        return queryset.filter(is_discountable=True).browsable()
++        return queryset.filter(is_discountable=True).browsable().base_queryset()
+ 
+     @cached_property
+     def combined_offers(self):

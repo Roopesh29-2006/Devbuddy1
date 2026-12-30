@@ -40,7 +40,7 @@ def make_shop(shop):
     if not repo.exists():
         subprocess.run([*PS, str(ROOT / "tools/shops/make-practice.ps1"), "-Shop", shop, "-Out", str(repo)], check=True)
     have = git(repo, "branch", "--format=%(refname:short)").split()
-    for name in ("none", "breaks-test", "calculation"):
+    for name in ("none", "breaks-test", "no-faster", "calculation"):
         patch = HERE / "patches" / f"{shop}-{name}.patch"
         branch = ("case/" if name == "calculation" else "fix/") + name
         if patch.exists() and branch not in have:
@@ -157,7 +157,7 @@ class DevBuddy:
     def answer(self, case):
         common = {"method": "GET", "path": case["page"], "levels": case["levels"]}
         if "fix" not in case:
-            return self.ask("/repo/check", {**common, "secondsPerLevel": SECONDS, "targetP95Ms": 2000}, "quick_check_done", 120)
+            return self.ask("/repo/check", {**common, "secondsPerLevel": SECONDS, "targetP95Ms": 2000}, "quick_check_done", 240)
         a = self.state()["analysis"]
         return self.ask("/prove", {**common, "ref": case["fix"], "addresses": case["addresses"], "secondsPerLevel": FIX_SECONDS, "targetP95Ms": 1000,
                                    "command": a["startCommandDisplay"], "testCommand": a["stacks"][0]["testCommand"],

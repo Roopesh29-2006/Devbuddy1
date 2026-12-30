@@ -9,3 +9,4 @@ packaging/devbuddy.cmd text eol=crlf
 demo/*-shop/** text eol=lf
 tools/shops/fixes/*.patch text eol=lf
 benchmark/patches/*.patch text eol=lf
+benchmark/real/*.patch -text

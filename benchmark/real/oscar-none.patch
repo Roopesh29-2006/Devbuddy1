@@ -1,0 +1,9 @@
+diff --git a/src/oscar/apps/offer/abstract_models.py b/src/oscar/apps/offer/abstract_models.py
+index 4e3682a..a003a00 100644
+--- a/src/oscar/apps/offer/abstract_models.py
++++ b/src/oscar/apps/offer/abstract_models.py
+@@ -1360,3 +1360,4 @@ class AbstractRangeProductFileUpload(models.Model):
+         for line in reader:
+             if line:
+                 yield from line
++# a comment, nothing else

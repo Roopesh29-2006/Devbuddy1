@@ -50,6 +50,20 @@ class ScoreTest(unittest.TestCase):
         self.assertEqual(score.WRONG, fix("go-good", "IMPROVED"))
         self.assertEqual(score.SETUP, score.judge(CASES["go-good"], {"setup": "the shop didn't start"})[0])
 
+    def test_fewer_calls_alone_are_no_improvement(self):
+        for case in ("flask-no-faster", "django-no-faster"):
+            self.assertEqual(score.RIGHT, fix(case, "NO REAL CHANGE"))
+            self.assertEqual(score.RIGHT, fix(case, "WORSE"))
+            for bad in ("PROVEN", "IMPROVED", "BROKE SOMETHING"):
+                self.assertEqual(score.WRONG, fix(case, bad))
+        rows = [{"id": c, "part": "fix", "about": "", "expect": CASES[c]["expect"], "outcome": score.WRONG, "said": s}
+                for c, s in (("flask-no-faster", "IMPROVED"), ("django-no-faster", "PROVEN"), ("go-none", "NO REAL CHANGE"), ("go-wrong", "PROVEN"))]
+        t = score.totals(rows)
+        self.assertEqual((2, 3), (t["notFasterPraised"], t["notFaster"]))
+        self.assertEqual((2, 4), (t["badFixProven"], t["badFixes"]))
+        self.assertIn("called PROVEN or IMPROVED: 2 of 3", score.report(rows, {}))
+        self.assertIn("NO REAL CHANGE or WORSE", score.report(rows, {}))
+
     def test_totals(self):
         def row(case, answer):
             c = CASES[case]
@@ -64,7 +78,7 @@ class ScoreTest(unittest.TestCase):
         self.assertIn("Bad fixes called PROVEN: 1 of 2", score.report(rows, {}))
 
     def test_the_cases(self):
-        self.assertEqual(20, len(CASES))
+        self.assertEqual(22, len(CASES))
 
 
 if __name__ == "__main__":

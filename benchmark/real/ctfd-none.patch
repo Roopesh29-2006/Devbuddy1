@@ -1,0 +1,9 @@
+diff --git a/CTFd/schemas/users.py b/CTFd/schemas/users.py
+index 1965c9e..5d76191 100644
+--- a/CTFd/schemas/users.py
++++ b/CTFd/schemas/users.py
+@@ -422,3 +422,4 @@ class UserSchema(ma.ModelSchema):
+         self.view = view
+ 
+         super(UserSchema, self).__init__(*args, **kwargs)
++# a comment, nothing else
