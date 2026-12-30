@@ -16,7 +16,7 @@ public final class Commands {
                    devbuddy verify-host <https-url>
                    devbuddy test --config devbuddy.yml [--i-own-this-host]
                    devbuddy sustain --page "GET /path" --users <n> [--config devbuddy.yml]
-                   devbuddy consistency check --actions <file> --rules <file> [--repo <path>] [--start "<command>"] [--quick]
+                   devbuddy consistency check --actions <file> --rules <file> [--repo <path>] [--start "<command>"] [--postgres <file>] [--quick]
                    devbuddy chat ...   (see chat --help)""";
 
     static TestCommand.Env defaultEnv(Path cwd) throws com.proofix.runner.angio.AngioException {

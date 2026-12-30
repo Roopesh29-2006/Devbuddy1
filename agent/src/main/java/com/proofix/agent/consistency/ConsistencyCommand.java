@@ -26,12 +26,12 @@ import java.util.Map;
 
 /**
  * {@code devbuddy consistency check}: finds data that is wrong only when two people act at the same moment, on a safe copy of
- * a Flask or Django app with SQLite. Asks before the copy and again, with the measured time, before the check. Uses no AI.
+ * a Flask or Django app, with its SQLite database or, with {@code --postgres}, a private PostgreSQL server. Asks before the copy and again, with the measured time, before the check. Uses no AI.
  */
 public final class ConsistencyCommand {
     private ConsistencyCommand() {}
 
-    public static final String USAGE = "usage: devbuddy consistency check --actions <file> --rules <file> [--repo <path>] [--start \"<command>\"] [--quick]";
+    public static final String USAGE = "usage: devbuddy consistency check --actions <file> --rules <file> [--repo <path>] [--start \"<command>\"] [--postgres <file>] [--quick]";
     static final int CLEAN = 0;
     static final int STOPPED = 1;
     static final int WRONG_USE = 2;
@@ -52,13 +52,13 @@ public final class ConsistencyCommand {
         if (args.length < 2 || !args[1].equals("check")) return usage(err, "only \"check\" is known");
         for (int i = 2; i < args.length; i++) {
             if (args[i].equals("--quick")) quick = true;
-            else if (List.of("--actions", "--rules", "--repo", "--start").contains(args[i]) && i + 1 < args.length) given.put(args[i], args[++i]);
+            else if (List.of("--actions", "--rules", "--repo", "--start", "--postgres").contains(args[i]) && i + 1 < args.length) given.put(args[i], args[++i]);
             else return usage(err, "unexpected or incomplete argument " + args[i]);
         }
         if (!given.containsKey("--actions") || !given.containsKey("--rules")) return usage(err, "--actions and --rules are needed");
         try (PolyglotRepoService service = new PolyglotRepoService()) {
             BufferedReader answers = new BufferedReader(new InputStreamReader(in, Charset.defaultCharset()));
-            return check(service, cwd.resolve(given.getOrDefault("--repo", ".")).normalize(), given.getOrDefault("--start", ""), Actions.read(cwd.resolve(given.get("--actions"))),
+            return check(service, cwd.resolve(given.getOrDefault("--repo", ".")).normalize(), given.getOrDefault("--start", ""), given.containsKey("--postgres") ? PostgresSetup.read(cwd.resolve(given.get("--postgres"))) : null, Actions.read(cwd.resolve(given.get("--actions"))),
                     Rules.read(cwd.resolve(given.get("--rules"))), quick ? PairRunner.QUICK_RUNS : PairRunner.RUNS, answers, out);
         } catch (Rules.Unusable | IsolatedCopy.Refused | ResetFailed | AngioException | IOException e) {
             err.println("consistency: " + (e instanceof IOException ? "the app's folder could not be read" : e.getMessage()));
@@ -75,14 +75,14 @@ public final class ConsistencyCommand {
         return WRONG_USE;
     }
 
-    static int check(PolyglotRepoService service, Path repo, String start, Actions actions, Rules rules, int runs, BufferedReader in, PrintStream out)
+    static int check(PolyglotRepoService service, Path repo, String start, PostgresSetup postgres, Actions actions, Rules rules, int runs, BufferedReader in, PrintStream out)
             throws Rules.Unusable, IsolatedCopy.Refused, ResetFailed, AngioException, IOException, InterruptedException {
         Approver approver = new ConsoleApprover(in, out);
         List<Pair> pairs = actions.pairs();
         out.println(pairs.size() + (pairs.size() == 1 ? " pair" : " pairs") + " of actions, " + runs + " overlapped runs each. DevBuddy first does every pair once in a copy of your app, "
                 + "to measure how long the check takes, and then asks again.");
         List<String[]> people = actions.login() == null ? List.of() : List.of(account(1, in, out), account(2, in, out));
-        try (IsolatedCopy copy = IsolatedCopy.open(service, PolyglotAnalyzer.analyze(repo), new IsolatedCopy.Request(start, ""), approver, out::println, System.getenv())) {
+        try (IsolatedCopy copy = IsolatedCopy.open(service, PolyglotAnalyzer.analyze(repo), new IsolatedCopy.Request(start, "", postgres), approver, out::println, System.getenv())) {
             List<Map<String, String>> cookies = new ArrayList<>(List.of(Map.of(), Map.of()));
             for (int i = 0; i < people.size(); i++) { // one login for each start; both are in the saved state
                 if (i > 0) copy.restart();
@@ -95,7 +95,7 @@ public final class ConsistencyCommand {
                 Person.Said s = first.send(first.prepare(new Actions.Action("members", "GET", actions.login().members(), null, null, null, List.of(), true)));
                 if (s.status() < 200 || s.status() > 299) throw new Rules.Unusable("the first login didn't survive a new start of the app, so two accounts can't be used here");
             }
-            try (PairRunner runner = new PairRunner(place(copy), actions, rules, cookies.get(0), cookies.get(1), System.nanoTime())) {
+            try (PairRunner runner = new PairRunner(postgres == null ? place(copy) : new PostgresPlace(copy), actions, rules, cookies.get(0), cookies.get(1), System.nanoTime())) {
                 double ms = 0;
                 for (Pair p : pairs) ms += Math.max(0, runner.estimateMs(p, runs));
                 if (!approver.approve(new Proposal(pairs.size(), runs, Duration.ofMillis(Math.max(1000, (long) ms))))) {
@@ -109,7 +109,7 @@ public final class ConsistencyCommand {
                     out.println("  " + all.size() + " of " + pairs.size() + " done: " + p.name());
                 }
                 out.println();
-                out.print(text(all, rules.names()));
+                out.print(text(all, rules.names(), postgres != null));
                 return all.stream().allMatch(Result::clean) ? CLEAN : NOT_CLEAN;
             }
         }
@@ -142,7 +142,16 @@ public final class ConsistencyCommand {
             }
 
             @Override
-            public List<Path> databases() throws ResetFailed {
+            public void fits(Rules rules) throws ResetFailed, Rules.Unusable {
+                rules.fits(databases());
+            }
+
+            @Override
+            public Map<String, Checker.Reading> look(Rules rules) throws ResetFailed, Rules.Unusable {
+                return rules.look(databases());
+            }
+
+            private List<Path> databases() throws ResetFailed {
                 try {
                     return copy.databases();
                 } catch (IOException e) {
@@ -151,9 +160,20 @@ public final class ConsistencyCommand {
             }
 
             @Override
-            public DatabaseReset save() throws ResetFailed {
+            public PairRunner.Saved save() throws ResetFailed {
                 try {
-                    return copy.save();
+                    DatabaseReset saved = copy.save();
+                    return new PairRunner.Saved() {
+                        @Override
+                        public void reset() throws ResetFailed {
+                            saved.reset();
+                        }
+
+                        @Override
+                        public void close() {
+                            saved.close();
+                        }
+                    };
                 } catch (IsolatedCopy.Refused e) {
                     throw new ResetFailed(e.getMessage());
                 }
@@ -176,6 +196,10 @@ public final class ConsistencyCommand {
 
     /** The result in plain words: broken pairs first, the most often broken at the top; clean ones last. */
     static String text(List<Result> all, List<String> rules) {
+        return text(all, rules, false);
+    }
+
+    static String text(List<Result> all, List<String> rules, boolean postgres) {
         StringBuilder s = new StringBuilder();
         for (Result r : all.stream().sorted(java.util.Comparator.comparingInt(ConsistencyCommand::order)
                 .thenComparingInt(r -> -r.count(Bucket.INCONSISTENT) - r.count(Bucket.HALF_DONE))).toList()) {
@@ -198,7 +222,8 @@ public final class ConsistencyCommand {
             for (String rule : r.brokenAnyway()) s.append("    \"").append(rule).append("\" is also broken without any overlap: an ordinary bug\n");
         }
         s.append("Rules checked: ").append(String.join(", ", rules)).append(".\n");
-        s.append("SQLite lets one request write at a time. A refused overlap says nothing about what the app would do on a database server such as PostgreSQL.\n");
+        if (postgres) s.append("Checked on a private PostgreSQL server, with the app's own settings. Clean means that none of these runs went wrong, not that none ever can.\n");
+        else s.append("SQLite lets one request write at a time. A refused overlap says nothing about what the app would do on a database server such as PostgreSQL.\n");
         return s.toString();
     }
 }

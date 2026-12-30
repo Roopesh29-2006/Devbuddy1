@@ -28,7 +28,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * The integrity rules of a rules file, and what each sees in a SQLite database. The file names tables and columns, never
+ * The integrity rules of a rules file, and what each sees in a SQLite or PostgreSQL database. The file names tables and columns, never
  * SQL: a name is used only when the database has it.
  *
  * <pre>
@@ -166,6 +166,28 @@ public final class Rules {
         for (Rule r : all) home(r, databases);
     }
 
+    /** As {@link #fits(List)}, for a PostgreSQL database. */
+    void fits(Connection c) throws Unusable {
+        try {
+            for (Rule r : all) if (!fits(c, r)) throw new Unusable("the rule \"" + r.name() + "\": the database has no table " + r.table());
+        } catch (SQLException e) {
+            throw new Unusable("the copy's database could not be read (" + e.getClass().getSimpleName() + ")");
+        }
+    }
+
+    /** As {@link #look(List)}, for a PostgreSQL database. */
+    Map<String, Reading> look(Connection c) throws Unusable {
+        Map<String, Reading> out = new TreeMap<>();
+        for (Rule r : all) {
+            try {
+                out.put(r.name(), look(c, r));
+            } catch (SQLException e) {
+                throw new Unusable("the rule \"" + r.name() + "\" could not be checked (PostgreSQL error " + e.getSQLState() + ")");
+            }
+        }
+        return out;
+    }
+
     /** What every rule sees now. */
     public Map<String, Reading> look(List<Path> databases) throws Unusable {
         Map<String, Reading> out = new TreeMap<>();
@@ -183,24 +205,33 @@ public final class Rules {
     private static Path home(Rule r, List<Path> databases) throws Unusable {
         for (Path db : databases) {
             try (Connection c = DatabaseReset.reader(db)) {
-                Set<String> has = has(c, r.table());
-                if (has.isEmpty()) continue;
-                List<String> needs = new ArrayList<>(r.key());
-                needs.addAll(r.where().keySet());
-                if (r.value() != null) columns(r.value()).forEach(x -> needs.add(x.substring(1)));
-                missing(r, r.table(), needs, has);
-                if (r.kind() == Kind.SUM) {
-                    List<String> parts = new ArrayList<>(List.of(r.partsKey()));
-                    columns(r.partsValue()).forEach(x -> parts.add(x.substring(1)));
-                    missing(r, r.partsTable(), parts, has(c, r.partsTable()));
-                    if (primary(c, r.table()) == null) throw new Unusable("the rule \"" + r.name() + "\": the table " + r.table() + " has no single primary key");
-                }
-                return db;
+                if (fits(c, r)) return db;
             } catch (SQLException e) {
                 throw new Unusable("the copy's database could not be read (" + e.getClass().getSimpleName() + ")");
             }
         }
         throw new Unusable("the rule \"" + r.name() + "\": the database has no table " + r.table());
+    }
+
+    /** False: the table is not in this database. */
+    private static boolean fits(Connection c, Rule r) throws SQLException, Unusable {
+        Set<String> has = has(c, r.table());
+        if (has.isEmpty()) return false;
+        List<String> needs = new ArrayList<>(r.key());
+        needs.addAll(r.where().keySet());
+        if (r.value() != null) columns(r.value()).forEach(x -> needs.add(x.substring(1)));
+        missing(r, r.table(), needs, has);
+        if (r.kind() == Kind.SUM) {
+            List<String> parts = new ArrayList<>(List.of(r.partsKey()));
+            columns(r.partsValue()).forEach(x -> parts.add(x.substring(1)));
+            missing(r, r.partsTable(), parts, has(c, r.partsTable()));
+            if (primary(c, r.table()) == null) throw new Unusable("the rule \"" + r.name() + "\": the table " + r.table() + " has no single primary key");
+        }
+        return true;
+    }
+
+    private static boolean postgres(Connection c) {
+        return c instanceof org.postgresql.PGConnection;
     }
 
     private static void missing(Rule r, String table, List<String> needs, Set<String> has) throws Unusable {
@@ -209,7 +240,8 @@ public final class Rules {
 
     private static Set<String> has(Connection c, String table) throws SQLException {
         Set<String> out = new java.util.HashSet<>();
-        try (PreparedStatement q = c.prepareStatement("SELECT name FROM pragma_table_info(?)")) {
+        try (PreparedStatement q = c.prepareStatement(postgres(c)
+                ? "SELECT column_name FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = ?" : "SELECT name FROM pragma_table_info(?)")) {
             q.setString(1, table);
             try (ResultSet r = q.executeQuery()) {
                 while (r.next()) out.add(r.getString(1).toLowerCase(Locale.ROOT));
@@ -219,7 +251,9 @@ public final class Rules {
     }
 
     private static String primary(Connection c, String table) throws SQLException {
-        try (PreparedStatement q = c.prepareStatement("SELECT name FROM pragma_table_info(?) WHERE pk > 0")) {
+        try (PreparedStatement q = c.prepareStatement(postgres(c)
+                ? "SELECT a.attname FROM pg_index i JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = ANY (i.indkey) WHERE i.indisprimary AND i.indrelid = to_regclass(quote_ident(?))"
+                : "SELECT name FROM pragma_table_info(?) WHERE pk > 0")) {
             q.setString(1, table);
             try (ResultSet r = q.executeQuery()) {
                 String one = r.next() ? r.getString(1) : null;
@@ -260,7 +294,8 @@ public final class Rules {
         }
         PreparedStatement q = c.prepareStatement(s + more);
         int i = 1;
-        for (Object v : r.where().values()) if (v != null) q.setObject(i++, v instanceof Boolean b ? (Object) (b ? 1 : 0) : v);
+        for (Object v : r.where().values()) if (v != null && postgres(c)) q.setObject(i++, v.toString(), java.sql.Types.OTHER); // it takes the column's type
+        else if (v != null) q.setObject(i++, v instanceof Boolean b ? (Object) (b ? 1 : 0) : v);
         return q;
     }
 

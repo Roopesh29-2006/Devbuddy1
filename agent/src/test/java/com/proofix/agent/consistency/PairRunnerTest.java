@@ -132,7 +132,7 @@ class PairRunnerTest {
     private int check(String actions, int runs, String typed) throws Exception {
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         try (PolyglotRepoService service = new PolyglotRepoService(dir.resolve("data"))) {
-            return ConsistencyCommand.check(service, repo.dir, PYTHON + " -m flask --app app run", Actions.parse(actions), Rules.parse(RULES), runs,
+            return ConsistencyCommand.check(service, repo.dir, PYTHON + " -m flask --app app run", null, Actions.parse(actions), Rules.parse(RULES), runs,
                     new BufferedReader(new StringReader(typed)), new PrintStream(bytes, true, StandardCharsets.UTF_8));
         } finally {
             said = bytes.toString(StandardCharsets.UTF_8);

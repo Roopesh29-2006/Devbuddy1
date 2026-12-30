@@ -14,7 +14,6 @@ import com.proofix.runner.angio.AngioException;
 
 import java.io.IOException;
 import java.net.http.HttpRequest;
-import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.List;
@@ -45,13 +44,29 @@ public final class PairRunner implements AutoCloseable {
     public interface Place {
         String baseUrl();
 
-        /** Refuses when the copy is no longer kept away from real data. */
-        List<Path> databases() throws ResetFailed;
+        /** Refuses rules that don't fit the copy's database. */
+        void fits(Rules rules) throws ResetFailed, Unusable;
 
-        DatabaseReset save() throws ResetFailed;
+        /** What the rules see now. Refuses when the copy is no longer kept away from real data. */
+        Map<String, Reading> look(Rules rules) throws ResetFailed, Unusable;
 
-        /** Counts the lines about a locked database the app has printed so far. */
+        Saved save() throws ResetFailed;
+
+        /** Counts the lines the app has printed so far that say its database refused an overlap. */
         long lockedLines();
+
+        /** What such a refusal is called here: {@link Answer#LOCKED} for SQLite, {@link Answer#CONFLICT} for PostgreSQL. */
+        default Answer refusal() {
+            return Answer.LOCKED;
+        }
+    }
+
+    /** A saved state of the copy's database. */
+    public interface Saved extends AutoCloseable {
+        void reset() throws ResetFailed;
+
+        @Override
+        void close();
     }
 
     /**
@@ -85,7 +100,7 @@ public final class PairRunner implements AutoCloseable {
     private final Random random;
     private final Person one;
     private final Person two;
-    private final DatabaseReset start;
+    private final Saved start;
     private final Map<String, String> startOne;
     private final Map<String, String> startTwo;
     private final ExecutorService both = Executors.newFixedThreadPool(2);
@@ -97,11 +112,12 @@ public final class PairRunner implements AutoCloseable {
         this.actions = actions;
         this.rules = rules;
         this.random = new Random(seed);
-        this.one = new Person(place.baseUrl(), 1);
-        this.two = new Person(place.baseUrl(), 2);
+        String refused = place.refusal() == Answer.CONFLICT ? Person.CONFLICT : Person.LOCKED;
+        this.one = new Person(place.baseUrl(), 1, refused);
+        this.two = new Person(place.baseUrl(), 2, refused);
         this.startOne = Map.copyOf(first);
         this.startTwo = Map.copyOf(second);
-        rules.fits(place.databases());
+        place.fits(rules);
         this.start = place.save();
     }
 
@@ -134,7 +150,7 @@ public final class PairRunner implements AutoCloseable {
         return s.status() == 0 ? "no answer" : "status " + s.status();
     }
 
-    private Alone alone(DatabaseReset from, Moment m, boolean a, boolean b, boolean aFirst) throws ResetFailed, InterruptedException, Unusable {
+    private Alone alone(Saved from, Moment m, boolean a, boolean b, boolean aFirst) throws ResetFailed, InterruptedException, Unusable {
         from.reset();
         one.cookies(m.one());
         two.cookies(m.two());
@@ -146,7 +162,7 @@ public final class PairRunner implements AutoCloseable {
         if (a && !aFirst) sa = one.send(m.a());
         if (sa != null) said.add(sa);
         if (sb != null) said.add(sb);
-        return new Alone(rules.look(place.databases()), said);
+        return new Alone(place.look(rules), said);
     }
 
     /** How long a pair takes, from its actions done alone; {@code -1} when it can't be done alone. */
@@ -156,7 +172,7 @@ public final class PairRunner implements AutoCloseable {
         Moment m = prepare(p, why);
         if (m == null) return -1;
         double prepared = (System.nanoTime() - t0) / 1e6;
-        try (DatabaseReset from = place.save()) {
+        try (Saved from = place.save()) {
             t0 = System.nanoTime();
             Alone x = alone(from, m, true, true, true);
             double pair = (System.nanoTime() - t0) / 1e6;
@@ -169,8 +185,8 @@ public final class PairRunner implements AutoCloseable {
         String[] why = {null};
         Moment m = prepare(p, why);
         if (m == null) return notCovered(p, why[0]);
-        try (DatabaseReset from = place.save()) {
-            Map<String, Reading> none = rules.look(place.databases());
+        try (Saved from = place.save()) {
+            Map<String, Reading> none = place.look(rules);
             Alone onlyA = alone(from, m, true, false, true);
             Alone onlyB = alone(from, m, false, true, true);
             for (Alone x : List.of(onlyA, onlyB)) {
@@ -195,7 +211,7 @@ public final class PairRunner implements AutoCloseable {
                 two.cookies(m.two());
                 long lockedBefore = place.lockedLines();
                 Said[] s = overlap(m, random.nextBoolean(), (long) (random.nextDouble() * most * 1e6));
-                Map<String, Reading> end = rules.look(place.databases());
+                Map<String, Reading> end = place.look(rules);
                 if (Math.max(s[0].from(), s[1].from()) >= Math.min(s[0].to(), s[1].to())) continue;
                 overlapped++;
                 boolean lockedLine = (answer(s[0], onlyA, false) != Answer.DONE || answer(s[1], onlyB, false) != Answer.DONE) && waited(lockedBefore);
@@ -227,11 +243,11 @@ public final class PairRunner implements AutoCloseable {
         return false;
     }
 
-    /** {@code lockedLine}: the app said "database is locked" in its output; some apps then answer 200 with an error page. */
-    private static Answer answer(Said s, Alone alone, boolean lockedLine) {
+    /** {@code lockedLine}: the app said in its output that the database refused; some apps then answer 200 with an error page. */
+    private Answer answer(Said s, Alone alone, boolean lockedLine) {
         if (s.limited()) return Answer.LIMITED;
         if (s.outcome().equals(alone.said().get(0).outcome())) return Answer.DONE;
-        if (s.locked() || lockedLine) return Answer.LOCKED;
+        if (s.locked() || lockedLine) return place.refusal();
         return s.status() == 0 || s.status() >= 500 ? Answer.ERROR : Answer.DECLINED;
     }
 

@@ -58,6 +58,8 @@ class CheckerTest {
     @Test
     void aRefusalIsNeitherConsistentNorInconsistent() {
         is(Bucket.LOCKED, List.of(), SALES, state(9, 0), Answer.DONE, Answer.LOCKED);
+        is(Bucket.CONFLICT, List.of(), SALES, state(9, 0), Answer.CONFLICT, Answer.DONE);
+        is(Bucket.HALF_DONE, List.of("stock"), SALES, state(7, 0), Answer.CONFLICT, Answer.DONE);
         is(Bucket.LOCKED, List.of(), SALES, state(10, 0), Answer.LOCKED, Answer.LOCKED);
         is(Bucket.LOCKED, List.of(), SALES, state(8, 0), Answer.DONE, Answer.LOCKED); // it said no and did it
         is(Bucket.LIMITED, List.of(), SALES, state(9, 0), Answer.DONE, Answer.LIMITED);

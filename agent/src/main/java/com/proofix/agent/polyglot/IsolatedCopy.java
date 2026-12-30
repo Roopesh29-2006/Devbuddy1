@@ -81,6 +81,7 @@ public final class IsolatedCopy implements AutoCloseable {
             + "Start the app with its own Python and without the options -E, -I and -S";
     static final String NO_DATABASE = "The copy hasn't opened a SQLite database, so DevBuddy can't tell where its data goes. Only SQLite works for now.";
     private static final int COPY_TRIES = 3;
+    private static final List<String> CONFLICTS = List.of("deadlock detected", "could not serialize access", "could not obtain lock", "canceling statement due to lock timeout");
     private static final int COMMAND_MINUTES = 10;
     private static final Set<String> FRAMEWORKS = Set.of("flask", "django");
 
@@ -355,10 +356,12 @@ public final class IsolatedCopy implements AutoCloseable {
     }
 
     private void line(String printed) {
-        if (printed.contains("database is locked") || printed.contains("database table is locked")) locked.incrementAndGet();
+        if (server != null) {
+            if (CONFLICTS.stream().anyMatch(printed::contains)) locked.incrementAndGet();
+        } else if (printed.contains("database is locked") || printed.contains("database table is locked")) locked.incrementAndGet();
     }
 
-    /** How many lines the copy has printed so far that say its database is locked. */
+    /** How many lines the copy has printed so far that say its database refused: SQLite is locked, or PostgreSQL ended one of two requests. */
     public long lockedLines() {
         return locked.get();
     }
@@ -525,6 +528,11 @@ public final class IsolatedCopy implements AutoCloseable {
         } catch (IOException e) {
             throw new Refused(NOT_WATCHED);
         }
+    }
+
+    /** The copy's private PostgreSQL server; null when it uses SQLite. */
+    public PrivatePostgres postgres() {
+        return server;
     }
 
     /** Saves the state of the copy's private PostgreSQL database. */

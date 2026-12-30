@@ -32,13 +32,15 @@ public final class Checker {
         DECLINED,
         /** "database is locked", whatever status the app made of it. */
         LOCKED,
+        /** PostgreSQL ended one of the two: a deadlock, a lock timeout or "could not serialize". */
+        CONFLICT,
         /** 429, or 503 with Retry-After. */
         LIMITED,
         /** Another 5xx, or no answer. */
         ERROR;
 
         boolean refused() {
-            return this == LOCKED || this == LIMITED || this == ERROR;
+            return this == LOCKED || this == CONFLICT || this == LIMITED || this == ERROR;
         }
     }
 
@@ -49,6 +51,7 @@ public final class Checker {
         /** Refused, but the state is one no order gives: not inconsistent by the overlap alone, and surely not safe. */
         HALF_DONE("refused, but left a half-done state"),
         LOCKED("the app refused the overlap: database is locked"),
+        CONFLICT("the app refused the overlap: deadlock, lock timeout or \"could not serialize\""),
         LIMITED("the app refused the overlap: request limit"),
         ERROR("the app failed: server error or no answer");
 
@@ -99,6 +102,7 @@ public final class Checker {
         boolean refused = a.refused() || b.refused();
         if (!rules.isEmpty()) return new Judged(refused ? Bucket.HALF_DONE : Bucket.INCONSISTENT, List.copyOf(rules), List.copyOf(broken));
         if (a == Answer.LOCKED || b == Answer.LOCKED) return new Judged(Bucket.LOCKED, List.of(), List.of());
+        if (a == Answer.CONFLICT || b == Answer.CONFLICT) return new Judged(Bucket.CONFLICT, List.of(), List.of());
         if (a == Answer.LIMITED || b == Answer.LIMITED) return new Judged(Bucket.LIMITED, List.of(), List.of());
         return new Judged(refused ? Bucket.ERROR : Bucket.CONSISTENT, List.of(), List.of());
     }

@@ -167,6 +167,11 @@ public final class PostgresReset implements AutoCloseable {
 
     /** The app may finish its work just after it answered; a transaction that stays open would keep seeing the old rows. */
     private void quiet() throws SQLException, ResetFailed {
+        quiet(c);
+    }
+
+    /** Waits until no program works in the database of {@code c}, which must not commit by itself. */
+    static void quiet(Connection c) throws SQLException, ResetFailed {
         long until = System.nanoTime() + WAIT_MS * 1_000_000L;
         while (true) {
             try (Statement s = c.createStatement(); ResultSet r = s.executeQuery("SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() "
@@ -259,7 +264,7 @@ public final class PostgresReset implements AutoCloseable {
     }
 
     /** The state's code only: a message could hold values. */
-    private static String why(SQLException e) {
+    static String why(SQLException e) {
         return "55P03".equals(e.getSQLState()) ? ": the app still uses it after " + WAIT_MS / 1000 + " s" : " (PostgreSQL error " + e.getSQLState() + ")";
     }
 

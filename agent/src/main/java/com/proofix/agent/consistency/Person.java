@@ -25,7 +25,7 @@ import java.util.stream.Collectors;
  */
 final class Person {
 
-    /** {@code status} 0: no answer. {@code locked}: the answer itself says so. Times are {@link System#nanoTime}. */
+    /** {@code status} 0: no answer. {@code locked}: the answer itself says that the database refused. Times are {@link System#nanoTime}. */
     record Said(int status, String place, boolean limited, boolean locked, long from, long to) {
         /** The same answer again has the same outcome; numbers in the address may differ. */
         String outcome() {
@@ -40,13 +40,23 @@ final class Person {
     static final String LOCKED = "(?is).*database (table )?is locked.*";
     private static final Duration LIMIT = Duration.ofSeconds(30);
 
+    /** PostgreSQL ended one of two requests that were in each other's way. */
+    static final String CONFLICT = "(?is).*(deadlock detected|could not serialize access|could not obtain lock|canceling statement due to lock timeout).*";
+
     private final URI base;
+    private final String refused;
     private final int number;
     private final HttpClient http = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).connectTimeout(Duration.ofSeconds(5))
             .followRedirects(HttpClient.Redirect.NEVER).proxy(HttpClient.Builder.NO_PROXY).build();
     private Map<String, String> cookies = new LinkedHashMap<>();
 
     Person(String baseUrl, int number) throws AngioException {
+        this(baseUrl, number, LOCKED);
+    }
+
+    /** {@code refused}: what an answer says when the database refused the overlap. */
+    Person(String baseUrl, int number, String refused) throws AngioException {
+        this.refused = refused;
         this.base = LoopbackGuard.check(baseUrl);
         this.number = number;
     }
@@ -87,7 +97,7 @@ final class Person {
             learn(r);
             String place = r.headers().firstValue("Location").map(l -> l.replaceFirst("^https?://[^/]*", "").replaceFirst("[?#].*", "").replaceAll("\\d+", "#")).orElse("");
             boolean limited = r.statusCode() == 429 || r.statusCode() == 503 && r.headers().firstValue("Retry-After").isPresent();
-            return new Said(r.statusCode(), place, limited, r.statusCode() != 429 && r.body().length() < 5_000_000 && r.statusCode() >= 500 && r.body().matches(LOCKED), from, to);
+            return new Said(r.statusCode(), place, limited, r.statusCode() != 429 && r.body().length() < 5_000_000 && r.statusCode() >= 500 && r.body().matches(refused), from, to);
         } catch (IOException e) {
             return new Said(0, "", false, false, from, System.nanoTime());
         }
