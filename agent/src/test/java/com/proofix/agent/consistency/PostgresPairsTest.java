@@ -29,11 +29,15 @@ class PostgresPairsTest {
 
     private static final String PYTHON = File.separatorChar == '\\' ? "python" : "python3";
     private static final String APP = """
-            import os, time
+            import os, threading, time
             from contextlib import closing
             import psycopg2
             from flask import Flask, request, redirect
             app = Flask(__name__)
+            meeting = threading.Barrier(2)
+            def meet():                     # both have looked before either writes, however busy the computer is
+                try: meeting.wait(0.5)
+                except threading.BrokenBarrierError: meeting.reset()
             def db(): return closing(psycopg2.connect(os.environ["SHOP_DB"]))
             def one(k, sql):
                 k.execute(sql); return k.fetchone()[0]
@@ -43,7 +47,7 @@ class PostgresPairsTest {
             @app.post("/careless")          # reads, thinks, writes, all in one transaction: a sale is lost
             def careless():
                 with db() as c, c, c.cursor() as k:
-                    n = one(k, "select have from stock where id = 1"); time.sleep(0.03)
+                    n = one(k, "select have from stock where id = 1"); meet()
                     k.execute("update stock set have = %s where id = 1", (n - 1,))
                 return redirect("/")
             @app.post("/careful")           # the second waits for the first
@@ -56,7 +60,7 @@ class PostgresPairsTest {
             def voucher():
                 with db() as c, c, c.cursor() as k:
                     if one(k, "select count(*) from used"): return "already used"
-                    time.sleep(0.03); k.execute("insert into used (voucher, open) values ('ONE', true)")
+                    meet(); k.execute("insert into used (voucher, open) values ('ONE', true)")
                 return redirect("/")
             @app.post("/deadlock")          # two rows, in the other order for the second person
             def deadlock():
@@ -71,7 +75,7 @@ class PostgresPairsTest {
                     with db() as c:
                         c.set_isolation_level(psycopg2.extensions.ISOLATION_LEVEL_SERIALIZABLE)
                         with c, c.cursor() as k:
-                            n = one(k, "select have from stock where id = 1"); time.sleep(0.03)
+                            n = one(k, "select have from stock where id = 1"); meet()
                             k.execute("update stock set have = %s where id = 1", (n - 1,))
                 except psycopg2.OperationalError as e:
                     app.logger.error("sale failed: %s", e); return "Sorry, try again"
@@ -80,7 +84,7 @@ class PostgresPairsTest {
             def first():
                 with db() as c, c, c.cursor() as k:
                     if not one(k, "select count(*) from seen"):
-                        time.sleep(0.03); k.execute("insert into seen values (1, 0)")
+                        meet(); k.execute("insert into seen values (1, 0)")
                     k.execute("update seen set times = times + 1")
                 return redirect("/")
             """;

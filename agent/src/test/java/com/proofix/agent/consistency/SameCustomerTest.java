@@ -24,8 +24,12 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.BrokenBarrierException;
+import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -57,6 +61,7 @@ class SameCustomerTest {
     private HttpServer server;
     private ExecutorService threads;
     private boolean fixed;
+    private final CyclicBarrier meeting = new CyclicBarrier(2);
     private final AtomicInteger inside = new AtomicInteger();
     private final AtomicInteger mood = new AtomicInteger();
     private final AtomicInteger saves = new AtomicInteger();
@@ -115,11 +120,14 @@ class SameCustomerTest {
         x.sendResponseHeaders(302, -1);
     }
 
-    private static void think() {
+    /** Both requests have looked before either writes, however busy the computer is; one alone goes on after a moment. */
+    private void think() {
         try {
-            Thread.sleep(25);
+            meeting.await(250, TimeUnit.MILLISECONDS);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
+        } catch (TimeoutException | BrokenBarrierException e) {
+            meeting.reset();
         }
     }
 
