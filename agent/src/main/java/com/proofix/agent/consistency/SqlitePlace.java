@@ -95,6 +95,28 @@ final class SqlitePlace implements PairRunner.Place {
     }
 
     @Override
+    public Map<String, Map<String, Columns.Print>> columns(Rules rules, java.util.Set<String> tables) throws ResetFailed {
+        Map<String, Map<String, Columns.Print>> out = new TreeMap<>();
+        for (Path db : databases.get()) {
+            try (Connection c = DatabaseReset.reader(db)) {
+                var watches = rules.watches(c);
+                for (String t : tables) {
+                    try (java.sql.PreparedStatement q = c.prepareStatement("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?")) {
+                        q.setString(1, t);
+                        try (ResultSet r = q.executeQuery()) {
+                            if (!r.next()) continue;
+                        }
+                    }
+                    out.putIfAbsent(t, Columns.of(c, "\"" + t.replace("\"", "\"\"") + "\"", t, watches));
+                }
+            } catch (SQLException e) {
+                throw new ResetFailed("the copy's database could not be read (" + e.getClass().getSimpleName() + ")");
+            }
+        }
+        return out;
+    }
+
+    @Override
     public long lockedLines() {
         return locked.getAsLong();
     }

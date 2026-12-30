@@ -45,7 +45,9 @@ class SameCustomerTest {
               - {name: stock, kind: never_negative, table: stock, value: have}
               - {name: total, kind: sum, table: sale, total: total, parts: {table: sale_line, key: sale_id, value: amount}}
               - {name: open basket, kind: basket, table: basket, where: {status: Open}, owner: owner_id, lines: {table: line, key: basket_id, product: product_id, count: quantity}}
-              - {name: others, kind: never_negative, table: note, value: n}
+              - {name: others, kind: value, table: note, columns: [what, n]}
+              - {name: lines, kind: value, table: line, columns: [basket_id, product_id, quantity]}
+              - {name: basket status, kind: value, table: basket, columns: [status]}
             """;
     private static final String SHOP = """
             personal: [basket, wishlist]
@@ -83,7 +85,8 @@ class SameCustomerTest {
         for (String s : List.of("create table basket (id integer primary key, owner_id integer, status text)", "create table line (basket_id integer, product_id integer, quantity integer, unique (basket_id, product_id))",
                 "create table stock (product_id integer primary key, have integer)", "insert into stock values (1, 50), (2, 50)", "create table sale (id integer primary key, total integer)",
                 "create table sale_line (sale_id integer, amount integer)", "create table note (what text, n integer)", "create table stats (n integer)", "insert into stats values (0)",
-                "create table access_log (what text)", "create table seen (id integer primary key)")) sql(s);
+                "create table access_log (what text)", "create table seen (id integer primary key)",
+                "create table part (id integer primary key, quantity integer, batch text, changed_at text, changed_by text)", "insert into part values (1, 10, 'old', '-', '-'), (2, 10, 'old', '-', '-')")) sql(s);
         threads = Executors.newFixedThreadPool(8);
         server = HttpServer.create(new InetSocketAddress(InetAddress.getByName("127.0.0.1"), 0), 0);
         server.setExecutor(threads);
@@ -128,6 +131,21 @@ class SameCustomerTest {
             Thread.currentThread().interrupt();
         } catch (TimeoutException | BrokenBarrierException e) {
             meeting.reset();
+        }
+    }
+
+    /** So the other one has written. */
+    private static void pause() {
+        try {
+            Thread.sleep(60);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    private String text(String sql) throws SQLException {
+        try (Connection c = DriverManager.getConnection("jdbc:sqlite:" + db); java.sql.Statement s = c.createStatement(); ResultSet r = s.executeQuery(sql)) {
+            return r.next() ? r.getString(1) : null;
         }
     }
 
@@ -190,6 +208,19 @@ class SameCustomerTest {
                 sql("insert into note values ('mood', 1)");
                 send(x, 200, "<title>Saved " + List.of("well", "fast", "again").get(mood.incrementAndGet() % 3) + "</title>");
             }
+            case "/restock" -> { // the planted bug: writes back the text that it read
+                String batch = text("select batch from part where id = 1");
+                think();
+                pause();
+                if (fixed) sql("update part set quantity = quantity + 1, changed_at = ?, changed_by = 'r' where id = 1", System.nanoTime() + "");
+                else sql("update part set quantity = quantity + 1, batch = ?, changed_at = ?, changed_by = 'r' where id = 1", batch, System.nanoTime() + "");
+                go(x, "/");
+            }
+            case "/batch" -> {
+                think();
+                sql("update part set batch = 'new' where id = 1");
+                go(x, "/");
+            }
             case "/first" -> {
                 boolean there = sql("select count(*) from seen where id = 7") > 0;
                 think();
@@ -202,11 +233,15 @@ class SameCustomerTest {
     }
 
     private int check(String actions) throws Exception {
+        return check(actions, RULES);
+    }
+
+    private int check(String actions, String rules) throws Exception {
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         PairRunner.Place place = new SqlitePlace("http://127.0.0.1:" + server.getAddress().getPort(), () -> List.of(db),
                 () -> DatabaseReset.take(dir, List.of(db), dir.resolve("saved-" + saves.incrementAndGet())), () -> 0, () -> null);
         try {
-            return ConsistencyCheck.run(place, Actions.parse(actions), Rules.parse(RULES), 6, Map.of(), Map.of(), q -> true, new PrintStream(bytes, true, StandardCharsets.UTF_8));
+            return ConsistencyCheck.run(place, Actions.parse(actions), Rules.parse(rules), 6, Map.of(), Map.of(), q -> true, new PrintStream(bytes, true, StandardCharsets.UTF_8));
         } finally {
             said = bytes.toString(StandardCharsets.UTF_8);
         }
@@ -305,6 +340,52 @@ class SameCustomerTest {
         assertTrue(said.indexOf("SERVER ERROR") < said.indexOf("Rules checked"), said);
     }
 
+    private static final String PARTS = """
+            shared: [part]
+            actions:
+              - {name: restock, request: POST /restock, touches: [part]}
+              - {name: change batch, request: POST /batch, touches: [part]}
+            """;
+    private static final String QUANTITY = "rules:\n  - {name: quantity, kind: never_negative, table: part, value: quantity}\n";
+    private static final String BATCH = "  - {name: batch text, kind: value, table: part, columns: [batch]}\n";
+
+    @Test
+    void aChangedColumnThatNoRuleWatchesIsNeverJustClean() throws Exception {
+        assertEquals(ConsistencyCheck.NOT_CLEAN, check(PARTS, QUANTITY));
+        String pair = about("restock + change batch (two customers)");
+        assertTrue(pair.contains(": NOTHING WRONG IN WHAT WAS WATCHED, 2 columns not watched. 6 of 6 runs overlapped."), said);
+        assertTrue(pair.contains("Not watched, a lost change here would not be seen: part (batch, changed_by)"), said);
+        assertTrue(about("change batch + change batch (two customers)").contains("NOT COVERED: no rule sees anything change") && about("change batch + change batch (two customers)").contains("part (batch)"), said);
+        assertTrue(said.contains("\nChanges every time, so not compared: part (changed_at).\n") && said.contains("\nIgnored by the rules file: none.\n"), said);
+        assertFalse(said.contains(": clean"), said);
+    }
+
+    @Test
+    void aValueRuleFindsTheLostText() throws Exception {
+        assertEquals(ConsistencyCheck.NOT_CLEAN, check(PARTS, QUANTITY + BATCH + "ignore: [part.changed_by]\n"));
+        String pair = about("restock + change batch (two customers)");
+        assertTrue(pair.contains(": INCONSISTENT. 6 of 6 runs overlapped.") && pair.contains("values of \"batch text\" that neither order gives (a lost or an extra change) in 6 of 6 runs"), said);
+        assertTrue(said.contains("\nChanges every time, so not compared: part (changed_at).\n") && said.contains("\nIgnored by the rules file: part (changed_by).\n"), said);
+        assertFalse(said.contains("Not watched") || said.contains("old") || said.contains("new"), "never a value\n" + said);
+    }
+
+    @Test
+    void theFixedAppIsCleanWithTheValueRule() throws Exception {
+        fixed = true;
+        assertEquals(ConsistencyCheck.CLEAN, check(PARTS, QUANTITY + BATCH + "ignore: [part.changed_by]\n"), said);
+        assertTrue(about("restock + change batch (two customers)").contains(": clean. 6 of 6 runs overlapped."), said);
+    }
+
+    @Test
+    void aRuleForOneRowDoesNotWatchTheOthers() throws Exception {
+        check(PARTS, QUANTITY + BATCH.replace("columns", "where: {id: 2}, columns") + "ignore: [part.changed_by]\n");
+        assertTrue(about("restock + change batch (two customers)").contains("1 column not watched") && about("restock + change batch (two customers)").contains("part (batch)"), said);
+        check(PARTS, QUANTITY + BATCH.replace("columns", "where: {id: 1}, columns") + "ignore: [part.changed_by]\n");
+        assertFalse(said.contains("Not watched"), said);
+        assertThrows(Rules.Unusable.class, () -> check(PARTS, QUANTITY + "ignore: [part.nothing]\n"));
+        assertThrows(Rules.Unusable.class, () -> check(PARTS, QUANTITY + "ignore: part\n"));
+    }
+
     @Test
     void whoDoesAPairFollowsFromWhatItTouches() throws Exception {
         Actions a = Actions.parse("""
@@ -329,7 +410,7 @@ class SameCustomerTest {
     @Test
     void theCheckerKnowsNothingOfPythonOrOfHowTheAppWasStarted() throws Exception {
         Path main = Path.of("src/main/java/com/proofix/agent/consistency");
-        for (String f : List.of("Actions", "Checker", "ConsistencyCheck", "DatabaseReset", "PairRunner", "Person", "PostgresPlace", "PostgresReset", "PrivatePostgres", "Report", "Rules", "SqlitePlace")) {
+        for (String f : List.of("Actions", "Checker", "Columns", "ConsistencyCheck", "DatabaseReset", "PairRunner", "Person", "PostgresPlace", "PostgresReset", "PrivatePostgres", "Report", "Rules", "SqlitePlace")) {
             String code = Files.readString(main.resolve(f + ".java"));
             assertFalse(code.matches("(?is).*(python|flask|django|isolatedcopy|agent\\.polyglot).*"), f);
         }

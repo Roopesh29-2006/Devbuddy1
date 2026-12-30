@@ -39,12 +39,15 @@ import java.util.regex.Pattern;
  *   - {name: ..., kind: sum, table: t, total: "x - y", parts: {table: p, key: t_id, value: "amount"}}
  *   - {name: ..., kind: basket, table: b, where: {status: Open}, owner: owner_id,       which products, how many of each, how many baskets;
  *      lines: {table: l, key: basket_id, product: product_id, count: quantity}}         owner may be left out; else one open basket for each owner
+ *   - {name: ..., kind: value, table: t, columns: [note]}           no change of a column of any type is lost; a row that was there
+ *                                                                  before is known by its key, a new one by its content
+ * ignore: [t.changed_by]                                           columns that need no rule; the report shows them
  * </pre>
  * Every kind may have {@code where: {column: value}}.
  */
 public final class Rules {
 
-    enum Kind { NEVER_NEGATIVE, USED_ONCE, UNIQUE, SUM, BASKET }
+    enum Kind { NEVER_NEGATIVE, USED_ONCE, UNIQUE, SUM, BASKET, VALUE }
 
     record Rule(String name, Kind kind, String table, String value, List<String> key, String partsTable, String partsKey, String partsValue,
                 Map<String, Object> where) {}
@@ -60,11 +63,20 @@ public final class Rules {
     private static final Pattern VALUE = Pattern.compile("\\s*([+-]?)\\s*([A-Za-z_][A-Za-z0-9_]*)");
     private static final Set<String> KEYS = Set.of("name", "kind", "table", "value", "key", "columns", "total", "parts", "where", "owner", "lines");
     private static final int MONEY = 4;
+    /** Between the key of a row and its content, in what a value rule sees. */
+    static final String ROW = "|";
 
     private final List<Rule> all;
+    private final List<String> ignored;
 
-    private Rules(List<Rule> all) {
+    private Rules(List<Rule> all, List<String> ignored) {
         this.all = List.copyOf(all);
+        this.ignored = List.copyOf(ignored);
+    }
+
+    /** "table.column", as the file says. */
+    public List<String> ignored() {
+        return ignored;
     }
 
     public static Rules read(Path file) throws Unusable {
@@ -77,8 +89,8 @@ public final class Rules {
 
     public static Rules parse(String text) throws Unusable {
         Object top = yaml(text);
-        if (!(top instanceof Map<?, ?> m) || !m.keySet().equals(Set.of("rules")) || !(m.get("rules") instanceof List<?> list) || list.isEmpty()) {
-            throw new Unusable("the rules file needs a list named \"rules\", and nothing else");
+        if (!(top instanceof Map<?, ?> m) || !m.containsKey("rules") || !Set.of("rules", "ignore").containsAll(m.keySet()) || !(m.get("rules") instanceof List<?> list) || list.isEmpty()) {
+            throw new Unusable("the rules file needs a list named \"rules\", and may have a list named \"ignore\", but nothing else");
         }
         List<Rule> out = new ArrayList<>();
         for (Object o : list) {
@@ -89,7 +101,7 @@ public final class Rules {
             try {
                 kind = Kind.valueOf(text(r, "kind", at).toUpperCase(Locale.ROOT));
             } catch (IllegalArgumentException e) {
-                throw new Unusable("rule " + at + ": the kind must be never_negative, used_once, unique, sum or basket");
+                throw new Unusable("rule " + at + ": the kind must be never_negative, used_once, unique, sum, basket or value");
             }
             String name = text(r, "name", at);
             if (out.stream().anyMatch(x -> x.name().equals(name))) throw new Unusable("two rules are named \"" + name + "\"");
@@ -100,7 +112,7 @@ public final class Rules {
             out.add(switch (kind) {
                 case NEVER_NEGATIVE -> new Rule(name, kind, table, value(r.get("value"), at), List.of(), null, null, null, where);
                 case USED_ONCE -> new Rule(name, kind, table, null, names(r.get("key"), at), null, null, null, where);
-                case UNIQUE -> new Rule(name, kind, table, null, names(r.get("columns"), at), null, null, null, where);
+                case UNIQUE, VALUE -> new Rule(name, kind, table, null, names(r.get("columns"), at), null, null, null, where);
                 case BASKET -> {
                     if (!(r.get("lines") instanceof Map<?, ?> l) || !l.keySet().equals(Set.of("table", "key", "product", "count"))) {
                         throw new Unusable("rule " + at + ": lines needs table, key, product and count");
@@ -116,7 +128,15 @@ public final class Rules {
                 }
             });
         }
-        return new Rules(out);
+        List<String> ignored = new ArrayList<>();
+        if (m.get("ignore") != null) {
+            if (!(m.get("ignore") instanceof List<?> l)) throw new Unusable("ignore must be a list such as [table.column]");
+            for (Object o : l) {
+                if (!(o instanceof String s) || !s.matches(NAME + "\\." + NAME)) throw new Unusable("ignore must be a list such as [table.column]");
+                ignored.add(s);
+            }
+        }
+        return new Rules(out, ignored);
     }
 
     static Object yaml(String text) throws Unusable {
@@ -166,6 +186,21 @@ public final class Rules {
         return out.isEmpty() || !value.substring(end).isBlank() ? null : out;
     }
 
+    /** The keys of the rows that every value rule sees now. */
+    Map<String, Set<String>> keys(Map<String, Reading> now) {
+        Map<String, Set<String>> out = new TreeMap<>();
+        for (Rule r : all) if (r.kind() == Kind.VALUE) out.put(r.name(), now.get(r.name()).values().stream().map(v -> v.substring(0, v.indexOf(ROW))).collect(java.util.stream.Collectors.toSet()));
+        return out;
+    }
+
+    /** A row that is not in {@code before} is known by its content: which number it got depends on who came first. */
+    static Map<String, Reading> withoutNewKeys(Map<String, Reading> now, Map<String, Set<String>> before) {
+        Map<String, Reading> out = new TreeMap<>(now);
+        before.forEach((rule, keys) -> out.computeIfPresent(rule, (n, r) -> new Reading(r.broken(),
+                r.values().stream().map(v -> keys.contains(v.substring(0, v.indexOf(ROW))) ? v : v.substring(v.indexOf(ROW))).sorted().toList())));
+        return out;
+    }
+
     public List<String> names() {
         return all.stream().map(Rule::name).toList();
     }
@@ -173,12 +208,24 @@ public final class Rules {
     /** Refuses a rule whose table or columns are in none of the databases. */
     public void fits(List<Path> databases) throws Unusable {
         for (Rule r : all) home(r, databases);
+        for (String x : ignored) {
+            boolean there = false;
+            for (Path db : databases) {
+                try (Connection c = DatabaseReset.reader(db)) {
+                    there |= there(c, x);
+                } catch (SQLException e) {
+                    throw new Unusable("the copy's database could not be read (" + e.getClass().getSimpleName() + ")");
+                }
+            }
+            if (!there) throw new Unusable("ignore: the database has no column " + x);
+        }
     }
 
     /** As {@link #fits(List)}, for a PostgreSQL database. */
     void fits(Connection c) throws Unusable {
         try {
             for (Rule r : all) if (!fits(c, r)) throw new Unusable("the rule \"" + r.name() + "\": the database has no table " + r.table());
+            for (String x : ignored) if (!there(c, x)) throw new Unusable("ignore: the database has no column " + x);
         } catch (SQLException e) {
             throw new Unusable("the copy's database could not be read (" + e.getClass().getSimpleName() + ")");
         }
@@ -240,7 +287,51 @@ public final class Rules {
         return true;
     }
 
-    private static boolean postgres(Connection c) {
+    private static boolean there(Connection c, String column) throws SQLException {
+        int dot = column.indexOf('.');
+        return has(c, column.substring(0, dot)).contains(column.substring(dot + 1).toLowerCase(Locale.ROOT));
+    }
+
+    /** Which columns a rule compares by value, and in which rows ({@code rows}: a condition with {@code values}, or null for all). */
+    record Watch(String table, Set<String> columns, String rows, List<Object> values) {}
+
+    /** A rule that only counts rows, or sees only the difference of two columns, doesn't watch the value of any. */
+    List<Watch> watches(Connection c) throws SQLException {
+        List<Watch> out = new ArrayList<>();
+        for (Rule r : all) {
+            List<Object> values = new ArrayList<>();
+            List<String> parts = new ArrayList<>();
+            for (Map.Entry<String, Object> e : r.where().entrySet()) {
+                parts.add("\"" + e.getKey() + (e.getValue() == null ? "\" IS NULL" : "\" = ?"));
+                if (e.getValue() != null) values.add(e.getValue());
+            }
+            String rows = parts.isEmpty() ? null : String.join(" AND ", parts);
+            if (r.kind() == Kind.VALUE) out.add(new Watch(r.table(), low(r.key()), rows, values));
+            if (r.kind() == Kind.NEVER_NEGATIVE || r.kind() == Kind.SUM) out.add(new Watch(r.table(), single(r.value()), rows, values));
+            if (r.partsTable() == null || has(c, r.table()).isEmpty()) continue;
+            Set<String> of = new java.util.HashSet<>(single(r.partsValue()));
+            if (r.kind() == Kind.BASKET) of.addAll(low(r.key()));
+            of.add(r.partsKey().toLowerCase(Locale.ROOT));
+            out.add(new Watch(r.partsTable(), of, rows == null ? null : "\"" + r.partsKey() + "\" IN (SELECT \"" + primary(c, r.table()) + "\" FROM \"" + r.table() + "\" WHERE " + rows + ")", values));
+        }
+        return out;
+    }
+
+    private static Set<String> low(List<String> names) {
+        return names.stream().map(n -> n.toLowerCase(Locale.ROOT)).collect(java.util.stream.Collectors.toSet());
+    }
+
+    private static Set<String> single(String value) {
+        List<String> all = columns(value);
+        return all.size() == 1 ? Set.of(all.get(0).substring(1).toLowerCase(Locale.ROOT)) : Set.of();
+    }
+
+    static void set(PreparedStatement q, int at, Object v) throws SQLException {
+        if (postgres(q.getConnection())) q.setObject(at, v.toString(), java.sql.Types.OTHER); // it takes the column's type
+        else q.setObject(at, v instanceof Boolean b ? (Object) (b ? 1 : 0) : v);
+    }
+
+    static boolean postgres(Connection c) {
         return c instanceof org.postgresql.PGConnection;
     }
 
@@ -304,8 +395,7 @@ public final class Rules {
         }
         PreparedStatement q = c.prepareStatement(s + more);
         int i = 1;
-        for (Object v : r.where().values()) if (v != null && postgres(c)) q.setObject(i++, v.toString(), java.sql.Types.OTHER); // it takes the column's type
-        else if (v != null) q.setObject(i++, v instanceof Boolean b ? (Object) (b ? 1 : 0) : v);
+        for (Object v : r.where().values()) if (v != null) set(q, i++, v);
         return q;
     }
 
@@ -345,6 +435,18 @@ public final class Rules {
                         lines.getOrDefault(s.getString(1), Map.of()).forEach((product, n) -> in.add(product + " x " + n.stripTrailingZeros().toPlainString()));
                         values.add(in.isEmpty() ? "empty" : String.join(", ", in));
                         if (r.value() != null && s.getString(2) != null && owners.merge(s.getString(2), 1, Integer::sum) == 2) broken++;
+                    }
+                }
+            }
+            case VALUE -> {
+                String key = primary(c, r.table());
+                String cols = String.join(", ", r.key().stream().map(k -> "\"" + k + "\"").toList());
+                try (PreparedStatement q = where(c, "SELECT " + (key == null ? "" : "\"" + key + "\", ") + cols + " FROM \"" + r.table() + "\"", r, ""); ResultSet s = q.executeQuery()) {
+                    while (s.next()) {
+                        StringBuilder row = new StringBuilder();
+                        for (int i = 1; i <= r.key().size(); i++) row.append(Columns.text(s, i + (key == null ? 0 : 1))).append(',');
+                        // checksums only: the values themselves are never kept
+                        values.add((key == null ? "" : PostgresReset.sha(Columns.text(s, 1))) + ROW + PostgresReset.sha(row.toString()));
                     }
                 }
             }

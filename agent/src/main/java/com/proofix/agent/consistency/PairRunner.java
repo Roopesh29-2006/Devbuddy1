@@ -39,9 +39,10 @@ public final class PairRunner implements AutoCloseable {
 
     public static final int RUNS = 60;
     public static final int QUICK_RUNS = 20;
-    /** Resets and single runs around the overlapped ones: each action alone, and both orders three times. */
-    static final int AROUND = 8;
+    /** Resets and single runs around the overlapped ones: each action alone twice, and both orders three times. */
+    static final int AROUND = 10;
     private static final double MOST_OFFSET_MS = 10;
+    private static final long SECOND_MS = 1_100;
 
     /** The copy the check runs on; a seam for tests. */
     public interface Place {
@@ -57,6 +58,9 @@ public final class PairRunner implements AutoCloseable {
 
         /** Every table with a checksum of its rows. */
         Map<String, String> tables() throws ResetFailed;
+
+        /** Every column of these tables, and in which rows a rule compares it. */
+        Map<String, Map<String, Columns.Print>> columns(Rules rules, Set<String> tables) throws ResetFailed;
 
         /** Refuses when the copy is no longer kept away from real data. */
         default void check() throws ResetFailed {}
@@ -80,16 +84,21 @@ public final class PairRunner implements AutoCloseable {
 
     /**
      * What one pair gave. {@code notCovered}: why it could not be checked, else null. {@code notReliable}: why the numbers
-     * can't be trusted, else null. {@code impossible}: rules that hold, but over values no order of the two gives. {@code buckets} counts the overlapped runs only.
+     * can't be trusted, else null. {@code notWatched}: columns that the two change and no rule compares. {@code impossible}: rules that hold, but over values no order of the two gives. {@code buckets} counts the overlapped runs only.
      */
     public record Result(String pair, String why, int runs, int overlapped, Map<Bucket, Integer> buckets, Map<String, Integer> brokenRules, Map<String, Integer> impossible, List<String> brokenAnyway,
-                         Answers answers, String notReliable, String notCovered) {
+                         Answers answers, Set<String> notWatched, String notReliable, String notCovered) {
         public int count(Bucket b) {
             return buckets.getOrDefault(b, 0);
         }
 
-        /** Every overlapped run was consistent, and there is nothing to doubt. */
+        /** Every overlapped run was consistent, there is nothing to doubt, and a rule compares every column that changes. */
         public boolean clean() {
+            return notWatched.isEmpty() && nothingWrong();
+        }
+
+        /** As {@link #clean}, but only for what the rules watch. */
+        public boolean nothingWrong() {
             return notCovered == null && notReliable == null && overlapped > 0 && count(Bucket.CONSISTENT) == overlapped && answers.strange() == 0;
         }
     }
@@ -127,6 +136,10 @@ public final class PairRunner implements AutoCloseable {
     private final Map<String, String> startOne;
     private final Map<String, String> startTwo;
     private final Map<String, Set<String>> changes = new java.util.HashMap<>();
+    /** The rows that value rules saw before the pair. */
+    private Map<String, Set<String>> known = Map.of();
+    private final Set<String> everyTime = new java.util.TreeSet<>();
+    private final Set<String> sideTables = new java.util.TreeSet<>();
     private final Map<String, Integer> watched = new TreeMap<>();
     private final ExecutorService both = Executors.newFixedThreadPool(2);
 
@@ -228,6 +241,25 @@ public final class PairRunner implements AutoCloseable {
         return out;
     }
 
+    /** Columns that got another value each time the same was done alone, so far. */
+    public Set<String> everyTime() {
+        return everyTime;
+    }
+
+    /** Session and log tables that changed, so far. */
+    public Set<String> sideTables() {
+        return sideTables;
+    }
+
+    /** The columns of the tables that are not as in {@code before}. */
+    private Map<String, Map<String, Columns.Print>> changed(Map<String, String> before) throws ResetFailed {
+        Set<String> tables = new java.util.TreeSet<>();
+        place.tables().forEach((t, sum) -> {
+            if (!sum.equals(before.get(t))) tables.add(t);
+        });
+        return place.columns(rules, tables);
+    }
+
     /** The most rows, or groups of rows, every rule has watched so far. */
     public Map<String, Integer> watched() {
         return watched;
@@ -235,6 +267,7 @@ public final class PairRunner implements AutoCloseable {
 
     private Map<String, Reading> look() throws ResetFailed, Unusable {
         Map<String, Reading> now = place.look(rules);
+        now = Rules.withoutNewKeys(now, known);
         now.forEach((rule, r) -> watched.merge(rule, r.values().size(), Math::max));
         return now;
     }
@@ -245,18 +278,47 @@ public final class PairRunner implements AutoCloseable {
         Moment m = prepare(k, why);
         if (m == null) return notCovered(k, why[0]);
         try (Saved from = place.save()) {
+            known = Map.of();
+            known = rules.keys(place.look(rules));
             Map<String, Reading> none = look();
+            Map<String, String> tables = place.tables();
+            long began = System.nanoTime();
             Alone onlyA = alone(from, m, true, false, true);
+            var afterA = changed(tables);
             Alone onlyB = alone(from, m, false, true, true);
+            var afterB = changed(tables);
             for (Alone x : List.of(onlyA, onlyB)) {
                 Said s = x.said().get(0);
                 if (s.status() == 0 || s.status() >= 400) return notCovered(k, "\"" + (x == onlyA ? p.a() : p.b()).name() + "\" fails even alone (" + status(s) + ")");
             }
-            if (onlyA.state().equals(none) && onlyB.state().equals(none)) return notCovered(k, "no rule sees anything change when these actions are done, or they didn't do anything");
             Alone ab = alone(from, m, true, true, true);
+            var afterAb = changed(tables);
             Alone ba = alone(from, m, true, true, false);
+            var afterBa = changed(tables);
+            // a time in whole seconds must be able to be another one the second time
+            Thread.sleep(Math.max(0, SECOND_MS - (System.nanoTime() - began) / 1_000_000));
+            Alone onlyA2 = alone(from, m, true, false, true);
+            var afterA2 = changed(tables);
+            Alone onlyB2 = alone(from, m, false, true, true);
+            var afterB2 = changed(tables);
             Alone ab2 = alone(from, m, true, true, true);
+            var afterAb2 = changed(tables);
             Alone ba2 = alone(from, m, true, true, false);
+            var afterBa2 = changed(tables);
+            var after = List.of(new Columns.Twice(afterA, afterA2, onlyA.outcomes().equals(onlyA2.outcomes())), new Columns.Twice(afterB, afterB2, onlyB.outcomes().equals(onlyB2.outcomes())),
+                    new Columns.Twice(afterAb, afterAb2, ab.outcomes().equals(ab2.outcomes())), new Columns.Twice(afterBa, afterBa2, ba.outcomes().equals(ba2.outcomes())));
+            Set<String> names = new java.util.TreeSet<>();
+            for (var twice : after) {
+                names.addAll(twice.first().keySet());
+                names.addAll(twice.second().keySet());
+            }
+            from.reset();
+            Columns.Changed columns = Columns.compare(place.columns(rules, names), after, rules.ignored());
+            everyTime.addAll(columns.everyTime());
+            sideTables.addAll(columns.sideTables());
+            if (onlyA.state().equals(none) && onlyB.state().equals(none)) {
+                return notCovered(k, "no rule sees anything change when these actions are done, or they didn't do anything", columns.notWatched());
+            }
             boolean differ = !ab.seen().equals(ab2.seen()) || !ba.seen().equals(ba2.seen());
             String notReliable = unlike(ab, ab2, ba, ba2) ? "the same order gave different results without any overlap" : null;
             Reference right = new Reference(List.of(ab.state(), ba.state()), onlyA.state(), onlyB.state(), none);
@@ -321,12 +383,16 @@ public final class PairRunner implements AutoCloseable {
                 notReliable = "after the runs the app answered differently than before them, without any overlap: it remembers something outside its database";
             }
             return new Result(k.name(), k.why(), runs, overlapped, buckets, broken, impossible, anyway,
-                    differ ? new Answers(errors, silent, 0, 0, 0, Map.of(), true) : new Answers(errors, silent, strange, other, saved, kinds, false), notReliable, null);
+                    differ ? new Answers(errors, silent, 0, 0, 0, Map.of(), true) : new Answers(errors, silent, strange, other, saved, kinds, false), columns.notWatched(), notReliable, null);
         }
     }
 
     private static Result notCovered(Check k, String why) {
-        return new Result(k.name(), k.why(), 0, 0, Map.of(), Map.of(), Map.of(), List.of(), Answers.NONE, null, why);
+        return notCovered(k, why, Set.of());
+    }
+
+    private static Result notCovered(Check k, String why, Set<String> notWatched) {
+        return new Result(k.name(), k.why(), 0, 0, Map.of(), Map.of(), Map.of(), List.of(), Answers.NONE, notWatched, null, why);
     }
 
     private static boolean unlike(Alone ab, Alone ab2, Alone ba, Alone ba2) {

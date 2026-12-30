@@ -97,6 +97,22 @@ final class PostgresPlace implements PairRunner.Place {
     }
 
     @Override
+    public Map<String, Map<String, Columns.Print>> columns(Rules rules, java.util.Set<String> tables) throws ResetFailed {
+        try {
+            Map<String, Map<String, Columns.Print>> out = new TreeMap<>();
+            var watches = rules.watches(reader);
+            for (String t : tables) { // the name is quoted already where it must be
+                if (t.equals(PostgresReset.LARGE)) out.put(t, Map.of("content", Columns.Print.NONE));
+                else out.put(t, Columns.of(reader, t, t.startsWith("\"") ? t.substring(1, t.length() - 1).replace("\"\"", "\"") : t, watches));
+            }
+            reader.commit();
+            return out;
+        } catch (SQLException e) {
+            throw new ResetFailed("the copy's database could not be read" + PostgresReset.why(e));
+        }
+    }
+
+    @Override
     public void check() throws ResetFailed {
         check.get();
     }

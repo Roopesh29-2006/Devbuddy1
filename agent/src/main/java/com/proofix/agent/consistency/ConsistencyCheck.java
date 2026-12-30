@@ -67,7 +67,7 @@ final class ConsistencyCheck {
                 out.println("  " + all.size() + " of " + checks.size() + " done: " + k.name());
             }
             out.println();
-            out.print(Report.text(all, runner.watched(), skipped, place.refusal() == Answer.CONFLICT));
+            out.print(Report.text(all, runner.watched(), skipped, runner.everyTime(), rules.ignored(), runner.sideTables(), place.refusal() == Answer.CONFLICT));
             return !all.isEmpty() && all.stream().allMatch(Result::clean) ? CLEAN : NOT_CLEAN;
         }
     }
