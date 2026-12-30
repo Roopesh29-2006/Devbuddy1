@@ -1,9 +1,13 @@
 package com.proofix.agent.polyglot;
 
+import com.proofix.agent.app.AppEnv;
 import com.proofix.agent.app.CommandWords;
 import com.proofix.agent.app.ReadyCheck;
 import com.proofix.agent.approval.Approver;
 import com.proofix.agent.consistency.DatabaseReset;
+import com.proofix.agent.consistency.PostgresReset;
+import com.proofix.agent.consistency.PostgresSetup;
+import com.proofix.agent.consistency.PrivatePostgres;
 import com.proofix.agent.proof.Copies;
 import com.proofix.agent.proof.Git;
 import com.proofix.runner.angio.AngioException;
@@ -22,6 +26,7 @@ import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -29,6 +34,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.UUID;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
 import java.util.stream.Stream;
@@ -44,15 +50,22 @@ import java.util.stream.Stream;
 public final class IsolatedCopy implements AutoCloseable {
 
     /** Empty {@code startCommand} or {@code healthPath}: what the analysis suggests. */
-    public record Request(String startCommand, String healthPath) {}
+    public record Request(String startCommand, String healthPath, PostgresSetup postgres) {
+        /** With the app's own SQLite database. */
+        public Request(String startCommand, String healthPath) {
+            this(startCommand, healthPath, null);
+        }
+    }
 
     /** The question before anything is made. */
-    public record Proposal(String commit, List<String> files) implements Approver.Ask {
+    public record Proposal(String commit, List<String> files, List<String> commands) implements Approver.Ask {
         @Override
         public String question() {
             return "Make a temporary copy of your current code (" + commit + ") and start it? "
                     + (files.isEmpty() ? "" : "These local files are not in git, so DevBuddy copies them too: " + String.join(", ", files) + ". ")
-                    + "The copy can use only its own SQLite database: no database server, no mail, no other program or computer. "
+                    + (commands.isEmpty() ? "The copy can use only its own SQLite database: no database server, no mail, no other program or computer. "
+                    : "DevBuddy starts a private PostgreSQL server for it, empty and only for this check, and runs these commands of yours in the copy to fill it: " + String.join("; ", commands)
+                    + ". The copy can use only this server: not your own PostgreSQL, no mail, no other program or computer. ")
                     + "Your folder and your database are not changed, and the copy is deleted afterwards. [y/n] ";
         }
     }
@@ -68,6 +81,7 @@ public final class IsolatedCopy implements AutoCloseable {
             + "Start the app with its own Python and without the options -E, -I and -S";
     static final String NO_DATABASE = "The copy hasn't opened a SQLite database, so DevBuddy can't tell where its data goes. Only SQLite works for now.";
     private static final int COPY_TRIES = 3;
+    private static final int COMMAND_MINUTES = 10;
     private static final Set<String> FRAMEWORKS = Set.of("flask", "django");
 
     private final PolyglotRepoService service;
@@ -86,6 +100,9 @@ public final class IsolatedCopy implements AutoCloseable {
     }
 
     private Start start;
+    /** Null: the copy uses SQLite. */
+    private PrivatePostgres server;
+    private Map<String, String> serverEnv = Map.of();
     private final AtomicLong locked = new AtomicLong();
     /** Every saved state has a folder of its own. */
     private final AtomicLong saves = new AtomicLong();
@@ -140,7 +157,15 @@ public final class IsolatedCopy implements AutoCloseable {
             if (files.size() > LocalFiles.MAX_FILES || LocalFiles.bytes(folder, files) > LocalFiles.MAX_BYTES) {
                 throw new Refused("the app's local files (.env and SQLite databases) are too many or too big to copy");
             }
-            if (approver == null || !approver.approve(new Proposal(commit.substring(0, 7), files))) throw new Refused("you said no to the copy");
+            List<List<String>> commands = new ArrayList<>();
+            if (q.postgres() != null) for (String line : q.postgres().commands()) {
+                List<String> words = CommandWords.split(line);
+                if (words.isEmpty() || !SafeStart.program(words).startsWith("py") || skipsGuard(words)) {
+                    throw new Refused("DevBuddy can keep only Python commands away from your real data, such as \"python manage.py migrate\", without the options -E, -I and -S");
+                }
+                commands.add(words);
+            }
+            if (approver == null || !approver.approve(new Proposal(commit.substring(0, 7), files, q.postgres() == null ? List.of() : q.postgres().commands()))) throw new Refused("you said no to the copy");
 
             String id = "check-" + UUID.randomUUID().toString().substring(0, 8);
             IsolatedCopy copy = new IsolatedCopy(service, say, git, data.resolve("worktrees").resolve(id), data.resolve("isolation").resolve(id));
@@ -149,6 +174,7 @@ public final class IsolatedCopy implements AutoCloseable {
             boolean up = false;
             try {
                 copy.make(commit, folder, top, files);
+                if (q.postgres() != null) copy.fill(q.postgres(), commands, app, top, appDir, linked);
                 copy.start = () -> copy.start(app, given, start, port, q.healthPath(), top, appDir, linked);
                 copy.start.go();
                 copy.check();
@@ -166,6 +192,90 @@ public final class IsolatedCopy implements AutoCloseable {
         } catch (IOException e) {
             throw new Refused("the copy could not be made (" + e.getClass().getSimpleName() + ")");
         }
+    }
+
+    /** Starts the private server and lets the person's commands fill it, watched like the app itself. */
+    private void fill(PostgresSetup setup, List<List<String>> commands, RepoAnalysis app, Path top, Path appDir, LinkedInstall linked) throws IOException, RepoProof.Refused, Refused {
+        say.accept("Starting a private PostgreSQL server for the copy...");
+        try {
+            server = PrivatePostgres.start(service.paths().root().resolve("postgres"));
+        } catch (PrivatePostgres.Unavailable e) {
+            throw new Refused(e.getMessage());
+        }
+        serverEnv = server.fill(setup.env());
+        Path dir = folder.resolve(app.appPath()).normalize();
+        linked.check(root, dir, System.getenv());
+        guard();
+        Path prepared = Files.createDirectories(boot.resolveSibling("prepared"));
+        Path log = boot.resolveSibling("prepared.log");
+        for (List<String> words : commands) {
+            say.accept("Running in the copy: " + String.join(" ", words));
+            try (Stream<Path> old = Files.list(prepared)) {
+                for (Path f : old.toList()) Files.delete(f);
+            }
+            Map<String, String> env = guarded(prepared, top);
+            String first = linked.first(root);
+            env.put("PYTHONPATH", boot + (first.isEmpty() ? "" : File.pathSeparator + first));
+            ProcessBuilder b = new ProcessBuilder(RepoProof.words(words, appDir, dir)).directory(dir.toFile()).redirectErrorStream(true).redirectOutput(log.toFile());
+            b.redirectInput(ProcessBuilder.Redirect.from(new File(File.separatorChar == '\\' ? "NUL" : "/dev/null")));
+            Map<String, String> all = AppEnv.forApp(System.getenv(), env);
+            b.environment().clear();
+            b.environment().putAll(all);
+            Process p;
+            try {
+                p = b.start();
+            } catch (IOException e) {
+                throw new Refused("the program of the command \"" + String.join(" ", words) + "\" was not found. It runs in the app's folder" + (app.appPath().equals(".") ? "" : ", " + app.appPath()));
+            }
+            boolean ended = false;
+            try {
+                ended = p.waitFor(COMMAND_MINUTES, TimeUnit.MINUTES);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new Refused("it was stopped");
+            } finally {
+                if (!ended) {
+                    p.descendants().forEach(ProcessHandle::destroyForcibly);
+                    p.destroyForcibly();
+                }
+            }
+            Seen seen = seen(prepared);
+            if (outside(seen) != null) throw new Refused(outside(seen));
+            if (seen.old() != null) throw new Refused("The app uses Python " + seen.old() + "; keeping a copy away from real data needs Python 3.11 or newer");
+            if (seen.watched().isEmpty()) throw new Refused(NOT_WATCHED);
+            if (!ended || p.exitValue() != 0) {
+                String last = new String(Files.readAllBytes(log), StandardCharsets.UTF_8).strip().lines().reduce((x, y) -> y).orElse("no output");
+                throw new Refused("the command \"" + String.join(" ", words) + "\" " + (ended ? "failed" : "took longer than " + COMMAND_MINUTES + " minutes") + ": "
+                        + server.clean(last.substring(0, Math.min(300, last.length()))) + more(seen));
+            }
+        }
+        try {
+            if (!server.hasTables()) throw new Refused("the commands made no table in the private PostgreSQL server. Do the variables you named set the app's database?");
+        } catch (SQLException e) {
+            throw new Refused("the private PostgreSQL server doesn't answer");
+        }
+    }
+
+    private void guard() throws IOException {
+        Files.createDirectories(boot);
+        Files.createDirectories(said);
+        try (InputStream in = IsolatedCopy.class.getResourceAsStream("/python/devbuddy_isolation.py")) {
+            if (in == null) throw new IOException("missing from this build: devbuddy_isolation.py");
+            Files.copy(in, boot.resolve("sitecustomize.py"), StandardCopyOption.REPLACE_EXISTING);
+        }
+    }
+
+    /** What the guard needs to know, and what the app needs to find its private server. */
+    private Map<String, String> guarded(Path tellsIn, Path top) throws IOException {
+        Map<String, String> env = new HashMap<>(serverEnv);
+        env.put("PYTHONDONTWRITEBYTECODE", "1"); // the app's own .venv is in the person's folder
+        env.put("DEVBUDDY_ISOLATION", tellsIn.toString());
+        env.put("DEVBUDDY_ISOLATION_COPY", root.toRealPath().toString());
+        env.put("DEVBUDDY_ISOLATION_HOME", top.toRealPath().toString());
+        env.put("DEVBUDDY_ISOLATION_WRITES", String.join(File.pathSeparator, System.getProperty("java.io.tmpdir"),
+                service.paths().root().resolve("tools").toString(), service.paths().root().resolve("code-check").toString()));
+        if (server != null) env.put("DEVBUDDY_ISOLATION_POSTGRES", String.valueOf(server.port()));
+        return env;
     }
 
     private void make(String commit, Path person, Path top, List<String> files) throws IOException, Git.GitException, Refused {
@@ -211,12 +321,7 @@ public final class IsolatedCopy implements AutoCloseable {
                        LinkedInstall linked) throws IOException, RepoProof.Refused, Refused {
         Path dir = folder.resolve(app.appPath()).normalize();
         linked.check(root, dir, System.getenv());
-        Files.createDirectories(boot);
-        Files.createDirectories(said);
-        try (InputStream in = IsolatedCopy.class.getResourceAsStream("/python/devbuddy_isolation.py")) {
-            if (in == null) throw new IOException("missing from this build: devbuddy_isolation.py");
-            Files.copy(in, boot.resolve("sitecustomize.py"), StandardCopyOption.REPLACE_EXISTING);
-        }
+        guard();
         String url = "http://127.0.0.1:" + port;
         String health = healthPath.isBlank() ? app.healthPath() : healthPath;
         List<String> known = RepoProof.words(start, appDir, dir);
@@ -225,14 +330,9 @@ public final class IsolatedCopy implements AutoCloseable {
                 app.hasJavaCodeMapSupport(), app.warnings(), app.appPath(), app.database(), app.testCommand(), app.pagesFrom());
         say.accept("Starting the copy, kept away from your real data...");
         try (OwnCode code = new OwnCode(service.paths().root(), root, dir)) {
-            Map<String, String> env = new HashMap<>(code.env(linked.first(root)));
+            Map<String, String> env = guarded(said, top);
+            env.putAll(code.env(linked.first(root)));
             env.put("PYTHONPATH", boot + File.pathSeparator + env.get("PYTHONPATH"));
-            env.put("PYTHONDONTWRITEBYTECODE", "1"); // the app's own .venv is in the person's folder
-            env.put("DEVBUDDY_ISOLATION", said.toString());
-            env.put("DEVBUDDY_ISOLATION_COPY", root.toRealPath().toString());
-            env.put("DEVBUDDY_ISOLATION_HOME", top.toRealPath().toString());
-            env.put("DEVBUDDY_ISOLATION_WRITES", String.join(File.pathSeparator, System.getProperty("java.io.tmpdir"),
-                    service.paths().root().resolve("tools").toString(), service.paths().root().resolve("code-check").toString()));
             String line = AppStarter.line(Stream.concat(given.prefix().stream(), known.stream()).toList());
             AppStarter.Started s = AppStarter.start(service, there, line, url, health, false, this::line, null, env, false);
             if (s.failure() != null) {
@@ -321,11 +421,16 @@ public final class IsolatedCopy implements AutoCloseable {
     }
 
     /** What the copy's programs said so far. {@code watched}: their process ids. */
-    record Seen(Set<Long> watched, Set<Path> databases, Set<String> blocked, Set<String> outside, String old) {}
+    record Seen(Set<Long> watched, Set<Path> databases, Set<String> blocked, Set<String> outside, String old, boolean postgres) {}
 
     private Seen seen() throws IOException {
-        Seen seen = new Seen(new TreeSet<>(), new TreeSet<>(), new TreeSet<>(), new TreeSet<>(), null);
+        return seen(said);
+    }
+
+    private static Seen seen(Path said) throws IOException {
+        Seen seen = new Seen(new TreeSet<>(), new TreeSet<>(), new TreeSet<>(), new TreeSet<>(), null, false);
         String old = null;
+        boolean postgres = false;
         if (Files.isDirectory(said)) try (Stream<Path> all = Files.list(said)) {
             for (Path f : all.toList()) {
                 for (String line : new String(Files.readAllBytes(f), StandardCharsets.UTF_8).split("\\R")) {
@@ -333,6 +438,7 @@ public final class IsolatedCopy implements AutoCloseable {
                     switch (w[0]) {
                         case "on" -> seen.watched().add(Long.parseLong(f.getFileName().toString().replace(".txt", "")));
                         case "old" -> old = w[1];
+                        case "postgres" -> postgres = true;
                         case "database" -> {
                             try {
                                 seen.databases().add(Path.of(w[1]));
@@ -349,10 +455,13 @@ public final class IsolatedCopy implements AutoCloseable {
                 }
             }
         }
-        return new Seen(seen.watched(), seen.databases(), seen.blocked(), seen.outside(), old);
+        return new Seen(seen.watched(), seen.databases(), seen.blocked(), seen.outside(), old, postgres);
     }
 
     private static String outside(Seen s) {
+        for (String b : s.blocked()) {
+            if (b.startsWith("server: ")) return "The copy tried to use another PostgreSQL server (" + b.substring(8) + "), and DevBuddy stopped it. The variables you named must set the app's whole database address";
+        }
         return s.outside().isEmpty() ? null : "The copy tried to open a database outside itself (" + s.outside().iterator().next()
                 + "), and DevBuddy stopped it. The app's settings name that file with its full path; a check needs a setting that is relative to the app's folder";
     }
@@ -372,6 +481,11 @@ public final class IsolatedCopy implements AutoCloseable {
             Seen seen = seen();
             if (answering.isEmpty() || !answering.stream().allMatch(p -> seen.watched().contains(p.pid()))) throw new Refused(NOT_WATCHED);
             if (outside(seen) != null) throw new Refused(outside(seen));
+            if (server != null) {
+                if (!seen.postgres()) throw new Refused("The copy hasn't used its private PostgreSQL server, so DevBuddy can't tell where its data goes. Do the variables you named set the app's database?" + more(seen));
+                if (!databases().isEmpty()) throw new Refused("The copy uses a SQLite database too, which a reset of PostgreSQL would not bring back");
+                return;
+            }
             if (databases().isEmpty()) throw new Refused(NO_DATABASE + more(seen));
             Path top = root.toRealPath();
             for (Path d : databases()) if (!d.toRealPath().startsWith(top)) throw new Refused(NOT_WATCHED);
@@ -413,6 +527,13 @@ public final class IsolatedCopy implements AutoCloseable {
         }
     }
 
+    /** Saves the state of the copy's private PostgreSQL database. */
+    public PostgresReset savePostgres() throws Refused, DatabaseReset.ResetFailed {
+        if (server == null) throw new IllegalStateException("this copy uses SQLite");
+        check();
+        return PostgresReset.take(server);
+    }
+
     Path root() {
         return root;
     }
@@ -425,6 +546,10 @@ public final class IsolatedCopy implements AutoCloseable {
         service.stopApp();
         if (!accounts.isEmpty()) service.awaitLogEnd();
         accounts.forEach(TestLogin::forget);
+        if (server != null) {
+            server.close();
+            if (Files.exists(server.folder())) say.accept("DevBuddy could not delete its private PostgreSQL server. Please delete " + server.folder() + ".");
+        }
         boolean all;
         synchronized (made) {
             all = LocalFiles.delete(made); // first: they may hold passwords

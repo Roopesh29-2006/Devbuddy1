@@ -3,6 +3,7 @@
 Python loads this file by itself, as "sitecustomize", through PYTHONPATH, before any code of the app. The app may then open
 SQLite databases inside its copy only, write files inside its copy and the temporary folder only, and may not connect to
 any other program or computer: a database server, a cache, a mail server or a payment service would be the real one.
+The only exception is the private PostgreSQL server that DevBuddy may have made for this copy.
 What was refused is told to DevBuddy in a file (paths, names and ports; never a value, a host name or SQL).
 
 It guards against accidents, not against an app that wants to get around it.
@@ -20,6 +21,7 @@ WRITES = os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC | os.O_APPEND
 # They reach a database or another computer in their own compiled code, where nothing here sees it.
 DRIVERS = frozenset("""psycopg psycopg_c psycopg_binary psycopg2 psycopg2cffi MySQLdb _mysql mariadb oracledb cx_Oracle pyodbc
 pymssql _mssql ibm_db duckdb lmdb plyvel leveldb apsw pysqlite3 sqlcipher3 pysqlcipher3 pycurl grpc zmq confluent_kafka uvloop""".split())
+POSTGRES = frozenset(["psycopg", "psycopg_c", "psycopg_binary", "psycopg2"])
 PATHS = {"os.remove": 1, "os.rmdir": 1, "os.truncate": 1, "os.rename": 2, "os.link": 2, "os.symlink": 2, "shutil.rmtree": 1, "shutil.move": 2,
          "os.chmod": 1, "os.utime": 1}
 PROGRAMS = frozenset(["os.system", "os.exec", "os.posix_spawn", "os.spawn", "os.startfile", "os.startfile/2"])
@@ -172,6 +174,72 @@ def connects(address):
     refuse("network", where, "the app tried to connect to another program or computer")
 
 
+def private(parts):
+    """The connection settings as one string, only when they mean the copy's own PostgreSQL server."""
+    parts = {k: str(v) for k, v in parts.items() if v is not None}
+    for key, name in (("host", "PGHOST"), ("port", "PGPORT")):
+        if not parts.get(key):
+            parts[key] = os.environ.get(name, "")
+    if parts["host"] != "127.0.0.1" or parts["port"] != PRIVATE or parts.get("hostaddr", "127.0.0.1") != "127.0.0.1" or "service" in parts:
+        refuse("server", "port " + (parts["port"] if parts["port"].isdigit() else "unknown"), "the app tried to use another database server")
+    parts["hostaddr"] = "127.0.0.1"  # written out, so that no variable or file of this computer can name another
+    say("postgres")
+    return " ".join("%s='%s'" % (k, v.replace("\\", "\\\\").replace("'", "\\'")) for k, v in parts.items())
+
+
+def psycopg2_checked(module):
+    make, parse = module._connect, module.parse_dsn
+
+    class connection(module.connection):
+        def __init__(self, dsn, *args, **more):
+            super().__init__(private(parse(dsn)), *args, **more)
+
+    def _connect(dsn, connection_factory=None, **more):
+        return make(private(parse(dsn)), connection_factory=connection_factory or connection, **more)
+
+    module.connection, module._connect = connection, _connect
+
+
+def psycopg_checked(module):
+    def checked(make):
+        @functools.wraps(make)
+        def connect(conninfo, *args, **more):
+            from psycopg.conninfo import conninfo_to_dict
+            return make(private(conninfo_to_dict(conninfo)), *args, **more)
+        return connect
+
+    known = [n for n in ("connect", "connect_start") if hasattr(module, n)]  # the second one since 3.3
+    if not known:
+        say("blocked", "driver", "psycopg")
+        raise ImportError("DevBuddy's safe copy: this version of psycopg can't be checked")
+    for name in known:
+        setattr(module, name, checked(getattr(module, name)))
+
+
+CHECKED = {"psycopg2._psycopg": psycopg2_checked, "psycopg.generators": psycopg_checked}
+
+
+class Checks:
+    """Puts the check into a PostgreSQL driver as it is loaded: it connects in compiled code, which no event tells of."""
+
+    @staticmethod
+    def find_spec(name, path=None, target=None):
+        if name not in CHECKED:
+            return None
+        for finder in sys.meta_path:
+            spec = None if finder is Checks else finder.find_spec(name, path, target)
+            if spec is not None:
+                load = spec.loader.exec_module
+
+                def exec_module(module):
+                    load(module)
+                    CHECKED[name](module)
+
+                spec.loader.exec_module = exec_module
+                return spec
+        return None
+
+
 def listens(address):
     if isinstance(address, tuple) and len(address) > 1 and not (str(address[0]).startswith("127.") or address[0] in ("localhost", "::1")):
         refuse("listen", "port %s" % address[1], "the app tried to listen to other computers")
@@ -182,7 +250,7 @@ def look(event, args):
         if isinstance(args[2], int) and args[2] & WRITES:
             writes(args[0])
     elif event == "import":
-        if args[0].partition(".")[0] in DRIVERS:
+        if args[0].partition(".")[0] in DRIVERS and not (PRIVATE and args[0].partition(".")[0] in POSTGRES):
             say("blocked", "driver", args[0].partition(".")[0])
             raise ImportError("DevBuddy's safe copy: %s is not available, because it could reach real data" % args[0], name=args[0])
     elif event == "sqlite3.connect":
@@ -224,6 +292,7 @@ def hook(event, args):
 
 
 SAYS = os.environ.get("DEVBUDDY_ISOLATION")
+PRIVATE = os.environ.get("DEVBUDDY_ISOLATION_POSTGRES")  # the port of the copy's own server
 if SAYS:
     COPY = real(os.environ["DEVBUDDY_ISOLATION_COPY"])
     HOME = [real(p) for p in os.environ["DEVBUDDY_ISOLATION_HOME"].split(os.pathsep) if p]
@@ -232,6 +301,8 @@ if SAYS:
         say("old", "%d.%d" % sys.version_info[:2])
         os._exit(97)  # before any code of the app
     without_attach()
+    if PRIVATE:
+        sys.meta_path.insert(0, Checks)
     sys.addaudithook(hook)
     say("on")
     if hasattr(os, "register_at_fork"):
