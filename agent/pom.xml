@@ -22,6 +22,7 @@
         <jsoup.version>1.17.2</jsoup.version>
         <!-- Latest stable on Maven Central (2026-12-09). -->
         <sqlite.version>3.55.0.0</sqlite.version>
+        <postgresql.version>42.7.15</postgresql.version>
         <junit.version>5.12.2</junit.version>
         <!-- The slf4j-api version ADK brings; the no-op binding only silences "No SLF4J providers". -->
         <slf4j.version>2.0.16</slf4j.version>
@@ -69,6 +70,12 @@
             <groupId>org.xerial</groupId>
             <artifactId>sqlite-jdbc</artifactId>
             <version>${sqlite.version}</version>
+        </dependency>
+        <dependency>
+            <!-- Only for the private PostgreSQL server DevBuddy starts for a safe copy (consistency). Never connects to the person's own. -->
+            <groupId>org.postgresql</groupId>
+            <artifactId>postgresql</artifactId>
+            <version>${postgresql.version}</version>
         </dependency>
         <dependency>
             <groupId>org.junit.jupiter</groupId>
