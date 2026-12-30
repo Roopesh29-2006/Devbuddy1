@@ -18,8 +18,12 @@ import java.util.regex.Pattern;
  *
  * <pre>
  * login: {page: /login, members: /profile}      optional: two test accounts are asked for when the check starts
+ * personal: [basket, profile]                   optional: things every customer has of their own
+ * shared: [stock, coupons]                      and things all customers have together
  * actions:
  *   - name: buy
+ *     touches: [basket, stock]                  what it changes, from the two lists; left out: not known
+ *     buys: true                                checked with one customer and with two
  *     request: POST /buy/1
  *     form: {amount: 1}                         or json: {...}; "{person}" becomes 1 or 2
  *     from: /product/1                          the page with the form: its hidden fields are sent too
@@ -28,11 +32,24 @@ import java.util.regex.Pattern;
  * </pre>
  * Never a password or a cookie of a real account: this file is not secret.
  */
-public record Actions(Login login, List<Action> all) {
+public record Actions(Login login, List<Action> all, Set<String> personal) {
 
     public record Login(String page, String members) {}
 
-    public record Action(String name, String method, String path, Map<String, String> form, String json, String from, List<String> needs, boolean onlyPrepares) {}
+    public record Action(String name, String method, String path, Map<String, String> form, String json, String from, List<String> needs, boolean onlyPrepares,
+                         List<String> touches, boolean buys) {
+        /** {@code touches} null: the file doesn't say. */
+        public Action(String name, String method, String path, Map<String, String> form, String json, String from, List<String> needs, boolean onlyPrepares) {
+            this(name, method, path, form, json, from, needs, onlyPrepares, null, false);
+        }
+    }
+
+    /** One pair, done by the same customer or by two. {@code why}: why it is checked although the file says the two share nothing, else null. */
+    public record Check(Pair pair, boolean same, String why) {
+        public String name() {
+            return pair.name() + (same ? " (same customer)" : " (two customers)");
+        }
+    }
 
     /** Two actions that are done at the same moment; the same one twice too. */
     public record Pair(Action a, Action b) {
@@ -42,7 +59,7 @@ public record Actions(Login login, List<Action> all) {
     }
 
     private static final Pattern REQUEST = Pattern.compile("(GET|POST|PUT|PATCH|DELETE) (/\\S*)");
-    private static final Set<String> KEYS = Set.of("name", "request", "form", "json", "from", "needs", "only_prepares");
+    private static final Set<String> KEYS = Set.of("name", "request", "form", "json", "from", "needs", "only_prepares", "touches", "buys");
 
     public static Actions read(Path file) throws Unusable {
         try {
@@ -54,12 +71,15 @@ public record Actions(Login login, List<Action> all) {
 
     public static Actions parse(String text) throws Unusable {
         if (!(Rules.yaml(text) instanceof Map<?, ?> top) || !(top.get("actions") instanceof List<?> list) || list.isEmpty()) throw new Unusable("the actions file needs a list named \"actions\"");
-        for (Object k : top.keySet()) if (!Set.of("login", "actions").contains(String.valueOf(k))) throw new Unusable("the actions file: unknown word \"" + k + "\"");
+        for (Object k : top.keySet()) if (!Set.of("login", "actions", "personal", "shared").contains(String.valueOf(k))) throw new Unusable("the actions file: unknown word \"" + k + "\"");
         Login login = null;
         if (top.get("login") != null) {
             if (!(top.get("login") instanceof Map<?, ?> l) || !l.keySet().equals(Set.of("page", "members"))) throw new Unusable("login needs a page and a members page, and nothing else");
             login = new Login(path(l.get("page"), "login"), path(l.get("members"), "login"));
         }
+        Set<String> personal = things(top.get("personal"), "personal");
+        Set<String> shared = things(top.get("shared"), "shared");
+        for (String s : personal) if (shared.contains(s)) throw new Unusable("\"" + s + "\" is both personal and shared");
         List<Action> out = new ArrayList<>();
         for (Object o : list) {
             if (!(o instanceof Map<?, ?> m) || !(m.get("name") instanceof String name) || name.isBlank()) throw new Unusable("action " + (out.size() + 1) + " needs a name");
@@ -84,15 +104,25 @@ public record Actions(Login login, List<Action> all) {
             List<String> needs = new ArrayList<>();
             if (m.get("needs") instanceof List<?> l) l.forEach(x -> needs.add(String.valueOf(x)));
             else if (m.get("needs") != null) throw new Unusable("the action \"" + name + "\": needs is a list of action names");
-            out.add(new Action(name, request.group(1), path(request.group(2), name), form, json, m.get("from") == null ? null : path(m.get("from"), name), List.copyOf(needs), Boolean.TRUE.equals(m.get("only_prepares"))));
+            Set<String> touches = m.get("touches") == null ? null : things(m.get("touches"), "touches of \"" + name + "\"");
+            if (touches != null) for (String t : touches) if (!personal.contains(t) && !shared.contains(t)) throw new Unusable("the action \"" + name + "\" touches \"" + t + "\", which is not in the lists personal or shared");
+            out.add(new Action(name, request.group(1), path(request.group(2), name), form, json, m.get("from") == null ? null : path(m.get("from"), name), List.copyOf(needs), Boolean.TRUE.equals(m.get("only_prepares")), touches == null ? null : List.copyOf(touches), Boolean.TRUE.equals(m.get("buys"))));
         }
         Set<String> before = new java.util.HashSet<>();
         for (Action a : out) before.add(a.name());
         for (Action a : out) for (String n : a.needs()) if (!before.contains(n) || n.equals(a.name())) throw new Unusable("the action \"" + a.name() + "\" needs \"" + n + "\", which is not another action");
-        Actions all = new Actions(login, List.copyOf(out));
+        Actions all = new Actions(login, List.copyOf(out), personal);
         for (Action a : out) all.first(a, new ArrayList<>());
         if (all.pairs().isEmpty()) throw new Unusable("every action only prepares, so there is nothing to check");
         return all;
+    }
+
+    private static Set<String> things(Object o, String where) throws Unusable {
+        Set<String> out = new java.util.LinkedHashSet<>();
+        if (o == null) return out;
+        if (!(o instanceof List<?> l)) throw new Unusable(where + " must be a list of names");
+        for (Object x : l) out.add(String.valueOf(x));
+        return out;
     }
 
     private static String path(Object o, String where) throws Unusable {
@@ -119,6 +149,20 @@ public record Actions(Login login, List<Action> all) {
             if (!out.contains(need)) out.add(need);
         }
         way.remove(a.name());
+        return out;
+    }
+
+    /** How a pair is checked: a personal thing in common needs one customer, a shared thing two. Empty: both say what they touch, and share nothing. */
+    public List<Check> checks(Pair p) {
+        List<String> a = p.a().touches();
+        List<String> b = p.b().touches();
+        boolean known = a != null && b != null;
+        List<String> common = known ? a.stream().filter(b::contains).toList() : List.of();
+        if (known && common.isEmpty()) return List.of();
+        boolean all = !known || p.a().buys() || p.b().buys();
+        List<Check> out = new ArrayList<>();
+        if (all || common.stream().anyMatch(personal::contains)) out.add(new Check(p, true, null));
+        if (all || !common.stream().allMatch(personal::contains)) out.add(new Check(p, false, null));
         return out;
     }
 

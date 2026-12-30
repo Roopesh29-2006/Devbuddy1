@@ -205,13 +205,7 @@ public final class PostgresReset implements AutoCloseable {
     }
 
     private State state(Statement s) throws SQLException {
-        List<String> each = new ArrayList<>();
-        for (Source t : tables(c)) each.add(sum(t.name(), "devbuddy_row::text", (t.view() ? "" : "ONLY ") + t.name() + " AS devbuddy_row"));
-        each.add(sum(LARGE, "loid || ' ' || pageno || ' ' || encode(data, 'hex')", "pg_largeobject"));
-        Map<String, Table> all = new TreeMap<>();
-        try (ResultSet r = s.executeQuery(String.join(" UNION ALL ", each))) {
-            while (r.next()) all.put(r.getString(1), new Table(r.getLong(2), r.getString(3)));
-        }
+        Map<String, Table> all = sums(c);
         List<String> names = strings(s, "SELECT format('%I.%I', n.nspname, c.relname) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.relkind = 'S' AND " + OURS);
         Map<String, Counter> counters = new TreeMap<>();
         if (!names.isEmpty()) try (ResultSet r = s.executeQuery(String.join(" UNION ALL ", names.stream().map(n -> "SELECT " + literal(n) + ", last_value, is_called FROM " + n).toList()))) {
@@ -224,6 +218,18 @@ public final class PostgresReset implements AutoCloseable {
                 + " UNION ALL SELECT concat_ws(' ', 't', t.oid, c.oid, t.tgenabled)" + from + "JOIN pg_trigger t ON t.tgrelid = c.oid WHERE " + OURS
                 + " UNION ALL SELECT concat_ws(' ', 's', q.*::text)" + from + "JOIN pg_sequence q ON q.seqrelid = c.oid WHERE " + OURS + ") y ORDER BY x");
         return new State(all, counters, sha(String.join("\n", structure)));
+    }
+
+    /** The rows of every table, as a number and a checksum. */
+    static Map<String, Table> sums(Connection c) throws SQLException {
+        List<String> each = new ArrayList<>();
+        for (Source t : tables(c)) each.add(sum(t.name(), "devbuddy_row::text", (t.view() ? "" : "ONLY ") + t.name() + " AS devbuddy_row"));
+        each.add(sum(LARGE, "loid || ' ' || pageno || ' ' || encode(data, 'hex')", "pg_largeobject"));
+        Map<String, Table> all = new TreeMap<>();
+        try (Statement s = c.createStatement(); ResultSet r = s.executeQuery(String.join(" UNION ALL ", each))) {
+            while (r.next()) all.put(r.getString(1), new Table(r.getLong(2), r.getString(3)));
+        }
+        return all;
     }
 
     private static String sum(String name, String row, String from) {
@@ -255,7 +261,7 @@ public final class PostgresReset implements AutoCloseable {
         return "'" + s.replace("'", "''") + "'";
     }
 
-    private static String sha(String s) {
+    static String sha(String s) {
         try {
             return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(s.getBytes(StandardCharsets.UTF_8)));
         } catch (NoSuchAlgorithmException e) {

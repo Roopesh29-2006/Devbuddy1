@@ -3,23 +3,30 @@ package com.proofix.agent.consistency;
 import com.proofix.agent.consistency.Checker.Answer;
 import com.proofix.agent.consistency.Checker.Reading;
 import com.proofix.agent.consistency.DatabaseReset.ResetFailed;
-import com.proofix.agent.polyglot.IsolatedCopy;
 
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.Map;
+import java.util.TreeMap;
+import java.util.function.LongSupplier;
 
-/** A safe copy with a private PostgreSQL server, as the {@link PairRunner} uses it. */
+/** A running app and its private PostgreSQL server, as the {@link PairRunner} uses them. How the app was started is not its business. */
 final class PostgresPlace implements PairRunner.Place {
 
-    private final IsolatedCopy copy;
+    private final String baseUrl;
+    private final PrivatePostgres server;
+    private final LongSupplier refused;
+    private final SqlitePlace.Ask<Void> check;
     /** Only reads; it ends with the server. */
     private final Connection reader;
 
-    PostgresPlace(IsolatedCopy copy) throws ResetFailed {
-        this.copy = copy;
+    PostgresPlace(String baseUrl, PrivatePostgres server, LongSupplier refused, SqlitePlace.Ask<Void> check) throws ResetFailed {
+        this.baseUrl = baseUrl;
+        this.server = server;
+        this.refused = refused;
+        this.check = check;
         try {
-            reader = copy.postgres().admin();
+            reader = server.admin();
             reader.setAutoCommit(false);
             reader.setReadOnly(true);
         } catch (SQLException e) {
@@ -29,7 +36,7 @@ final class PostgresPlace implements PairRunner.Place {
 
     @Override
     public String baseUrl() {
-        return copy.baseUrl();
+        return baseUrl;
     }
 
     @Override
@@ -61,27 +68,42 @@ final class PostgresPlace implements PairRunner.Place {
 
     @Override
     public PairRunner.Saved save() throws ResetFailed {
-        try {
-            PostgresReset saved = copy.savePostgres();
-            return new PairRunner.Saved() {
-                @Override
-                public void reset() throws ResetFailed {
-                    saved.reset(); // proves itself, or fails
-                }
+        check();
+        PostgresReset saved = PostgresReset.take(server);
+        return new PairRunner.Saved() {
+            @Override
+            public void reset() throws ResetFailed {
+                saved.reset(); // proves itself, or fails
+            }
 
-                @Override
-                public void close() {
-                    saved.close();
-                }
-            };
-        } catch (IsolatedCopy.Refused e) {
-            throw new ResetFailed(e.getMessage());
+            @Override
+            public void close() {
+                saved.close();
+            }
+        };
+    }
+
+    @Override
+    public Map<String, String> tables() throws ResetFailed {
+        try {
+            PostgresReset.quiet(reader);
+            Map<String, String> out = new TreeMap<>();
+            PostgresReset.sums(reader).forEach((name, t) -> out.put(name.replaceFirst("^public\\.", ""), t.rows() + " " + t.sum()));
+            reader.commit();
+            return out;
+        } catch (SQLException e) {
+            throw new ResetFailed("the copy's database could not be read" + PostgresReset.why(e));
         }
     }
 
     @Override
+    public void check() throws ResetFailed {
+        check.get();
+    }
+
+    @Override
     public long lockedLines() {
-        return copy.lockedLines();
+        return refused.getAsLong();
     }
 
     @Override

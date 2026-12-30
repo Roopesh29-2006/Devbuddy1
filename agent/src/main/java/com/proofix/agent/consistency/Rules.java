@@ -37,12 +37,14 @@ import java.util.regex.Pattern;
  *   - {name: ..., kind: used_once, table: t, key: [token]}          at most one row for each key
  *   - {name: ..., kind: unique, table: t, columns: [email]}         no two rows with the same value
  *   - {name: ..., kind: sum, table: t, total: "x - y", parts: {table: p, key: t_id, value: "amount"}}
+ *   - {name: ..., kind: basket, table: b, where: {status: Open}, owner: owner_id,       which products, how many of each, how many baskets;
+ *      lines: {table: l, key: basket_id, product: product_id, count: quantity}}         owner may be left out; else one open basket for each owner
  * </pre>
  * Every kind may have {@code where: {column: value}}.
  */
 public final class Rules {
 
-    enum Kind { NEVER_NEGATIVE, USED_ONCE, UNIQUE, SUM }
+    enum Kind { NEVER_NEGATIVE, USED_ONCE, UNIQUE, SUM, BASKET }
 
     record Rule(String name, Kind kind, String table, String value, List<String> key, String partsTable, String partsKey, String partsValue,
                 Map<String, Object> where) {}
@@ -56,7 +58,7 @@ public final class Rules {
 
     private static final Pattern NAME = Pattern.compile("[A-Za-z_][A-Za-z0-9_]*");
     private static final Pattern VALUE = Pattern.compile("\\s*([+-]?)\\s*([A-Za-z_][A-Za-z0-9_]*)");
-    private static final Set<String> KEYS = Set.of("name", "kind", "table", "value", "key", "columns", "total", "parts", "where");
+    private static final Set<String> KEYS = Set.of("name", "kind", "table", "value", "key", "columns", "total", "parts", "where", "owner", "lines");
     private static final int MONEY = 4;
 
     private final List<Rule> all;
@@ -87,7 +89,7 @@ public final class Rules {
             try {
                 kind = Kind.valueOf(text(r, "kind", at).toUpperCase(Locale.ROOT));
             } catch (IllegalArgumentException e) {
-                throw new Unusable("rule " + at + ": the kind must be never_negative, used_once, unique or sum");
+                throw new Unusable("rule " + at + ": the kind must be never_negative, used_once, unique, sum or basket");
             }
             String name = text(r, "name", at);
             if (out.stream().anyMatch(x -> x.name().equals(name))) throw new Unusable("two rules are named \"" + name + "\"");
@@ -99,6 +101,13 @@ public final class Rules {
                 case NEVER_NEGATIVE -> new Rule(name, kind, table, value(r.get("value"), at), List.of(), null, null, null, where);
                 case USED_ONCE -> new Rule(name, kind, table, null, names(r.get("key"), at), null, null, null, where);
                 case UNIQUE -> new Rule(name, kind, table, null, names(r.get("columns"), at), null, null, null, where);
+                case BASKET -> {
+                    if (!(r.get("lines") instanceof Map<?, ?> l) || !l.keySet().equals(Set.of("table", "key", "product", "count"))) {
+                        throw new Unusable("rule " + at + ": lines needs table, key, product and count");
+                    }
+                    yield new Rule(name, kind, table, r.get("owner") == null ? null : name(r.get("owner"), at), List.of(name(l.get("product"), at)), name(l.get("table"), at),
+                            name(l.get("key"), at), name(l.get("count"), at), where);
+                }
                 case SUM -> {
                     if (!(r.get("parts") instanceof Map<?, ?> p) || !p.keySet().equals(Set.of("table", "key", "value"))) {
                         throw new Unusable("rule " + at + ": parts needs table, key and value");
@@ -217,12 +226,13 @@ public final class Rules {
     private static boolean fits(Connection c, Rule r) throws SQLException, Unusable {
         Set<String> has = has(c, r.table());
         if (has.isEmpty()) return false;
-        List<String> needs = new ArrayList<>(r.key());
+        List<String> needs = new ArrayList<>(r.kind() == Kind.BASKET ? List.of() : r.key());
         needs.addAll(r.where().keySet());
         if (r.value() != null) columns(r.value()).forEach(x -> needs.add(x.substring(1)));
         missing(r, r.table(), needs, has);
-        if (r.kind() == Kind.SUM) {
+        if (r.partsTable() != null) {
             List<String> parts = new ArrayList<>(List.of(r.partsKey()));
+            if (r.kind() == Kind.BASKET) parts.addAll(r.key());
             columns(r.partsValue()).forEach(x -> parts.add(x.substring(1)));
             missing(r, r.partsTable(), parts, has(c, r.partsTable()));
             if (primary(c, r.table()) == null) throw new Unusable("the rule \"" + r.name() + "\": the table " + r.table() + " has no single primary key");
@@ -320,6 +330,21 @@ public final class Rules {
                     while (s.next()) { // how often each key is there; the keys themselves are never kept
                         if (s.getInt(1) > 1) broken++;
                         values.add(s.getString(1));
+                    }
+                }
+            }
+            case BASKET -> {
+                Map<String, Map<String, BigDecimal>> lines = new java.util.HashMap<>();
+                try (Statement q = c.createStatement(); ResultSet s = q.executeQuery("SELECT \"" + r.partsKey() + "\", \"" + r.key().get(0) + "\", \"" + r.partsValue() + "\" FROM \"" + r.partsTable() + "\"")) {
+                    while (s.next()) lines.computeIfAbsent(String.valueOf(s.getString(1)), k -> new TreeMap<>()).merge(String.valueOf(s.getString(2)), number(s, 3), BigDecimal::add);
+                }
+                Map<String, Integer> owners = new java.util.HashMap<>();
+                try (PreparedStatement q = where(c, "SELECT \"" + primary(c, r.table()) + "\"" + (r.value() == null ? "" : ", \"" + r.value() + "\"") + " FROM \"" + r.table() + "\"", r, ""); ResultSet s = q.executeQuery()) {
+                    while (s.next()) {
+                        List<String> in = new ArrayList<>();
+                        lines.getOrDefault(s.getString(1), Map.of()).forEach((product, n) -> in.add(product + " x " + n.stripTrailingZeros().toPlainString()));
+                        values.add(in.isEmpty() ? "empty" : String.join(", ", in));
+                        if (r.value() != null && s.getString(2) != null && owners.merge(s.getString(2), 1, Integer::sum) == 2) broken++;
                     }
                 }
             }

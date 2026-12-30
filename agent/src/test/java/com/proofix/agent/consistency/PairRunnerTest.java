@@ -132,7 +132,7 @@ class PairRunnerTest {
     private int check(String actions, int runs, String typed) throws Exception {
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         try (PolyglotRepoService service = new PolyglotRepoService(dir.resolve("data"))) {
-            return ConsistencyCommand.check(service, repo.dir, PYTHON + " -m flask --app app run", null, Actions.parse(actions), Rules.parse(RULES), runs,
+            return ConsistencyCommand.check(service, repo.dir, PYTHON + " -m flask --app app run", null, Actions.parse("shared: [all]\n" + actions), Rules.parse(RULES), runs,
                     new BufferedReader(new StringReader(typed)), new PrintStream(bytes, true, StandardCharsets.UTF_8));
         } finally {
             said = bytes.toString(StandardCharsets.UTF_8);
@@ -140,12 +140,12 @@ class PairRunnerTest {
     }
 
     private static String action(String name) {
-        return "  - {name: " + name + ", request: POST /" + name + "}\n";
+        return "  - {name: " + name + ", request: POST /" + name + ", touches: [all]}\n";
     }
 
     /** The part of the text about "name + name". */
     private String about(String name) {
-        int at = said.indexOf(name + " + " + name + ": ");
+        int at = said.indexOf(name + " + " + name + " (two customers): ");
         assertTrue(at >= 0, said);
         java.util.regex.Matcher m = java.util.regex.Pattern.compile("\\n(?! )").matcher(said);
         return said.substring(at, m.find(at) ? m.start() : said.length());
@@ -181,7 +181,7 @@ class PairRunnerTest {
 
     @Test
     void twoAccountsKeepTheirLoginsAndTheirPasswordsStayHidden() throws Exception {
-        String actions = "login: {page: /login, members: /me}\nactions:\n  - {name: member, request: POST /buy-as-member, from: /buy-as-member}\n";
+        String actions = "login: {page: /login, members: /me}\nactions:\n  - {name: member, request: POST /buy-as-member, from: /buy-as-member, touches: [all]}\n";
         assertEquals(ConsistencyCommand.NOT_CLEAN, check(actions, 6, "ann\ncanary-Pw-ann\nbob\ncanary-Pw-bob\ny\ny\n"));
         assertTrue(about("member").contains("INCONSISTENT"), said);
         assertFalse(said.contains("canary"), said);
@@ -199,19 +199,23 @@ class PairRunnerTest {
         assertFalse(said.contains("Rules checked"), said);
     }
 
+    private static Result result(int overlapped, Map<Bucket, Integer> buckets, String notReliable) {
+        return new Result("a", null, 60, overlapped, buckets, Map.of(), Map.of(), List.of(), PairRunner.Answers.NONE, notReliable, null);
+    }
+
     @Test
     void onlyConsistentRunsThatOverlappedAreClean() {
-        assertFalse(new Result("a", 60, 0, Map.of(), Map.of(), Map.of(), List.of(), null, null).clean());
-        assertFalse(new Result("a", 60, 60, Map.of(Bucket.CONSISTENT, 59, Bucket.LOCKED, 1), Map.of(), Map.of(), List.of(), null, null).clean());
-        assertFalse(new Result("a", 60, 60, Map.of(Bucket.CONSISTENT, 60), Map.of(), Map.of(), List.of(), "why", null).clean());
-        assertTrue(new Result("a", 60, 50, Map.of(Bucket.CONSISTENT, 50), Map.of(), Map.of(), List.of(), null, null).clean());
-        String text = ConsistencyCommand.text(List.of(new Result("a", 60, 0, Map.of(), Map.of(), Map.of(), List.of(), null, null)), List.of("r"));
+        assertFalse(result(0, Map.of(), null).clean());
+        assertFalse(result(60, Map.of(Bucket.CONSISTENT, 59, Bucket.LOCKED, 1), null).clean());
+        assertFalse(result(60, Map.of(Bucket.CONSISTENT, 60), "why").clean());
+        assertTrue(result(50, Map.of(Bucket.CONSISTENT, 50), null).clean());
+        String text = Report.text(List.of(result(0, Map.of(), null)), Map.of("r", 1), List.of(), false);
         assertTrue(text.contains("NOT COVERED: no run overlapped. 0 of 60 runs overlapped."), text);
     }
 
     @Test
     void theActionsFileIsChecked() throws Exception {
-        assertEquals(3, Actions.parse("actions:\n" + action("a") + action("b")).pairs().size());
+        assertEquals(3, Actions.parse("shared: [all]\nactions:\n" + action("a") + action("b")).pairs().size());
         for (String bad : List.of("actions: []", "actions:\n  - {name: a, request: POST http://example.com/}", "actions:\n  - {name: a, request: POST //example.com/}",
                 "actions:\n  - {name: a, request: POST /a, needs: [b]}", "actions:\n  - {name: a, request: POST /a, needs: [b]}\n  - {name: b, request: POST /b, needs: [a]}",
                 "actions:\n  - {name: a, request: POST /a, password: x}", "actions:\n  - {name: a, request: POST /a, only_prepares: true}")) {

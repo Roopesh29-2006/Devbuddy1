@@ -26,10 +26,15 @@ import java.util.stream.Collectors;
 final class Person {
 
     /** {@code status} 0: no answer. {@code locked}: the answer itself says that the database refused. Times are {@link System#nanoTime}. */
-    record Said(int status, String place, boolean limited, boolean locked, long from, long to) {
+    record Said(int status, String place, String page, boolean limited, boolean locked, long from, long to) {
         /** The same answer again has the same outcome; numbers in the address may differ. */
         String outcome() {
             return status + (place.isEmpty() ? "" : " " + place);
+        }
+
+        /** The outcome and which page it was: an error page may have the same status as the right one. */
+        String seen() {
+            return outcome() + "|" + page;
         }
 
         double ms() {
@@ -97,10 +102,39 @@ final class Person {
             learn(r);
             String place = r.headers().firstValue("Location").map(l -> l.replaceFirst("^https?://[^/]*", "").replaceFirst("[?#].*", "").replaceAll("\\d+", "#")).orElse("");
             boolean limited = r.statusCode() == 429 || r.statusCode() == 503 && r.headers().firstValue("Retry-After").isPresent();
-            return new Said(r.statusCode(), place, limited, r.statusCode() != 429 && r.body().length() < 5_000_000 && r.statusCode() >= 500 && r.body().matches(refused), from, to);
+            return new Said(r.statusCode(), place, r.statusCode() / 100 == 3 ? "" : page(r), limited, r.statusCode() != 429 && r.body().length() < 5_000_000 && r.statusCode() >= 500 && r.body().matches(refused), from, to);
         } catch (IOException e) {
-            return new Said(0, "", false, false, from, System.nanoTime());
+            return new Said(0, "", "", false, false, from, System.nanoTime());
         }
+    }
+
+    /** What tells one page from another: the title, the names in JSON, or a short text; without numbers. */
+    private static String page(HttpResponse<String> r) {
+        String type = r.headers().firstValue("Content-Type").orElse("").toLowerCase(java.util.Locale.ROOT);
+        String what = "";
+        if (r.body().length() > 5_000_000) return what;
+        if (type.contains("html") && r.body().toLowerCase(java.util.Locale.ROOT).contains("<title")) {
+            what = Jsoup.parse(r.body()).title();
+        } else if (type.contains("json")) {
+            try {
+                var names = new java.util.TreeSet<String>();
+                new com.fasterxml.jackson.databind.ObjectMapper().readTree(r.body()).fieldNames().forEachRemaining(names::add);
+                what = names.toString();
+            } catch (IOException e) {
+                what = "not JSON";
+            }
+        } else if (r.body().length() < 300) {
+            what = r.body();
+        }
+        return what.replaceAll("\\d+", "#").strip();
+    }
+
+    /** {@code r} with the cookies this person has now. */
+    HttpRequest fresh(HttpRequest r) {
+        HttpRequest.Builder b = HttpRequest.newBuilder(r, (name, value) -> !name.equalsIgnoreCase("Cookie"));
+        Map<String, String> mine = cookies();
+        if (!mine.isEmpty()) b.header("Cookie", mine.entrySet().stream().map(e -> e.getKey() + "=" + e.getValue()).collect(Collectors.joining("; ")));
+        return b.build();
     }
 
     private String page(String path) throws IOException, InterruptedException {

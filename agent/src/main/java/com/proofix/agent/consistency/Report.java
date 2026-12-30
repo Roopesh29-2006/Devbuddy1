@@ -1,0 +1,71 @@
+package com.proofix.agent.consistency;
+
+import com.proofix.agent.consistency.Checker.Bucket;
+import com.proofix.agent.consistency.PairRunner.Answers;
+import com.proofix.agent.consistency.PairRunner.Result;
+
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Map;
+import java.util.stream.Collectors;
+
+/** The result in plain words: broken pairs first, the most often broken at the top; clean ones last. Numbers and names only. */
+final class Report {
+    private Report() {}
+
+    /** {@code watched}: rules with the most rows each has watched. {@code skipped}: pairs that were not run, with the reason. */
+    static String text(List<Result> all, Map<String, Integer> watched, List<String> skipped, boolean postgres) {
+        StringBuilder s = new StringBuilder();
+        for (Result r : all.stream().sorted(Comparator.comparingInt(Report::order).thenComparingInt(r -> -r.count(Bucket.INCONSISTENT) - r.count(Bucket.HALF_DONE) - r.answers().errors())).toList()) {
+            s.append(r.pair()).append(": ");
+            if (r.notCovered() != null) {
+                s.append("NOT COVERED: ").append(r.notCovered()).append(".\n");
+            } else {
+                String of = " of " + r.overlapped() + " runs";
+                s.append(String.join(". ", headlines(r))).append(". ").append(r.overlapped()).append(" of ").append(r.runs()).append(" runs overlapped.\n");
+                r.brokenRules().forEach((rule, n) -> s.append("    broke \"").append(rule).append("\" in ").append(n).append(of).append('\n'));
+                r.impossible().forEach((rule, n) -> s.append("    values of \"").append(rule).append("\" that neither order gives (a lost or an extra change) in ").append(n).append(of).append('\n'));
+                for (Bucket b : Bucket.values()) if (r.count(b) > 0) s.append("    ").append(r.count(b)).append(": ").append(b.words).append('\n');
+                Answers a = r.answers();
+                if (a.strange() > 0) {
+                    s.append("    an answer that neither order gives in ").append(a.strange()).append(of).append(" (")
+                            .append(a.kinds().entrySet().stream().map(e -> e.getKey() + ": " + e.getValue()).collect(Collectors.joining("; "))).append(")");
+                    if (a.saved() > 0) s.append("; in ").append(a.saved()).append(" of them the data was saved correctly all the same");
+                    s.append('\n');
+                }
+                if (a.differ()) s.append("    answers not compared: the same order gave different answers without any overlap\n");
+                for (String rule : r.brokenAnyway()) s.append("    \"").append(rule).append("\" is also broken without any overlap: an ordinary bug\n");
+            }
+            if (r.why() != null) s.append("    run because ").append(r.why()).append('\n');
+        }
+        if (!skipped.isEmpty()) s.append("Not checked:\n");
+        for (String x : skipped) s.append("    ").append(x).append('\n');
+        s.append("Rules checked: ").append(watched.entrySet().stream().map(e -> e.getKey() + " (" + e.getValue() + " watched)").collect(Collectors.joining(", "))).append(".\n");
+        if (postgres) s.append("Checked on a private PostgreSQL server, with the app's own settings. Clean means that none of these runs went wrong, not that none ever can.\n");
+        else s.append("SQLite lets one request write at a time. A refused overlap says nothing about what the app would do on a database server such as PostgreSQL.\n");
+        return s.toString();
+    }
+
+    private static List<String> headlines(Result r) {
+        List<String> out = new ArrayList<>();
+        Answers a = r.answers();
+        if (r.notReliable() != null) out.add("NOT RELIABLE: " + r.notReliable());
+        else if (r.count(Bucket.INCONSISTENT) > 0) out.add("INCONSISTENT");
+        if (r.count(Bucket.HALF_DONE) > 0) out.add("HALF DONE");
+        if (a.errors() > 0) out.add((a.silent() == a.errors() ? "NO ANSWER in " : "SERVER ERROR in ") + a.errors() + " of " + r.overlapped() + " runs");
+        if (a.other() > 0) out.add("ANSWER THAT NEITHER ORDER GIVES in " + a.other() + " of " + r.overlapped() + " runs");
+        if (out.isEmpty()) out.add(r.overlapped() == 0 ? "NOT COVERED: no run overlapped" : r.clean() ? "clean" : "NOT PROVEN SAFE");
+        return out;
+    }
+
+    private static int order(Result r) {
+        if (r.notCovered() != null) return 7;
+        if (r.count(Bucket.INCONSISTENT) > 0 && r.notReliable() == null) return 0;
+        if (r.count(Bucket.HALF_DONE) > 0) return 1;
+        if (r.answers().errors() > 0) return 2;
+        if (r.answers().other() > 0) return 3;
+        if (r.notReliable() != null) return 5;
+        return r.clean() ? 6 : 4;
+    }
+}

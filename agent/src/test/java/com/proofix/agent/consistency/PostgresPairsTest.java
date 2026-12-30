@@ -101,7 +101,7 @@ class PostgresPairsTest {
     Path dir;
 
     private static String about(String said, String name) {
-        int at = said.indexOf(name + " + " + name + ": ");
+        int at = said.indexOf(name + " + " + name + " (two customers): ");
         assertTrue(at >= 0, said);
         java.util.regex.Matcher m = java.util.regex.Pattern.compile("\\n(?! )").matcher(said);
         return said.substring(at, m.find(at) ? m.start() : said.length());
@@ -125,8 +125,8 @@ class PostgresPairsTest {
         List<String> names = List.of(group.split(" "));
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         PostgresSetup setup = PostgresSetup.parse("env: {SHOP_DB: \"{url}\"}\ncommands: [" + PYTHON + " fill.py]\n");
-        StringBuilder actions = new StringBuilder("actions:\n");
-        for (String n : names) actions.append("  - {name: ").append(n).append(", request: POST /").append(n).append(n.equals("deadlock") ? ", form: {who: \"{person}\"}" : "").append("}\n");
+        StringBuilder actions = new StringBuilder("shared: [all]\nactions:\n");
+        for (String n : names) actions.append("  - {name: ").append(n).append(", request: POST /").append(n).append(n.equals("deadlock") ? ", form: {who: \"{person}\"}" : "").append(", touches: [all]}\n");
         int code;
         try (PolyglotRepoService service = new PolyglotRepoService(dir.resolve("data"))) {
             code = ConsistencyCommand.check(service, repo.dir, PYTHON + " -m flask --app app run", setup, Actions.parse(actions.toString()), Rules.parse(RULES), 5,
@@ -143,7 +143,7 @@ class PostgresPairsTest {
                 case "careless" -> assertTrue(it.contains("INCONSISTENT") && it.contains("values of \"stock\" that neither order gives"), said);
                 case "voucher" -> assertTrue(it.contains("INCONSISTENT") && it.contains("broke \"voucher\" in "), said);
                 case "careful" -> assertTrue(it.contains(": clean. 5 of 5 runs overlapped."), said);
-                case "first" -> assertTrue(it.contains("NOT PROVEN SAFE") && it.contains("the app failed: server error or no answer"), said);
+                case "first" -> assertTrue(it.contains(": SERVER ERROR in ") && it.contains("an answer that neither order gives in ") && it.contains("(status 500: "), said);
                 default -> {
                     assertTrue(it.contains("NOT PROVEN SAFE") && it.contains("the app refused the overlap: deadlock, lock timeout or \"could not serialize\""), said);
                     assertFalse(it.contains("INCONSISTENT") || it.contains("clean"), said);
