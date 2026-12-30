@@ -17,8 +17,8 @@ import java.util.TreeMap;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
- * Puts the database of a {@link PrivatePostgres} back to one moment, while the app stays connected: the rows of every table
- * that changed, and the counters behind automatic numbers, which PostgreSQL itself never takes back, not even after a rollback.
+ * Puts the database of a {@link PrivatePostgres} back to one moment, while the app stays connected: the rows that differ, and
+ * only those, so that tables don't grow from reset to reset, and the counters behind automatic numbers, which PostgreSQL itself never takes back, not even after a rollback.
  *
  * <p>Every reset proves itself: the number of rows and a checksum of the rows of every table, and every counter, are read from
  * the database again and compared with those of the saved moment. Anything else than equal is {@link ResetFailed}.
@@ -28,7 +28,7 @@ public final class PostgresReset implements AutoCloseable {
     private static final int WAIT_MS = 5_000;
     /** Tables and counters of the app; never those of PostgreSQL or the saved ones. */
     private static final String OURS = "n.nspname !~ '^(pg_|devbuddy_saved_)' AND n.nspname <> 'information_schema' AND c.relpersistence <> 't'";
-    private static final String LARGE = "large objects";
+    static final String LARGE = "large objects";
     private static final AtomicLong NUMBERS = new AtomicLong();
 
     /** {@code sum}: of all rows, in no order; equal only when the content is. Never the content itself. */
@@ -107,6 +107,7 @@ public final class PostgresReset implements AutoCloseable {
                         + "::regclass AND attnum > 0 AND NOT attisdropped AND attgenerated = '' ORDER BY attnum"));
                 columns.put(t, cols);
                 s.execute("CREATE UNLOGGED TABLE " + schema + ".t" + i + " AS SELECT " + cols + " FROM ONLY " + t);
+                s.execute("ANALYZE " + schema + ".t" + i);
             }
             saved = state(s);
             c.commit();
@@ -141,10 +142,16 @@ public final class PostgresReset implements AutoCloseable {
             if (!before.structure().equals(saved.structure())) throw new ResetFailed("the app changed the structure of its database (tables, columns or rules), which a reset can't put back");
             List<String> changed = tables.stream().filter(t -> !saved.tables().get(t).equals(before.tables().get(t))).toList();
             s.execute("SET LOCAL session_replication_role = replica"); // no triggers, and any order of tables
-            for (String t : changed) s.execute("DELETE FROM ONLY " + t);
+            s.execute("SET LOCAL enable_nestloop = off; SET LOCAL work_mem = '64MB'"); // a table that just grew has no statistics yet
+            for (String t : changed) {
+                s.execute(columns.get(t).isEmpty() ? "DELETE FROM ONLY " + t
+                        : "DELETE FROM ONLY " + t + " WHERE ctid = ANY (ARRAY(" + without(columns.get(t), "ONLY " + t, schema + ".t" + tables.indexOf(t)) + "))");
+            }
             for (String t : changed) {
                 String cols = columns.get(t);
-                if (!cols.isEmpty()) s.execute("INSERT INTO " + t + " (" + cols + ") OVERRIDING SYSTEM VALUE SELECT " + cols + " FROM " + schema + ".t" + tables.indexOf(t));
+                String from = schema + ".t" + tables.indexOf(t);
+                if (!cols.isEmpty()) s.execute("INSERT INTO " + t + " (" + cols + ") OVERRIDING SYSTEM VALUE SELECT " + cols + " FROM " + from
+                        + " WHERE ctid = ANY (ARRAY(" + without(cols, from, "ONLY " + t) + "))");
             }
             List<String> counters = new ArrayList<>();
             for (Map.Entry<String, Counter> e : saved.counters().entrySet()) {
@@ -155,6 +162,14 @@ public final class PostgresReset implements AutoCloseable {
             State after = state(s);
             if (!after.equals(saved)) throw new ResetFailed("the copy's database is not exactly as it was: " + differs(saved, after));
             c.commit();
+            if (!changed.isEmpty()) { // the rows that were deleted leave room behind; it is used again only after this
+                c.setAutoCommit(true);
+                try {
+                    s.execute("VACUUM " + String.join(", ", changed));
+                } finally {
+                    c.setAutoCommit(false);
+                }
+            }
             return new Proof(saved, after, changed, counters);
         } catch (SQLException e) {
             back();
@@ -163,6 +178,13 @@ public final class PostgresReset implements AutoCloseable {
             back();
             throw e;
         }
+    }
+
+    /** Where the rows of {@code in} are that {@code other} doesn't have; of rows that are the same, as many as are too many. */
+    private static String without(String cols, String in, String other) {
+        String rows = " AS r, row_number() OVER (PARTITION BY ROW(" + cols + ")::text COLLATE \"C\") AS n FROM ";
+        return "SELECT a.at FROM (SELECT ctid AS at, ROW(" + cols + ")::text COLLATE \"C\"" + rows + in + ") a LEFT JOIN (SELECT ROW(" + cols + ")::text COLLATE \"C\"" + rows + other
+                + ") b USING (r, n) WHERE b.n IS NULL";
     }
 
     /** The app may finish its work just after it answered; a transaction that stays open would keep seeing the old rows. */
