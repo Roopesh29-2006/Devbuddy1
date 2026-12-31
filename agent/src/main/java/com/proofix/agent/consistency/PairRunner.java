@@ -41,6 +41,9 @@ public final class PairRunner implements AutoCloseable {
     public static final int QUICK_RUNS = 20;
     /** Resets and single runs around the overlapped ones: each action alone twice, and both orders three times. */
     static final int AROUND = 10;
+    /** After so many overlapped runs, a problem that came {@link #SAME} times ends the test. Without a problem all runs are needed. */
+    static final int EARLY = 10;
+    static final int SAME = 3;
     private static final double MOST_OFFSET_MS = 10;
     private static final long SECOND_MS = 1_100;
     private static final String APART = "each answer is possible, but not both with this data";
@@ -68,6 +71,11 @@ public final class PairRunner implements AutoCloseable {
 
         /** Ends what this place itself opened; the app goes on. */
         default void close() {}
+
+        /** What the person should know about the resets, after the runs. */
+        default List<String> notes() {
+            return List.of();
+        }
 
         /** Counts the lines the app has printed so far that say its database refused an overlap. */
         long lockedLines();
@@ -97,10 +105,10 @@ public final class PairRunner implements AutoCloseable {
     }
 
     /**
-     * What one pair gave. {@code notCovered}: why it could not be checked, else null. {@code notReliable}: why the numbers
+     * What one pair gave. {@code done}: of {@code runs}, fewer when the same problem ended it early. {@code notCovered}: why it could not be checked, else null. {@code notReliable}: why the numbers
      * can't be trusted, else null. {@code notWatched}: columns that the two change and no rule compares. {@code impossible}: rules that hold, but over values no order of the two gives. {@code together}: rules that hold one by one, but that no single order explains at once, with commas between them; {@code repaired}: the same, for runs that were wrong only until the next page was opened. {@code buckets} counts the overlapped runs only.
      */
-    public record Result(String pair, String why, int runs, int overlapped, Map<Bucket, Integer> buckets, Map<String, Integer> brokenRules, Map<String, Integer> impossible, Map<String, Integer> together, Map<String, Integer> repaired, List<String> brokenAnyway,
+    public record Result(String pair, String why, int runs, int done, int overlapped, Map<Bucket, Integer> buckets, Map<String, Integer> brokenRules, Map<String, Integer> impossible, Map<String, Integer> together, Map<String, Integer> repaired, List<String> brokenAnyway,
                          Answers answers, Set<String> notWatched, String notReliable, String notCovered) {
         public int count(Bucket b) {
             return buckets.getOrDefault(b, 0);
@@ -413,12 +421,14 @@ public final class PairRunner implements AutoCloseable {
             int apart = 0;
             int outcomesApart = 0;
             int overlapped = 0;
+            int done = 0;
             double most = Math.min(MOST_OFFSET_MS, Math.min(onlyA.said().get(0).ms(), onlyB.said().get(0).ms()) / 2);
             for (int i = 0; i < runs; i++) {
                 from.reset();
                 one.cookies(m.one());
                 two.cookies(m.two());
                 long lockedBefore = place.lockedLines();
+                done++;
                 Said[] s = overlap(m, random.nextBoolean(), (long) (random.nextDouble() * most * 1e6));
                 Map<String, Reading> first = look();
                 if (Math.max(s[0].from(), s[1].from()) >= Math.min(s[0].to(), s[1].to())) continue;
@@ -473,6 +483,13 @@ public final class PairRunner implements AutoCloseable {
                 buckets.merge(j.bucket(), 1, Integer::sum);
                 for (String r : j.rules()) (j.broken().contains(r) ? broken : impossible).merge(r, 1, Integer::sum);
                 if (!j.together().isEmpty()) together.merge(quoted(j.together()), 1, Integer::sum);
+                if (overlapped < EARLY || notReliable != null) continue;
+                if (Math.max(most(broken, impossible, together), Math.max(buckets.getOrDefault(Bucket.HALF_DONE, 0), Math.max(errors, outcomesApart))) >= SAME) break;
+                if (!differ && Math.max(most(kinds), apart) >= SAME) {
+                    // only the answers: they count when an order still answers the same each time
+                    if (ab.seen().equals(alone(from, m, true, true, true).seen()) && ba.seen().equals(alone(from, m, true, true, false).seen())) break;
+                    differ = true;
+                }
             }
             Alone ab3 = alone(from, m, true, true, true);
             Alone ba3 = alone(from, m, true, true, false);
@@ -481,7 +498,7 @@ public final class PairRunner implements AutoCloseable {
                 notReliable = "after the runs the app answered differently than before them, without any overlap: it remembers something outside its database";
             }
             if (apart > 0) kinds.put(APART, apart);
-            return new Result(k.name(), k.why(), runs, overlapped, buckets, broken, impossible, together, repaired, anyway,
+            return new Result(k.name(), k.why(), runs, done, overlapped, buckets, broken, impossible, together, repaired, anyway,
                     differ ? new Answers(errors, silent, outcomesApart, outcomesApart, 0, outcomesApart == 0 ? Map.of() : Map.of(APART, outcomesApart), true) : new Answers(errors, silent, strange, other, saved, kinds, false), columns.notWatched(), notReliable, null);
         }
     }
@@ -499,7 +516,12 @@ public final class PairRunner implements AutoCloseable {
     }
 
     private static Result notCovered(Check k, String why, Set<String> notWatched) {
-        return new Result(k.name(), k.why(), 0, 0, Map.of(), Map.of(), Map.of(), Map.of(), Map.of(), List.of(), Answers.NONE, notWatched, null, why);
+        return new Result(k.name(), k.why(), 0, 0, 0, Map.of(), Map.of(), Map.of(), Map.of(), Map.of(), List.of(), Answers.NONE, notWatched, null, why);
+    }
+
+    @SafeVarargs
+    private static int most(Map<String, Integer>... counted) {
+        return Stream.of(counted).flatMap(c -> c.values().stream()).mapToInt(Integer::intValue).max().orElse(0);
     }
 
     private static String quoted(List<String> rules) {

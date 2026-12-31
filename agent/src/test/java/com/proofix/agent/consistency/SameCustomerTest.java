@@ -269,6 +269,13 @@ class SameCustomerTest {
                 sql("update stock set have = have - 100 where product_id = 1");
                 go(x, "/thanks");
             }
+            case "/count" -> { // keeps its number in a file, not in the database
+                Path file = dir.resolve("copy").resolve("count.txt");
+                int n = Files.exists(file) ? Integer.parseInt(Files.readString(file)) : 0;
+                Files.writeString(file, String.valueOf(n + 1));
+                sql("insert into note values ('count', ?)", n);
+                go(x, "/");
+            }
             case "/fails" -> send(x, 500, "<title>Server error</title>");
             default -> send(x, 200, "<title>Shop</title>");
         }
@@ -294,11 +301,14 @@ class SameCustomerTest {
     }
 
     private int check(String actions, String rules) throws Exception {
+        return check(actions, rules, 6, place());
+    }
+
+    private int check(String actions, String rules, int runs, PairRunner.Place place) throws Exception {
         sql("update stock set have = 50 where product_id = 1"); // the last check left its last run; a real copy is new each time
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
-        PairRunner.Place place = place();
         try {
-            return ConsistencyCheck.run(place, Actions.parse(actions), Rules.parse(rules), 6, Map.of(), Map.of(), q -> true, Remembered.of(dir.resolve("home"), dir), new PrintStream(bytes, true, StandardCharsets.UTF_8));
+            return ConsistencyCheck.run(place, Actions.parse(actions), Rules.parse(rules), runs, Map.of(), Map.of(), q -> true, Remembered.of(dir.resolve("home"), dir), new PrintStream(bytes, true, StandardCharsets.UTF_8));
         } finally {
             said = bytes.toString(StandardCharsets.UTF_8);
         }
@@ -550,7 +560,7 @@ class SameCustomerTest {
     @Test
     void theCheckerKnowsNothingOfPythonOrOfHowTheAppWasStarted() throws Exception {
         Path main = Path.of("src/main/java/com/proofix/agent/consistency");
-        for (String f : List.of("Actions", "Checker", "Columns", "ConsistencyCheck", "DatabaseReset", "PairRunner", "Person", "PostgresPlace", "PostgresReset", "PrivatePostgres", "Report", "Rules", "SqlitePlace")) {
+        for (String f : List.of("Actions", "Checker", "Columns", "ConsistencyCheck", "ConsistencyTry", "DatabaseReset", "FileReset", "Locked", "PairRunner", "Person", "PlaceWithFiles", "PostgresReads", "Remembered", "Tried", "PostgresPlace", "PostgresReset", "PrivatePostgres", "Report", "Rules", "SqlitePlace")) {
             String code = Files.readString(main.resolve(f + ".java"));
             assertFalse(code.matches("(?is).*(python|flask|django|isolatedcopy|agent\\.polyglot).*"), f);
         }
@@ -596,5 +606,34 @@ class SameCustomerTest {
         Remembered.of(dir.resolve("home"), dir).normal(Remembered.test(a, a.checks(a.pairs().get(0)).get(0)));
         check(shop);
         assertTrue(said.contains("last + last (two customers): HIDDEN, because you said this is normal"), said);
+    }
+
+    @Test
+    void theSameProblemEndsATestEarlyButNoProblemNeedsAllRuns() throws Exception {
+        String shop = "shared: [stock]\nactions:\n  - {name: last, request: POST /last, touches: [stock]}\n";
+        String rules = RULES + "  - {name: left, kind: value, table: stock, columns: [have]}\n";
+        sql("update stock set have = 1 where product_id = 2");
+        check(shop, rules, 25, place());
+        assertTrue(said.contains("stopped after 10 of 25 runs, because the same problem came 3 times or more"), said);
+        assertTrue(said.contains("in 10 of 10 runs") && said.contains("10 of 10 runs overlapped"), said);
+        fixed = true;
+        sql("update stock set have = 1 where product_id = 2");
+        check(shop, rules, 25, place());
+        assertFalse(said.contains("stopped after"), said);
+        assertTrue(said.contains(" of 25 runs overlapped"), said);
+    }
+
+    @Test
+    void filesOfTheAppGoBackToo() throws Exception {
+        String shop = "shared: [stock]\npairs: [{first: count, second: wish, customers: 2}]\nactions:\n  - {name: count, request: POST /count}\n  - {name: wish, request: POST /wish}\n";
+        Path copy = Files.createDirectories(dir.resolve("copy"));
+        check(shop, RULES, 6, place());
+        assertTrue(said.contains("NOT RELIABLE: the same order gave different results"), said);
+        Files.delete(copy.resolve("count.txt"));
+        check(shop, RULES, 6, new PlaceWithFiles(place(), copy, dir.resolve("beside"), () -> List.of(db)));
+        assertFalse(said.contains("NOT RELIABLE:"), said);
+        assertTrue(said.contains("count + wish (two customers): "), said);
+        assertTrue(said.contains("Put back before every try: the database, and files in: the top folder."), said);
+        assertTrue(said.contains("What the app keeps in its own memory can't be put back."), said);
     }
 }

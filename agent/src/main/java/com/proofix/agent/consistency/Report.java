@@ -24,7 +24,8 @@ final class Report {
                 s.append("NOT COVERED: ").append(r.notCovered()).append(".\n");
             } else {
                 String of = " of " + r.overlapped() + " runs";
-                s.append(String.join(". ", headlines(r))).append(". ").append(r.overlapped()).append(" of ").append(r.runs()).append(" runs overlapped.\n");
+                s.append(String.join(". ", headlines(r))).append(". ").append(r.overlapped()).append(" of ").append(r.done()).append(" runs overlapped.\n");
+                if (r.done() < r.runs()) s.append("    stopped after ").append(r.done()).append(" of ").append(r.runs()).append(" runs, because the same problem came ").append(PairRunner.SAME).append(" times or more\n");
                 r.brokenRules().forEach((rule, n) -> s.append("    broke \"").append(rule).append("\" in ").append(n).append(of).append('\n'));
                 r.impossible().forEach((rule, n) -> s.append("    values of \"").append(rule).append("\" that neither order gives (a lost or an extra change) in ").append(n).append(of).append('\n'));
                 r.together().forEach((rules, n) -> s.append("    each possible, but no single order gives them together: ").append(rules).append(" in ").append(n).append(of).append('\n'));

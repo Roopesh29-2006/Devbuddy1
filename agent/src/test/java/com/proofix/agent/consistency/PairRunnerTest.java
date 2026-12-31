@@ -156,7 +156,7 @@ class PairRunnerTest {
         byte[] before = Files.readAllBytes(repo.dir.resolve("app.db"));
         int code = check("actions:\n" + action("careless") + action("careful") + action("voucher") + action("locks") + action("locks-politely") + action("fails") + action("nothing"), 6, "y\ny\n");
         assertEquals(ConsistencyCommand.NOT_CLEAN, code);
-        assertTrue(said.contains("Check 28 pairs of actions, 6 overlapped runs each, in the copy? About "), said);
+        assertTrue(said.contains("Check 28 pairs of actions, 6 overlapped runs each, in the copy? Fewer when the same problem keeps coming. At most about "), said);
         assertTrue(about("careless").contains("INCONSISTENT") && about("careless").contains("values of \"stock\" that neither order gives") && !about("careless").contains("broke \"stock\""), said);
         assertTrue(about("voucher").contains("INCONSISTENT") && about("voucher").contains("broke \"voucher\" in "), said);
         assertFalse(about("voucher").contains("neither order"), said);
@@ -201,7 +201,7 @@ class PairRunnerTest {
     }
 
     private static Result result(int overlapped, Map<Bucket, Integer> buckets, String notReliable) {
-        return new Result("a", null, 60, overlapped, buckets, Map.of(), Map.of(), Map.of(), Map.of(), List.of(), PairRunner.Answers.NONE, java.util.Set.of(), notReliable, null);
+        return new Result("a", null, 60, 60, overlapped, buckets, Map.of(), Map.of(), Map.of(), Map.of(), List.of(), PairRunner.Answers.NONE, java.util.Set.of(), notReliable, null);
     }
 
     @Test

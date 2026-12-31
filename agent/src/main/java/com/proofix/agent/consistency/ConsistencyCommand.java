@@ -137,6 +137,18 @@ public final class ConsistencyCommand {
 
     /** The only place that knows how the app was started. */
     private static PairRunner.Place place(IsolatedCopy copy) throws ResetFailed {
+        return new PlaceWithFiles(database(copy), copy.root(), copy.beside(), () -> databases(copy));
+    }
+
+    private static List<Path> databases(IsolatedCopy copy) throws ResetFailed {
+        try {
+            return copy.databases();
+        } catch (IOException e) {
+            throw new ResetFailed("the copy's database could not be found");
+        }
+    }
+
+    private static PairRunner.Place database(IsolatedCopy copy) throws ResetFailed {
         SqlitePlace.Ask<Void> check = () -> {
             try {
                 copy.check();
@@ -146,13 +158,7 @@ public final class ConsistencyCommand {
             }
         };
         if (copy.postgres() != null) return new PostgresPlace(copy.baseUrl(), copy.postgres(), copy::lockedLines, check);
-        return new SqlitePlace(copy.baseUrl(), () -> {
-            try {
-                return copy.databases();
-            } catch (IOException e) {
-                throw new ResetFailed("the copy's database could not be found");
-            }
-        }, () -> {
+        return new SqlitePlace(copy.baseUrl(), () -> databases(copy), () -> {
             try {
                 return copy.save();
             } catch (IsolatedCopy.Refused e) {

@@ -570,8 +570,14 @@ public final class IsolatedCopy implements AutoCloseable {
         return PostgresReset.take(server);
     }
 
-    Path root() {
+    /** The folder of the copy. */
+    public Path root() {
         return root;
+    }
+
+    /** A folder outside the copy, which goes with it. */
+    public Path beside() {
+        return boot.getParent();
     }
 
     /** Stops the copy and deletes it with everything in it. */
