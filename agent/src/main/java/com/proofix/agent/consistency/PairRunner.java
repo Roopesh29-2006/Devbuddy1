@@ -43,6 +43,7 @@ public final class PairRunner implements AutoCloseable {
     static final int AROUND = 10;
     private static final double MOST_OFFSET_MS = 10;
     private static final long SECOND_MS = 1_100;
+    private static final String APART = "each answer is possible, but not both with this data";
 
     /** The copy the check runs on; a seam for tests. */
     public interface Place {
@@ -87,9 +88,9 @@ public final class PairRunner implements AutoCloseable {
 
     /**
      * What one pair gave. {@code notCovered}: why it could not be checked, else null. {@code notReliable}: why the numbers
-     * can't be trusted, else null. {@code notWatched}: columns that the two change and no rule compares. {@code impossible}: rules that hold, but over values no order of the two gives. {@code buckets} counts the overlapped runs only.
+     * can't be trusted, else null. {@code notWatched}: columns that the two change and no rule compares. {@code impossible}: rules that hold, but over values no order of the two gives. {@code together}: rules that hold one by one, but that no single order explains at once, with commas between them. {@code buckets} counts the overlapped runs only.
      */
-    public record Result(String pair, String why, int runs, int overlapped, Map<Bucket, Integer> buckets, Map<String, Integer> brokenRules, Map<String, Integer> impossible, List<String> brokenAnyway,
+    public record Result(String pair, String why, int runs, int overlapped, Map<Bucket, Integer> buckets, Map<String, Integer> brokenRules, Map<String, Integer> impossible, Map<String, Integer> together, List<String> brokenAnyway,
                          Answers answers, Set<String> notWatched, String notReliable, String notCovered) {
         public int count(Bucket b) {
             return buckets.getOrDefault(b, 0);
@@ -110,7 +111,7 @@ public final class PairRunner implements AutoCloseable {
      * What the customers were told, in runs. {@code errors}: a server error or no answer; {@code silent}: of these, only no
      * answer. {@code strange}: an answer that neither order gives, by {@code kinds}; {@code other}: of these, not a server
      * error; {@code saved}: of these, the data ended as an order leaves it. {@code differ}: not compared, because the same order
-     * gave different answers without any overlap.
+     * gave different answers without any overlap; then only the status and the address of the answers count.
      */
     public record Answers(int errors, int silent, int strange, int other, int saved, Map<String, Integer> kinds, boolean differ) {
         static final Answers NONE = new Answers(0, 0, 0, 0, 0, Map.of(), false);
@@ -338,6 +339,9 @@ public final class PairRunner implements AutoCloseable {
             Map<Bucket, Integer> buckets = new EnumMap<>(Bucket.class);
             Map<String, Integer> broken = new TreeMap<>();
             Map<String, Integer> impossible = new TreeMap<>();
+            Map<String, Integer> together = new TreeMap<>();
+            int apart = 0;
+            int outcomesApart = 0;
             int overlapped = 0;
             double most = Math.min(MOST_OFFSET_MS, Math.min(onlyA.said().get(0).ms(), onlyB.said().get(0).ms()) / 2);
             for (int i = 0; i < runs; i++) {
@@ -371,6 +375,14 @@ public final class PairRunner implements AutoCloseable {
                     boolean known = orders.get(x).stream().anyMatch(o -> o.outcome().equals(outcome));
                     kinds.merge(status(s[x]) + (known ? ", another page" : s[x].place().isEmpty() ? "" : " to another page"), 1, Integer::sum);
                 }
+                // one order must give the data and both answers; each may fit another order
+                if (j.bucket() == Bucket.CONSISTENT && !odd && !explained(right, end, s, orders, Said::seen)) {
+                    odd = true;
+                    oddPage = true;
+                    kept = right.both().contains(end);
+                    apart++;
+                }
+                if (j.bucket() == Bucket.CONSISTENT && !explained(right, end, s, orders, Said::outcome)) outcomesApart++;
                 if (error) errors++;
                 if (error && !talked) silent++;
                 if (odd) strange++;
@@ -378,6 +390,7 @@ public final class PairRunner implements AutoCloseable {
                 if (kept) saved++;
                 buckets.merge(j.bucket(), 1, Integer::sum);
                 for (String r : j.rules()) (j.broken().contains(r) ? broken : impossible).merge(r, 1, Integer::sum);
+                if (!j.together().isEmpty()) together.merge("\"" + String.join("\", \"", j.together()) + "\"", 1, Integer::sum);
             }
             Alone ab3 = alone(from, m, true, true, true);
             Alone ba3 = alone(from, m, true, true, false);
@@ -385,9 +398,18 @@ public final class PairRunner implements AutoCloseable {
             if (notReliable == null && unlike(ab, ab3, ba, ba3)) {
                 notReliable = "after the runs the app answered differently than before them, without any overlap: it remembers something outside its database";
             }
-            return new Result(k.name(), k.why(), runs, overlapped, buckets, broken, impossible, anyway,
-                    differ ? new Answers(errors, silent, 0, 0, 0, Map.of(), true) : new Answers(errors, silent, strange, other, saved, kinds, false), columns.notWatched(), notReliable, null);
+            if (apart > 0) kinds.put(APART, apart);
+            return new Result(k.name(), k.why(), runs, overlapped, buckets, broken, impossible, together, anyway,
+                    differ ? new Answers(errors, silent, outcomesApart, outcomesApart, 0, outcomesApart == 0 ? Map.of() : Map.of(APART, outcomesApart), true) : new Answers(errors, silent, strange, other, saved, kinds, false), columns.notWatched(), notReliable, null);
         }
+    }
+
+    /** Does one of the two orders give this data and both of these answers? */
+    private static boolean explained(Reference right, Map<String, Reading> end, Said[] s, List<List<Said>> orders, java.util.function.Function<Said, String> as) {
+        for (int o = 0; o < 2; o++) { // in orders, the answer to the action alone comes first
+            if (right.both().get(o).equals(end) && as.apply(orders.get(0).get(o + 1)).equals(as.apply(s[0])) && as.apply(orders.get(1).get(o + 1)).equals(as.apply(s[1]))) return true;
+        }
+        return false;
     }
 
     private static Result notCovered(Check k, String why) {
@@ -395,7 +417,7 @@ public final class PairRunner implements AutoCloseable {
     }
 
     private static Result notCovered(Check k, String why, Set<String> notWatched) {
-        return new Result(k.name(), k.why(), 0, 0, Map.of(), Map.of(), Map.of(), List.of(), Answers.NONE, notWatched, null, why);
+        return new Result(k.name(), k.why(), 0, 0, Map.of(), Map.of(), Map.of(), Map.of(), List.of(), Answers.NONE, notWatched, null, why);
     }
 
     private static boolean unlike(Alone ab, Alone ab2, Alone ba, Alone ba2) {

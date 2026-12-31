@@ -8,6 +8,9 @@ import java.util.Map;
  * Judges the end state of one run in which two actions overlapped, against the end states of doing them one after the other.
  * Only code decides, from numbers read from the database; no AI is asked.
  *
+ * <p>A run is right only when one and the same order explains everything the rules see, taken together. One table as if A
+ * came first and another as if B did is a state that no order gives.
+ *
  * <p>A refused request is never called safe: a locked database or a request limit means the overlap did not happen, so the
  * run says nothing about what the app would do without it.
  */
@@ -75,8 +78,9 @@ public final class Checker {
     /**
      * {@code rules}: the names of the rules this run fails, because no order of the two gives what they see. {@code broken}: those
      * of them that are broken in the data itself; the others only watch values that are impossible, such as a lost change.
+     * {@code together}: when no rule fails by itself, those that no single order explains at once; else empty.
      */
-    public record Judged(Bucket bucket, List<String> rules, List<String> broken) {}
+    public record Judged(Bucket bucket, List<String> rules, List<String> broken, List<String> together) {}
 
     public static Judged judge(Reference right, Map<String, Reading> end, Answer a, Answer b) {
         List<Map<String, Reading>> allowed = new ArrayList<>(right.both());
@@ -100,11 +104,13 @@ public final class Checker {
             if (now.broken() > most) broken.add(e.getKey());
         }
         boolean refused = a.refused() || b.refused();
-        if (!rules.isEmpty()) return new Judged(refused ? Bucket.HALF_DONE : Bucket.INCONSISTENT, List.copyOf(rules), List.copyOf(broken));
-        if (a == Answer.LOCKED || b == Answer.LOCKED) return new Judged(Bucket.LOCKED, List.of(), List.of());
-        if (a == Answer.CONFLICT || b == Answer.CONFLICT) return new Judged(Bucket.CONFLICT, List.of(), List.of());
-        if (a == Answer.LIMITED || b == Answer.LIMITED) return new Judged(Bucket.LIMITED, List.of(), List.of());
-        return new Judged(refused ? Bucket.ERROR : Bucket.CONSISTENT, List.of(), List.of());
+        List<String> together = rules.isEmpty() && !allowed.contains(end)
+                ? end.keySet().stream().filter(name -> allowed.stream().anyMatch(s -> !s.get(name).equals(end.get(name)))).sorted().toList() : List.of();
+        if (!rules.isEmpty() || !together.isEmpty()) return new Judged(refused ? Bucket.HALF_DONE : Bucket.INCONSISTENT, List.copyOf(rules), List.copyOf(broken), together);
+        if (a == Answer.LOCKED || b == Answer.LOCKED) return new Judged(Bucket.LOCKED, List.of(), List.of(), List.of());
+        if (a == Answer.CONFLICT || b == Answer.CONFLICT) return new Judged(Bucket.CONFLICT, List.of(), List.of(), List.of());
+        if (a == Answer.LIMITED || b == Answer.LIMITED) return new Judged(Bucket.LIMITED, List.of(), List.of(), List.of());
+        return new Judged(refused ? Bucket.ERROR : Bucket.CONSISTENT, List.of(), List.of(), List.of());
     }
 
     /** Rules that are broken without any overlap: an ordinary bug, not one of timing. */

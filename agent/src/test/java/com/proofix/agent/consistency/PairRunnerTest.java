@@ -77,7 +77,7 @@ class PairRunnerTest {
             @app.post("/limited")           # counts in its memory, which no reset brings back
             def limited():
                 hits["n"] += 1
-                if hits["n"] > 14: return "too many", 429
+                if hits["n"] > 14: time.sleep(0.03); return "too many", 429
                 return careful()
             @app.post("/fails")
             def fails(): return "no", 500
@@ -201,7 +201,7 @@ class PairRunnerTest {
     }
 
     private static Result result(int overlapped, Map<Bucket, Integer> buckets, String notReliable) {
-        return new Result("a", null, 60, overlapped, buckets, Map.of(), Map.of(), List.of(), PairRunner.Answers.NONE, java.util.Set.of(), notReliable, null);
+        return new Result("a", null, 60, overlapped, buckets, Map.of(), Map.of(), Map.of(), List.of(), PairRunner.Answers.NONE, java.util.Set.of(), notReliable, null);
     }
 
     @Test
@@ -211,7 +211,7 @@ class PairRunnerTest {
         assertFalse(result(60, Map.of(Bucket.CONSISTENT, 60), "why").clean());
         assertTrue(result(50, Map.of(Bucket.CONSISTENT, 50), null).clean());
         String text = Report.text(List.of(result(0, Map.of(), null)), Map.of("r", 1), List.of(), java.util.Set.of(), List.of(), java.util.Set.of(), false);
-        assertTrue(text.contains("NOT COVERED: no run overlapped. 0 of 60 runs overlapped."), text);
+        assertTrue(text.contains("NOT TESTED: no run overlapped. 0 of 60 runs overlapped."), text);
     }
 
     @Test

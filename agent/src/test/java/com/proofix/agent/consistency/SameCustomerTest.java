@@ -186,6 +186,28 @@ class SameCustomerTest {
                 sql("update basket set status = 'Bought' where id = ?", me);
                 go(x, "/thanks");
             }
+            case "/checkout" -> { // the planted bug: reads the basket, and closes it with whatever came in since
+                if (fixed) sql("update basket set status = 'Bought' where id = ?", me);
+                int n = sql("select sum(quantity) from line where basket_id = ?", me);
+                think();
+                pause();
+                sql("insert into sale_line values (1, ?)", n);
+                if (!fixed) sql("update basket set status = 'Bought' where id = ?", me);
+                go(x, "/thanks");
+            }
+            case "/put" -> { // into the open basket, or a new one
+                think();
+                if (sql("insert into line select id, 2, 1 from basket where owner_id = ? and status = 'Open'", me) == 0) {
+                    sql("insert into line values (?, 2, 1)", sql("insert into basket (owner_id, status) values (?, 'Open') returning id", me));
+                }
+                go(x, "/basket");
+            }
+            case "/last" -> { // the planted bug: one is left, and both are told that they have it
+                boolean mine = fixed ? sql("update stock set have = 0 where product_id = 2 and have = 1") > 0 : sql("select have from stock where product_id = 2") == 1;
+                think();
+                if (mine) sql("update stock set have = 0 where product_id = 2");
+                go(x, mine ? "/thanks" : "/sold-out");
+            }
             case "/join", "/wish" -> {
                 sql("insert into note values (?, 1)", x.getRequestURI().getPath());
                 sql("insert into access_log values ('x')");
@@ -338,6 +360,51 @@ class SameCustomerTest {
         String first = about("first + first (two customers)");
         assertTrue(first.contains(": SERVER ERROR in ") && first.contains(" of 6 runs. 6 of 6 runs overlapped.") && first.contains("(status 500: "), said);
         assertTrue(said.indexOf("SERVER ERROR") < said.indexOf("Rules checked"), said);
+    }
+
+    private static final String LOST = SHOP + """
+              - {name: buy, request: POST /checkout, needs: [start, fill], touches: [basket]}
+              - {name: add another, request: POST /put, needs: [start], touches: [basket]}
+            """;
+    /** No rule compares a basket with its sale. */
+    private static final String EACH_TABLE = """
+            rules:
+              - {name: open baskets, kind: basket, table: basket, where: {status: Open}, lines: {table: line, key: basket_id, product: product_id, count: quantity}}
+              - {name: closed baskets, kind: basket, table: basket, where: {status: Bought}, lines: {table: line, key: basket_id, product: product_id, count: quantity}}
+              - {name: sold, kind: value, table: sale_line, columns: [amount]}
+            """;
+
+    /** The item is in the closed basket, as if it came first, but was not sold, as if it came last. Every table alone looks right. */
+    @Test
+    void anItemLostWhileBuyingIsCaughtWithoutARuleThatComparesTheTables() throws Exception {
+        assertEquals(ConsistencyCheck.NOT_CLEAN, check(LOST, EACH_TABLE));
+        String pair = about("buy + add another (same customer)");
+        assertTrue(pair.contains(": INCONSISTENT. 6 of 6 runs overlapped."), said);
+        assertTrue(pair.contains("each possible, but no single order gives them together: \"closed baskets\", \"open baskets\", \"sold\" in 6 of 6 runs"), said);
+        assertFalse(pair.contains("values of") || pair.contains("broke"), said);
+    }
+
+    @Test
+    void theFixedCheckoutLosesNothing() throws Exception {
+        fixed = true;
+        check(LOST, EACH_TABLE);
+        String pair = about("buy + add another (same customer)");
+        assertTrue(pair.contains("6: consistent") && !pair.contains("INCONSISTENT") && !pair.contains("ANSWER"), said);
+    }
+
+    private static final String LAST = "shared: [stock]\nactions:\n  - {name: take the last one, request: POST /last, touches: [stock]}\n";
+    private static final String STOCK = "rules:\n  - {name: stock, kind: never_negative, table: stock, value: have}\n";
+
+    /** Each answer is given by one of the orders and the data is right, but no order says yes to both. */
+    @Test
+    void twoAnswersThatDoNotGoTogetherAreCaught() throws Exception {
+        sql("update stock set have = 1 where product_id = 2");
+        assertEquals(ConsistencyCheck.NOT_CLEAN, check(LAST, STOCK), said);
+        String pair = about("take the last one + take the last one (two customers)");
+        assertTrue(pair.contains(": ANSWER THAT NEITHER ORDER GIVES in 6 of 6 runs.") && pair.contains("(each answer is possible, but not both with this data: 6)"), said);
+        fixed = true;
+        sql("update stock set have = 1 where product_id = 2"); // the first check took it
+        assertEquals(ConsistencyCheck.CLEAN, check(LAST, STOCK), said);
     }
 
     private static final String PARTS = """

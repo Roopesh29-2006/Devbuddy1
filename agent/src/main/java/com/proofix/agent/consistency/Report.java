@@ -27,6 +27,7 @@ final class Report {
                 s.append(String.join(". ", headlines(r))).append(". ").append(r.overlapped()).append(" of ").append(r.runs()).append(" runs overlapped.\n");
                 r.brokenRules().forEach((rule, n) -> s.append("    broke \"").append(rule).append("\" in ").append(n).append(of).append('\n'));
                 r.impossible().forEach((rule, n) -> s.append("    values of \"").append(rule).append("\" that neither order gives (a lost or an extra change) in ").append(n).append(of).append('\n'));
+                r.together().forEach((rules, n) -> s.append("    each possible, but no single order gives them together: ").append(rules).append(" in ").append(n).append(of).append('\n'));
                 for (Bucket b : Bucket.values()) if (r.count(b) > 0) s.append("    ").append(r.count(b)).append(": ").append(b.words).append('\n');
                 Answers a = r.answers();
                 if (a.strange() > 0) {
@@ -55,12 +56,13 @@ final class Report {
     private static List<String> headlines(Result r) {
         List<String> out = new ArrayList<>();
         Answers a = r.answers();
+        if (r.overlapped() == 0) out.add("NOT TESTED: no run overlapped");
         if (r.notReliable() != null) out.add("NOT RELIABLE: " + r.notReliable());
         else if (r.count(Bucket.INCONSISTENT) > 0) out.add("INCONSISTENT");
         if (r.count(Bucket.HALF_DONE) > 0) out.add("HALF DONE");
         if (a.errors() > 0) out.add((a.silent() == a.errors() ? "NO ANSWER in " : "SERVER ERROR in ") + a.errors() + " of " + r.overlapped() + " runs");
         if (a.other() > 0) out.add("ANSWER THAT NEITHER ORDER GIVES in " + a.other() + " of " + r.overlapped() + " runs");
-        if (out.isEmpty()) out.add(r.overlapped() == 0 ? "NOT COVERED: no run overlapped" : r.clean() ? "clean"
+        if (out.isEmpty()) out.add(r.clean() ? "clean"
                 : r.nothingWrong() ? "NOTHING WRONG IN WHAT WAS WATCHED, " + r.notWatched().size() + (r.notWatched().size() == 1 ? " column" : " columns") + " not watched" : "NOT PROVEN SAFE");
         return out;
     }
