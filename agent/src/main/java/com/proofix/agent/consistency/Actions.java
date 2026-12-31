@@ -20,6 +20,7 @@ import java.util.regex.Pattern;
  * login: {page: /login, members: /profile}      optional: two test accounts are asked for when the check starts
  * personal: [basket, profile]                   optional: things every customer has of their own
  * shared: [stock, coupons]                      and things all customers have together
+ * next_page: /profile                           optional: an ordinary page that is opened after every try, before the verdict
  * actions:
  *   - name: buy
  *     touches: [basket, stock]                  what it changes, from the two lists; left out: not known
@@ -32,7 +33,7 @@ import java.util.regex.Pattern;
  * </pre>
  * Never a password or a cookie of a real account: this file is not secret.
  */
-public record Actions(Login login, List<Action> all, Set<String> personal) {
+public record Actions(Login login, List<Action> all, Set<String> personal, String nextPage) {
 
     public record Login(String page, String members) {}
 
@@ -58,6 +59,8 @@ public record Actions(Login login, List<Action> all, Set<String> personal) {
         }
     }
 
+    /** Pages that change something on purpose when they are only opened. */
+    private static final Pattern CHANGES = Pattern.compile("(?i).*[/_.=-](log-?out|sign-?out|log-?off|delete|remove|unsubscribe|cancel|confirm)([/_.?&=-].*|$)");
     private static final Pattern REQUEST = Pattern.compile("(GET|POST|PUT|PATCH|DELETE) (/\\S*)");
     private static final Set<String> KEYS = Set.of("name", "request", "form", "json", "from", "needs", "only_prepares", "touches", "buys");
 
@@ -71,7 +74,7 @@ public record Actions(Login login, List<Action> all, Set<String> personal) {
 
     public static Actions parse(String text) throws Unusable {
         if (!(Rules.yaml(text) instanceof Map<?, ?> top) || !(top.get("actions") instanceof List<?> list) || list.isEmpty()) throw new Unusable("the actions file needs a list named \"actions\"");
-        for (Object k : top.keySet()) if (!Set.of("login", "actions", "personal", "shared").contains(String.valueOf(k))) throw new Unusable("the actions file: unknown word \"" + k + "\"");
+        for (Object k : top.keySet()) if (!Set.of("login", "actions", "personal", "shared", "next_page").contains(String.valueOf(k))) throw new Unusable("the actions file: unknown word \"" + k + "\"");
         Login login = null;
         if (top.get("login") != null) {
             if (!(top.get("login") instanceof Map<?, ?> l) || !l.keySet().equals(Set.of("page", "members"))) throw new Unusable("login needs a page and a members page, and nothing else");
@@ -80,6 +83,8 @@ public record Actions(Login login, List<Action> all, Set<String> personal) {
         Set<String> personal = things(top.get("personal"), "personal");
         Set<String> shared = things(top.get("shared"), "shared");
         for (String s : personal) if (shared.contains(s)) throw new Unusable("\"" + s + "\" is both personal and shared");
+        String next = top.get("next_page") == null ? null : path(top.get("next_page"), "next_page");
+        if (next != null && CHANGES.matcher(next).matches()) throw new Unusable("next_page must be an ordinary page; opening " + next + " may change something on purpose");
         List<Action> out = new ArrayList<>();
         for (Object o : list) {
             if (!(o instanceof Map<?, ?> m) || !(m.get("name") instanceof String name) || name.isBlank()) throw new Unusable("action " + (out.size() + 1) + " needs a name");
@@ -111,7 +116,7 @@ public record Actions(Login login, List<Action> all, Set<String> personal) {
         Set<String> before = new java.util.HashSet<>();
         for (Action a : out) before.add(a.name());
         for (Action a : out) for (String n : a.needs()) if (!before.contains(n) || n.equals(a.name())) throw new Unusable("the action \"" + a.name() + "\" needs \"" + n + "\", which is not another action");
-        Actions all = new Actions(login, List.copyOf(out), personal);
+        Actions all = new Actions(login, List.copyOf(out), personal, next);
         for (Action a : out) all.first(a, new ArrayList<>());
         if (all.pairs().isEmpty()) throw new Unusable("every action only prepares, so there is nothing to check");
         return all;

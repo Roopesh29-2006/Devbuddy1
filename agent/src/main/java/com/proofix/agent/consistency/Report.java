@@ -15,8 +15,8 @@ import java.util.stream.Collectors;
 final class Report {
     private Report() {}
 
-    /** {@code watched}: rules with the most rows each has watched. {@code skipped}: pairs that were not run, with the reason. {@code everyTime}, {@code ignored}: columns that need no rule. */
-    static String text(List<Result> all, Map<String, Integer> watched, List<String> skipped, Set<String> everyTime, List<String> ignored, Set<String> sideTables, boolean postgres) {
+    /** {@code watched}: rules with the most rows each has watched. {@code skipped}: pairs that were not run, with the reason. {@code everyTime}, {@code ignored}: columns that need no rule. {@code nextPage}: the page opened after every try, or null; {@code pageChanges}: tables that opening it alone changed. */
+    static String text(List<Result> all, Map<String, Integer> watched, List<String> skipped, Set<String> everyTime, List<String> ignored, Set<String> sideTables, boolean postgres, String nextPage, Set<String> pageChanges) {
         StringBuilder s = new StringBuilder();
         for (Result r : all.stream().sorted(Comparator.comparingInt(Report::order).thenComparingInt(r -> -r.count(Bucket.INCONSISTENT) - r.count(Bucket.HALF_DONE) - r.answers().errors())).toList()) {
             s.append(r.pair()).append(": ");
@@ -28,6 +28,7 @@ final class Report {
                 r.brokenRules().forEach((rule, n) -> s.append("    broke \"").append(rule).append("\" in ").append(n).append(of).append('\n'));
                 r.impossible().forEach((rule, n) -> s.append("    values of \"").append(rule).append("\" that neither order gives (a lost or an extra change) in ").append(n).append(of).append('\n'));
                 r.together().forEach((rules, n) -> s.append("    each possible, but no single order gives them together: ").append(rules).append(" in ").append(n).append(of).append('\n'));
+                r.repaired().forEach((rules, n) -> s.append("    repaired itself on the next page in ").append(n).append(of).append(": right after the two actions the data was one that no order gives (").append(rules).append(")\n"));
                 for (Bucket b : Bucket.values()) if (r.count(b) > 0) s.append("    ").append(r.count(b)).append(": ").append(b.words).append('\n');
                 Answers a = r.answers();
                 if (a.strange() > 0) {
@@ -45,6 +46,7 @@ final class Report {
         if (!skipped.isEmpty()) s.append("Not checked:\n");
         for (String x : skipped) s.append("    ").append(x).append('\n');
         s.append("Rules checked: ").append(watched.entrySet().stream().map(e -> e.getKey() + " (" + e.getValue() + " watched)").collect(Collectors.joining(", "))).append(".\n");
+        if (nextPage != null) s.append("Next page, opened after every try before the verdict: ").append(nextPage).append(pageChanges.isEmpty() ? " (opening it alone changes no table)" : " (opening it alone changes: " + String.join(", ", pageChanges) + ")").append(".\n");
         s.append("Changes every time, so not compared: ").append(Columns.grouped(everyTime)).append(".\n");
         s.append("Ignored by the rules file: ").append(Columns.grouped(new java.util.TreeSet<>(ignored))).append(".\n");
         if (!sideTables.isEmpty()) s.append("Left out, session and log tables: ").append(String.join(", ", sideTables)).append(".\n");
@@ -64,6 +66,8 @@ final class Report {
         if (a.other() > 0) out.add("ANSWER THAT NEITHER ORDER GIVES in " + a.other() + " of " + r.overlapped() + " runs");
         if (out.isEmpty()) out.add(r.clean() ? "clean"
                 : r.nothingWrong() ? "NOTHING WRONG IN WHAT WAS WATCHED, " + r.notWatched().size() + (r.notWatched().size() == 1 ? " column" : " columns") + " not watched" : "NOT PROVEN SAFE");
+        int repaired = r.repaired().values().stream().mapToInt(Integer::intValue).sum();
+        if (repaired > 0) out.add("REPAIRED ITSELF ON THE NEXT PAGE in " + repaired + " of " + r.overlapped() + " runs");
         return out;
     }
 

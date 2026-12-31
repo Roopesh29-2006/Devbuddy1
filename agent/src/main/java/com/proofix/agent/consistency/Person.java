@@ -137,7 +137,21 @@ final class Person {
         return b.build();
     }
 
+    /** Opens a page as a browser does, with the redirects to other pages of the app; {@code status} 0: no answer. */
+    Said open(String path) throws InterruptedException {
+        long from = System.nanoTime();
+        try {
+            return new Said(get(fill(path)).statusCode(), "", "", false, false, from, System.nanoTime());
+        } catch (IOException e) {
+            return new Said(0, "", "", false, false, from, System.nanoTime());
+        }
+    }
+
     private String page(String path) throws IOException, InterruptedException {
+        return get(path).body();
+    }
+
+    private HttpResponse<String> get(String path) throws IOException, InterruptedException {
         for (int hop = 0; hop < 5; hop++) {
             HttpRequest.Builder b = HttpRequest.newBuilder(base.resolve(path)).timeout(LIMIT);
             Map<String, String> mine = cookies();
@@ -145,7 +159,7 @@ final class Person {
             HttpResponse<String> r = http.send(b.build(), HttpResponse.BodyHandlers.ofString());
             learn(r);
             String to = r.headers().firstValue("Location").orElse(null);
-            if (r.statusCode() < 300 || r.statusCode() >= 400 || to == null) return r.body();
+            if (r.statusCode() < 300 || r.statusCode() >= 400 || to == null) return r;
             URI next = base.resolve(path).resolve(to);
             if (!base.getRawAuthority().equals(next.getRawAuthority())) throw new IOException("the page sends visitors to another address");
             path = next.getRawPath() + (next.getRawQuery() == null ? "" : "?" + next.getRawQuery());

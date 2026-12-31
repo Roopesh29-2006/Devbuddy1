@@ -202,6 +202,21 @@ class SameCustomerTest {
                 }
                 go(x, "/basket");
             }
+            case "/order" -> { // right, but the second of two at once finds no open basket and makes no new one
+                int open = sql("select id from basket where owner_id = ? and status = 'Open'", me);
+                if (open < 0) open = sql("insert into basket (owner_id, status) values (?, 'Open') returning id", me);
+                think();
+                sql("update basket set status = 'Bought' where id = ? and status = 'Open' and id in (select basket_id from line)", open);
+                go(x, "/thanks");
+            }
+            case "/cart" -> { // an ordinary page, which gives everyone an open basket
+                if (me > 0 && sql("select count(*) from basket where owner_id = ? and status = 'Open'", me) == 0) sql("insert into basket (owner_id, status) values (?, 'Open')", me);
+                send(x, 200, "<title>Basket</title>");
+            }
+            case "/fragile" -> { // a page that can't show a sale without all its lines
+                boolean half = sql("select count(*) from sale_line where amount <> (select sum(quantity) from line join basket on basket.id = basket_id where status = 'Bought')") > 0;
+                send(x, half ? 500 : 200, "<title>Sales</title>");
+            }
             case "/last" -> { // the planted bug: one is left, and both are told that they have it
                 boolean mine = fixed ? sql("update stock set have = 0 where product_id = 2 and have = 1") > 0 : sql("select have from stock where product_id = 2") == 1;
                 think();
@@ -390,6 +405,44 @@ class SameCustomerTest {
         check(LOST, EACH_TABLE);
         String pair = about("buy + add another (same customer)");
         assertTrue(pair.contains("6: consistent") && !pair.contains("INCONSISTENT") && !pair.contains("ANSWER"), said);
+    }
+
+    private static final String ORDER = SHOP + "  - {name: order, request: POST /order, needs: [start, fill], touches: [basket]}\n";
+    private static final String BASKETS = EACH_TABLE.replaceAll("(?m)^.*name: sold.*\\n", "");
+
+    @Test
+    void whatTheNextPageRepairsIsNoFaultButIsNeverHidden() throws Exception {
+        assertEquals(ConsistencyCheck.NOT_CLEAN, check(ORDER, BASKETS));
+        assertTrue(about("order + order (same customer)").contains(": INCONSISTENT. 6 of 6 runs overlapped."), said);
+        assertFalse(said.contains("ext page"), said);
+
+        check("next_page: /cart\n" + ORDER, BASKETS);
+        String pair = about("order + order (same customer)");
+        assertTrue(pair.contains(". REPAIRED ITSELF ON THE NEXT PAGE in 6 of 6 runs. 6 of 6 runs overlapped.") && pair.contains("6: consistent"), said);
+        assertTrue(pair.contains("repaired itself on the next page in 6 of 6 runs: right after the two actions the data was one that no order gives (\"open baskets\")"), said);
+        assertFalse(pair.contains("INCONSISTENT") || pair.contains("ANSWER"), said);
+        assertTrue(said.contains("\nNext page, opened after every try before the verdict: /cart (opening it alone changes no table).\n"), said);
+    }
+
+    @Test
+    void whatTheNextPageDoesNotRepairStaysWrong() throws Exception {
+        assertEquals(ConsistencyCheck.NOT_CLEAN, check("next_page: /cart\n" + LOST, EACH_TABLE));
+        String pair = about("buy + add another (same customer)");
+        assertTrue(pair.contains(": INCONSISTENT. 6 of 6 runs overlapped.") && !pair.contains("epaired"), said);
+    }
+
+    @Test
+    void anErrorOfTheNextPageIsAnError() throws Exception {
+        assertEquals(ConsistencyCheck.NOT_CLEAN, check("next_page: /fragile\n" + LOST, EACH_TABLE));
+        String pair = about("buy + add another (same customer)");
+        assertTrue(pair.contains(": INCONSISTENT. SERVER ERROR in 6 of 6 runs.") && pair.contains("the next page: status 500: 6"), said);
+    }
+
+    @Test
+    void theNextPageMustBeAnOrdinaryOne() {
+        for (String bad : List.of("/logout", "/accounts/sign-out/", "/basket/1/delete", "/x?do=remove", "http://example.com/", "//example.com/")) {
+            assertThrows(Rules.Unusable.class, () -> Actions.parse("next_page: " + bad + "\n" + ORDER), bad);
+        }
     }
 
     private static final String LAST = "shared: [stock]\nactions:\n  - {name: take the last one, request: POST /last, touches: [stock]}\n";

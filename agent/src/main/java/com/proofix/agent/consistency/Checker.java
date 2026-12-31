@@ -80,7 +80,12 @@ public final class Checker {
      * of them that are broken in the data itself; the others only watch values that are impossible, such as a lost change.
      * {@code together}: when no rule fails by itself, those that no single order explains at once; else empty.
      */
-    public record Judged(Bucket bucket, List<String> rules, List<String> broken, List<String> together) {}
+    public record Judged(Bucket bucket, List<String> rules, List<String> broken, List<String> together) {
+        /** One order explains everything the rules see. */
+        boolean right() {
+            return rules.isEmpty() && together.isEmpty();
+        }
+    }
 
     public static Judged judge(Reference right, Map<String, Reading> end, Answer a, Answer b) {
         List<Map<String, Reading>> allowed = new ArrayList<>(right.both());

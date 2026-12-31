@@ -35,10 +35,10 @@ final class ConsistencyCheck {
     private static final Set<String> SIDE_TABLES = Set.of("session", "sessions", "log", "logs", "logentry", "logentries", "auditlog");
 
     /** The question before the check itself. */
-    record Proposal(int pairs, int runs, Duration estimate) implements Approver.Ask {
+    record Proposal(int pairs, int runs, Duration estimate, String nextPage) implements Approver.Ask {
         @Override
         public String question() {
-            return "Check " + pairs + (pairs == 1 ? " pair" : " pairs") + " of actions, " + runs + " overlapped runs each, in the copy? About " + Approver.roughly(estimate)
+            return (nextPage == null ? "" : "After every try DevBuddy opens the page " + nextPage + " as the same customer, and looks at the data again. ") + "Check " + pairs + (pairs == 1 ? " pair" : " pairs") + " of actions, " + runs + " overlapped runs each, in the copy? About " + Approver.roughly(estimate)
                     + ", measured by doing every pair once; longer when the app makes requests wait for its database. [y/n] ";
         }
     }
@@ -56,7 +56,7 @@ final class ConsistencyCheck {
             }
             double ms = 0;
             for (Check k : checks) ms += Math.max(0, runner.estimateMs(k, runs));
-            if (!checks.isEmpty() && !approver.approve(new Proposal(checks.size(), runs, Duration.ofMillis(Math.max(1000, (long) ms))))) {
+            if (!checks.isEmpty() && !approver.approve(new Proposal(checks.size(), runs, Duration.ofMillis(Math.max(1000, (long) ms)), actions.nextPage()))) {
                 out.println("Nothing was checked.");
                 return STOPPED;
             }
@@ -67,7 +67,7 @@ final class ConsistencyCheck {
                 out.println("  " + all.size() + " of " + checks.size() + " done: " + k.name());
             }
             out.println();
-            out.print(Report.text(all, runner.watched(), skipped, runner.everyTime(), rules.ignored(), runner.sideTables(), place.refusal() == Answer.CONFLICT));
+            out.print(Report.text(all, runner.watched(), skipped, runner.everyTime(), rules.ignored(), runner.sideTables(), place.refusal() == Answer.CONFLICT, actions.nextPage(), runner.pageChanges()));
             return !all.isEmpty() && all.stream().allMatch(Result::clean) ? CLEAN : NOT_CLEAN;
         } finally {
             place.close();
