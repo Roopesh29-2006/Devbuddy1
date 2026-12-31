@@ -27,8 +27,15 @@ final class SqlitePlace implements PairRunner.Place {
     private final Ask<DatabaseReset> save;
     private final LongSupplier locked;
     private final Ask<Void> check;
+    /** What the app has read so far, one line each time: something of its own, a tab and the table; null when nobody can tell. */
+    private final Ask<java.util.Set<String>> reads;
 
     SqlitePlace(String baseUrl, Ask<List<Path>> databases, Ask<DatabaseReset> save, LongSupplier locked, Ask<Void> check) {
+        this(baseUrl, databases, save, locked, check, null);
+    }
+
+    SqlitePlace(String baseUrl, Ask<List<Path>> databases, Ask<DatabaseReset> save, LongSupplier locked, Ask<Void> check, Ask<java.util.Set<String>> reads) {
+        this.reads = reads;
         this.baseUrl = baseUrl;
         this.databases = databases;
         this.save = save;
@@ -64,6 +71,18 @@ final class SqlitePlace implements PairRunner.Place {
             public void close() {
                 saved.close();
             }
+        };
+    }
+
+    @Override
+    public PairRunner.Reads reads() throws ResetFailed, InterruptedException {
+        if (reads == null) return null;
+        Thread.sleep(60); // the guard tells of a table once in 50 ms
+        java.util.Set<String> before = reads.get();
+        return () -> {
+            java.util.Set<String> out = new java.util.TreeSet<>();
+            for (String line : reads.get()) if (!before.contains(line)) out.add(line.substring(line.indexOf('\t') + 1));
+            return out;
         };
     }
 

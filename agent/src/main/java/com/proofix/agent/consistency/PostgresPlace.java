@@ -19,6 +19,8 @@ final class PostgresPlace implements PairRunner.Place {
     private final SqlitePlace.Ask<Void> check;
     /** Only reads. */
     private final Connection reader;
+    /** All of DevBuddy's own, whose reading must not count as the app's. */
+    private final java.util.Set<Connection> own = new java.util.HashSet<>();
 
     PostgresPlace(String baseUrl, PrivatePostgres server, LongSupplier refused, SqlitePlace.Ask<Void> check) throws ResetFailed {
         this.baseUrl = baseUrl;
@@ -31,6 +33,7 @@ final class PostgresPlace implements PairRunner.Place {
             reader.unwrap(org.postgresql.PGConnection.class).setPrepareThreshold(0);
             reader.setAutoCommit(false);
             reader.setReadOnly(true);
+            own.add(reader);
         } catch (SQLException e) {
             throw new ResetFailed("the copy's database could not be read" + PostgresReset.why(e));
         }
@@ -72,6 +75,7 @@ final class PostgresPlace implements PairRunner.Place {
     public PairRunner.Saved save() throws ResetFailed {
         check();
         PostgresReset saved = PostgresReset.take(server);
+        own.add(saved.connection());
         return new PairRunner.Saved() {
             @Override
             public void reset() throws ResetFailed {
@@ -80,9 +84,26 @@ final class PostgresPlace implements PairRunner.Place {
 
             @Override
             public void close() {
+                own.remove(saved.connection());
                 saved.close();
             }
         };
+    }
+
+    @Override
+    public PairRunner.Reads reads() throws ResetFailed, InterruptedException {
+        try {
+            Map<String, Long> before = PostgresReads.now(reader, own);
+            return () -> {
+                try {
+                    return PostgresReads.between(before, PostgresReads.now(reader, own));
+                } catch (SQLException e) {
+                    throw new ResetFailed("the copy's database could not be read" + PostgresReset.why(e));
+                }
+            };
+        } catch (SQLException e) {
+            throw new ResetFailed("the copy's database could not be read" + PostgresReset.why(e));
+        }
     }
 
     @Override

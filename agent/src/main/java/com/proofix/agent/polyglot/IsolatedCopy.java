@@ -49,8 +49,12 @@ import java.util.stream.Stream;
  */
 public final class IsolatedCopy implements AutoCloseable {
 
-    /** Empty {@code startCommand} or {@code healthPath}: what the analysis suggests. */
-    public record Request(String startCommand, String healthPath, PostgresSetup postgres) {
+    /** Empty {@code startCommand} or {@code healthPath}: what the analysis suggests. {@code reads}: tell which SQLite tables are read, too. */
+    public record Request(String startCommand, String healthPath, PostgresSetup postgres, boolean reads) {
+        public Request(String startCommand, String healthPath, PostgresSetup postgres) {
+            this(startCommand, healthPath, postgres, false);
+        }
+
         /** With the app's own SQLite database. */
         public Request(String startCommand, String healthPath) {
             this(startCommand, healthPath, null);
@@ -111,6 +115,7 @@ public final class IsolatedCopy implements AutoCloseable {
     private final List<TestLogin> accounts = new java.util.concurrent.CopyOnWriteArrayList<>();
     private boolean loggedIn;
     private String commit;
+    private boolean reads;
     private String baseUrl;
     private RepoAnalysis running;
     private boolean closed;
@@ -172,6 +177,7 @@ public final class IsolatedCopy implements AutoCloseable {
             String id = "check-" + UUID.randomUUID().toString().substring(0, 8);
             IsolatedCopy copy = new IsolatedCopy(service, say, git, data.resolve("worktrees").resolve(id), data.resolve("isolation").resolve(id));
             copy.commit = commit;
+            copy.reads = q.reads();
             copy.hook = new Thread(copy::close, "devbuddy-remove-isolated-copy");
             Runtime.getRuntime().addShutdownHook(copy.hook);
             boolean up = false;
@@ -277,6 +283,7 @@ public final class IsolatedCopy implements AutoCloseable {
         env.put("DEVBUDDY_ISOLATION_HOME", top.toRealPath().toString());
         env.put("DEVBUDDY_ISOLATION_WRITES", String.join(File.pathSeparator, System.getProperty("java.io.tmpdir"),
                 service.paths().root().resolve("tools").toString(), service.paths().root().resolve("code-check").toString()));
+        if (reads) env.put("DEVBUDDY_ISOLATION_READS", "1");
         if (server != null) env.put("DEVBUDDY_ISOLATION_POSTGRES", String.valueOf(server.port()));
         return env;
     }
@@ -461,6 +468,20 @@ public final class IsolatedCopy implements AutoCloseable {
             }
         }
         return new Seen(seen.watched(), seen.databases(), seen.blocked(), seen.outside(), old, postgres);
+    }
+
+    /** Every time a SQLite table was read so far: the program and the moment, a tab, and the table. Only when it was asked for. */
+    public Set<String> reads() throws IOException {
+        Set<String> out = new TreeSet<>();
+        try (Stream<Path> all = Files.list(said)) {
+            for (Path f : all.toList()) {
+                for (String line : new String(Files.readAllBytes(f), StandardCharsets.UTF_8).split("\\R")) {
+                    String[] w = line.split("\t");
+                    if (w[0].equals("read")) out.add(f.getFileName() + " " + w[1] + "\t" + w[2]);
+                }
+            }
+        }
+        return out;
     }
 
     private static String outside(Seen s) {

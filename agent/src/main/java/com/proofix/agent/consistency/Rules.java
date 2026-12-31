@@ -43,7 +43,7 @@ import java.util.regex.Pattern;
  *                                                                  before is known by its key, a new one by its content
  * ignore: [t.changed_by]                                           columns that need no rule; the report shows them
  * </pre>
- * Every kind may have {@code where: {column: value}}.
+ * Every kind may have {@code where: {column: value}}, and {@code harm: money}, stock, lost data or other: which tests come first.
  */
 public final class Rules {
 
@@ -51,6 +51,27 @@ public final class Rules {
 
     record Rule(String name, Kind kind, String table, String value, List<String> key, String partsTable, String partsKey, String partsValue,
                 Map<String, Object> where) {}
+
+    /** What a broken rule costs, the worst first. */
+    enum Harm {
+        MONEY("money"), STOCK("stock"), LOST("lost data"), OTHER("other");
+
+        final String words;
+
+        Harm(String words) {
+            this.words = words;
+        }
+
+        /** When the file doesn't say. */
+        static Harm of(Kind k) {
+            return switch (k) {
+                case SUM -> MONEY;
+                case NEVER_NEGATIVE -> STOCK;
+                case BASKET, VALUE -> LOST;
+                case USED_ONCE, UNIQUE -> OTHER;
+            };
+        }
+    }
 
     /** Why a rules file can't be used; safe to show. */
     public static final class Unusable extends Exception {
@@ -61,15 +82,17 @@ public final class Rules {
 
     private static final Pattern NAME = Pattern.compile("[A-Za-z_][A-Za-z0-9_]*");
     private static final Pattern VALUE = Pattern.compile("\\s*([+-]?)\\s*([A-Za-z_][A-Za-z0-9_]*)");
-    private static final Set<String> KEYS = Set.of("name", "kind", "table", "value", "key", "columns", "total", "parts", "where", "owner", "lines");
+    private static final Set<String> KEYS = Set.of("name", "kind", "table", "value", "key", "columns", "total", "parts", "where", "owner", "lines", "harm");
     private static final int MONEY = 4;
     /** Between the key of a row and its content, in what a value rule sees. */
     static final String ROW = "|";
 
     private final List<Rule> all;
     private final List<String> ignored;
+    private final Map<String, Harm> harms;
 
-    private Rules(List<Rule> all, List<String> ignored) {
+    private Rules(List<Rule> all, List<String> ignored, Map<String, Harm> harms) {
+        this.harms = Map.copyOf(harms);
         this.all = List.copyOf(all);
         this.ignored = List.copyOf(ignored);
     }
@@ -93,6 +116,7 @@ public final class Rules {
             throw new Unusable("the rules file needs a list named \"rules\", and may have a list named \"ignore\", but nothing else");
         }
         List<Rule> out = new ArrayList<>();
+        Map<String, Harm> harms = new LinkedHashMap<>();
         for (Object o : list) {
             int at = out.size() + 1;
             if (!(o instanceof Map<?, ?> r)) throw new Unusable("rule " + at + " is not a list of names and values");
@@ -105,6 +129,9 @@ public final class Rules {
             }
             String name = text(r, "name", at);
             if (out.stream().anyMatch(x -> x.name().equals(name))) throw new Unusable("two rules are named \"" + name + "\"");
+            String harm = r.get("harm") == null ? Harm.of(kind).words : String.valueOf(r.get("harm"));
+            harms.put(name, java.util.Arrays.stream(Harm.values()).filter(h -> h.words.equals(harm)).findFirst()
+                    .orElseThrow(() -> new Unusable("rule " + at + ": harm must be money, stock, lost data or other")));
             Map<String, Object> where = new LinkedHashMap<>();
             if (r.get("where") instanceof Map<?, ?> w) for (Map.Entry<?, ?> e : w.entrySet()) where.put(name(e.getKey(), at), e.getValue());
             else if (r.get("where") != null) throw new Unusable("rule " + at + ": where needs columns with values");
@@ -136,7 +163,7 @@ public final class Rules {
                 ignored.add(s);
             }
         }
-        return new Rules(out, ignored);
+        return new Rules(out, ignored, harms);
     }
 
     static Object yaml(String text) throws Unusable {
@@ -199,6 +226,13 @@ public final class Rules {
         before.forEach((rule, keys) -> out.computeIfPresent(rule, (n, r) -> new Reading(r.broken(),
                 r.values().stream().map(v -> keys.contains(v.substring(0, v.indexOf(ROW))) ? v : v.substring(v.indexOf(ROW))).sorted().toList())));
         return out;
+    }
+
+    /** The worst that a rule about one of these tables says; other when none does. */
+    Harm harm(Set<String> tables) {
+        Set<String> low = low(tables.stream().map(t -> t.replace("\"", "")).toList());
+        return all.stream().filter(r -> low.contains(r.table().toLowerCase(Locale.ROOT)) || r.partsTable() != null && low.contains(r.partsTable().toLowerCase(Locale.ROOT)))
+                .map(r -> harms.get(r.name())).min(java.util.Comparator.naturalOrder()).orElse(Harm.OTHER);
     }
 
     /** A checksum of the rule as the file has it. */

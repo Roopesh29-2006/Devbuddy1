@@ -117,6 +117,10 @@ public final class PostgresReset implements AutoCloseable {
         }
     }
 
+    Connection connection() {
+        return c;
+    }
+
     /** The state at the saved moment. */
     public State saved() {
         return saved;

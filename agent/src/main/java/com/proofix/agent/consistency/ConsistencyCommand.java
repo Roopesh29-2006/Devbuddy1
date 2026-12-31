@@ -96,7 +96,7 @@ public final class ConsistencyCommand {
         if (actions.login() != null) people.add(account(1, in, out));
         // one customer is enough when every pair is done by the same one
         if (!once && actions.login() != null && pairs.stream().anyMatch(p -> actions.checks(p).isEmpty() || actions.checks(p).stream().anyMatch(k -> !k.same()))) people.add(account(2, in, out));
-        try (IsolatedCopy copy = IsolatedCopy.open(service, PolyglotAnalyzer.analyze(repo), new IsolatedCopy.Request(lock.start(), "", lock.postgres()), forCopy, out::println, System.getenv())) {
+        try (IsolatedCopy copy = IsolatedCopy.open(service, PolyglotAnalyzer.analyze(repo), new IsolatedCopy.Request(lock.start(), "", lock.postgres(), once), forCopy, out::println, System.getenv())) {
             List<Map<String, String>> cookies = new ArrayList<>(List.of(Map.of(), Map.of()));
             for (int i = 0; i < people.size(); i++) { // one login for each start; both are in the saved state
                 if (i > 0) copy.restart();
@@ -158,6 +158,12 @@ public final class ConsistencyCommand {
             } catch (IsolatedCopy.Refused e) {
                 throw new ResetFailed(e.getMessage());
             }
-        }, copy::lockedLines, check);
+        }, copy::lockedLines, check, () -> {
+            try {
+                return copy.reads();
+            } catch (IOException e) {
+                throw new ResetFailed("what the copy reads could not be seen");
+            }
+        });
     }
 }

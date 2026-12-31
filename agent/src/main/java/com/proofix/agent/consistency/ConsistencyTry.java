@@ -14,7 +14,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-/** Does every action once, alone: what doesn't work alone can't be tested, and a rule that breaks alone is no matter of timing. */
+/** Does every action once, alone: what doesn't work alone can't be tested, and a rule that breaks alone is no matter of timing. What each reads and writes shows which can clash. */
 final class ConsistencyTry {
     private ConsistencyTry() {}
 
@@ -40,7 +40,7 @@ final class ConsistencyTry {
             for (Action a : actions.all()) {
                 if (a.onlyPrepares()) continue; // done with those that need it
                 Tried.Alone x;
-                if (remembered.givenUp(a.name())) x = new Tried.Alone(a, 0, "it failed " + (Remembered.CORRECTIONS + 1) + " times, each time in another way it was written", java.util.Set.of(), List.of());
+                if (remembered.givenUp(a.name())) x = new Tried.Alone(a, 0, "it failed " + (Remembered.CORRECTIONS + 1) + " times, each time in another way it was written", java.util.Set.of(), null, List.of());
                 else {
                     x = runner.once(a);
                     place.check();
@@ -57,7 +57,10 @@ final class ConsistencyTry {
                 if (remembered.isNormal(n)) normal.add(n.words());
             }
             out.println();
-            out.print(Tried.text(all, left, normal));
+            List<Tried.Idea> ideas = new ArrayList<>(Tried.ideas(actions, rules, all));
+            List<String> skipped = ideas.stream().filter(i -> remembered.isNormal(Remembered.test(actions, i.check()))).map(i -> i.check().name()).toList();
+            ideas.removeIf(i -> skipped.contains(i.check().name()));
+            out.print(Tried.text(all, left, normal, ideas, skipped));
             return all.stream().allMatch(Tried.Alone::worked) ? ConsistencyCheck.CLEAN : ConsistencyCheck.NOT_CLEAN;
         } finally {
             place.close();

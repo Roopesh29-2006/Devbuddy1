@@ -561,7 +561,7 @@ class SameCustomerTest {
         String shop = SHOP + "  - {name: buy, request: POST /buy, needs: [start, fill]}\n  - {name: pay, request: POST /fails, form: {n: \"%s\"}}\n";
         for (int left = 3; left > 0; left--) {
             assertEquals(ConsistencyCheck.NOT_CLEAN, tries(shop.formatted(left), true, new java.util.ArrayList<>()));
-            assertTrue(said.contains("    buy: answered with status 302, changes basket, sale, sale_line, stock\n"), said);
+            assertTrue(said.contains("    buy: answered with status 302, changes basket, sale, sale_line, stock; reads not known\n"), said);
             assertTrue(said.contains("    pay: failed: status 500; " + left + " correction"), said);
         }
         tries(shop.formatted(0), true, new java.util.ArrayList<>());

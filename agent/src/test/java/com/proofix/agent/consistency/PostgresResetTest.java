@@ -119,6 +119,33 @@ class PostgresResetTest {
     }
 
     @Test
+    void onlyWhatTheAppReadsCounts() throws Exception {
+        PostgresPlace place = new PostgresPlace("", server, () -> 0, () -> null);
+        Rules rules = Rules.parse("rules:\n  - {name: have, kind: never_negative, table: stock, value: have}\n");
+        try (PairRunner.Saved saved = place.save()) {
+            for (int i = 0; i < 2; i++) {
+                saved.reset(); // DevBuddy reads every table here
+                place.look(rules);
+                PairRunner.Reads reads = place.reads();
+                try (Connection c = app()) {
+                    run(c, "SELECT * FROM sale", "SELECT t FROM \"Odd \"\"name\"", "INSERT INTO log VALUES ('x')");
+                }
+                assertEquals(java.util.Set.of("sale", "\"Odd \"\"name\""), reads.end(), "round " + i);
+            }
+            saved.reset();
+            PairRunner.Reads none = place.reads();
+            assertEquals(java.util.Set.of(), none.end());
+            PairRunner.Reads open = place.reads();
+            try (Connection c = app()) { // an app that keeps its connection
+                run(c, "SELECT * FROM stock");
+                assertEquals(java.util.Set.of("stock"), open.end());
+            }
+        } finally {
+            place.close();
+        }
+    }
+
+    @Test
     void theSameRowsLookTheSameHoweverOftenTheyAreRead() throws Exception {
         try (Connection c = app()) {
             run(c, "CREATE TABLE kinds (id serial PRIMARY KEY, f float8, r real, n numeric, d date, t timestamptz, b boolean, raw bytea, j jsonb, u uuid)",

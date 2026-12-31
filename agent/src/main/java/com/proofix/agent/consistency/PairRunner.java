@@ -72,10 +72,20 @@ public final class PairRunner implements AutoCloseable {
         /** Counts the lines the app has printed so far that say its database refused an overlap. */
         long lockedLines();
 
+        /** Watches which tables the app reads from now on; null when that can't be seen here. */
+        default Reads reads() throws ResetFailed, InterruptedException {
+            return null;
+        }
+
         /** What such a refusal is called here: {@link Answer#LOCKED} for SQLite, {@link Answer#CONFLICT} for PostgreSQL. */
         default Answer refusal() {
             return Answer.LOCKED;
         }
+    }
+
+    /** The tables that were read since it was asked for. */
+    public interface Reads {
+        Set<String> end() throws ResetFailed, InterruptedException;
     }
 
     /** A saved state of the copy's database. */
@@ -269,20 +279,24 @@ public final class PairRunner implements AutoCloseable {
     Tried.Alone once(Action a) throws ResetFailed, InterruptedException, Unusable {
         String[] why = {null};
         Moment m = prepare(new Check(new Pair(a, a), true, null), why);
-        if (m == null) return new Tried.Alone(a, 0, why[0], Set.of(), List.of());
+        if (m == null) return new Tried.Alone(a, 0, why[0], Set.of(), null, List.of());
         try (Saved from = place.save()) {
             known = Map.of();
             Map<String, Reading> none = place.look(rules);
             Map<String, String> before = place.tables();
-            Alone x = alone(from, m, true, false, true, false);
-            Said s = x.said().get(0);
-            if (broken(s)) return new Tried.Alone(a, s.status(), status(s), Set.of(), List.of());
+            from.reset();
+            one.cookies(m.one());
+            Reads reads = place.reads();
+            Said s = one.send(m.a());
+            Set<String> read = reads == null ? null : reads.end();
+            if (broken(s)) return new Tried.Alone(a, s.status(), status(s), Set.of(), null, List.of());
+            Map<String, Reading> state = place.look(rules);
             Set<String> writes = new java.util.TreeSet<>();
             place.tables().forEach((t, sum) -> {
                 if (!sum.equals(before.get(t))) writes.add(t);
             });
-            List<String> broke = x.state().entrySet().stream().filter(e -> e.getValue().broken() > none.get(e.getKey()).broken()).map(Map.Entry::getKey).toList();
-            return new Tried.Alone(a, s.status(), null, writes, broke);
+            List<String> broke = state.entrySet().stream().filter(e -> e.getValue().broken() > none.get(e.getKey()).broken()).map(Map.Entry::getKey).toList();
+            return new Tried.Alone(a, s.status(), null, writes, read, broke);
         }
     }
 

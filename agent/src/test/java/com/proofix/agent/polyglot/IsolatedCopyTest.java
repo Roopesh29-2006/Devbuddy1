@@ -191,6 +191,32 @@ class IsolatedCopyTest {
     }
 
     @Test
+    void itTellsWhichTablesAreReadOnlyWhenAskedTo() throws Exception {
+        repo("'app.db'");
+        String command = PYTHON + " -m flask --app app run --port 5000";
+        try (PolyglotRepoService service = new PolyglotRepoService(dir.resolve("data"))) {
+            try (IsolatedCopy copy = IsolatedCopy.open(service, PolyglotAnalyzer.analyze(repo.dir), new IsolatedCopy.Request(command, "/", null, true), q -> true, said::add, System.getenv())) {
+                for (int i = 0; i < 3; i++) { // the same statement each time
+                    Thread.sleep(60);
+                    java.util.Set<String> before = copy.reads();
+                    send(copy, "GET", "/");
+                    java.util.Set<String> now = copy.reads();
+                    now.removeAll(before);
+                    assertEquals(List.of("item"), now.stream().map(x -> x.substring(x.indexOf('\t') + 1)).distinct().toList(), "round " + i);
+                }
+                assertEquals("10", send(copy, "GET", "/"));
+                send(copy, "POST", "/buy");
+                assertEquals("9", send(copy, "GET", "/"));
+                copy.check();
+            }
+            try (IsolatedCopy copy = open(service, command, q -> true)) {
+                send(copy, "GET", "/");
+                assertEquals(java.util.Set.of(), copy.reads());
+            }
+        }
+    }
+
+    @Test
     void everythingRealIsOutOfReach() throws Exception {
         repo("'app.db'");
         Map<String, String> before = folder();
