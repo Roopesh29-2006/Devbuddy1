@@ -265,6 +265,27 @@ public final class PairRunner implements AutoCloseable {
         return out;
     }
 
+    /** Does {@code a} once, by one customer and alone. */
+    Tried.Alone once(Action a) throws ResetFailed, InterruptedException, Unusable {
+        String[] why = {null};
+        Moment m = prepare(new Check(new Pair(a, a), true, null), why);
+        if (m == null) return new Tried.Alone(a, 0, why[0], Set.of(), List.of());
+        try (Saved from = place.save()) {
+            known = Map.of();
+            Map<String, Reading> none = place.look(rules);
+            Map<String, String> before = place.tables();
+            Alone x = alone(from, m, true, false, true, false);
+            Said s = x.said().get(0);
+            if (broken(s)) return new Tried.Alone(a, s.status(), status(s), Set.of(), List.of());
+            Set<String> writes = new java.util.TreeSet<>();
+            place.tables().forEach((t, sum) -> {
+                if (!sum.equals(before.get(t))) writes.add(t);
+            });
+            List<String> broke = x.state().entrySet().stream().filter(e -> e.getValue().broken() > none.get(e.getKey()).broken()).map(Map.Entry::getKey).toList();
+            return new Tried.Alone(a, s.status(), null, writes, broke);
+        }
+    }
+
     /** Columns that got another value each time the same was done alone, so far. */
     public Set<String> everyTime() {
         return everyTime;

@@ -15,8 +15,8 @@ import java.util.stream.Collectors;
 final class Report {
     private Report() {}
 
-    /** {@code watched}: rules with the most rows each has watched. {@code skipped}: pairs that were not run, with the reason. {@code everyTime}, {@code ignored}: columns that need no rule. {@code nextPage}: the page opened after every try, or null; {@code pageChanges}: tables that opening it alone changed. */
-    static String text(List<Result> all, Map<String, Integer> watched, List<String> skipped, Set<String> everyTime, List<String> ignored, Set<String> sideTables, boolean postgres, String nextPage, Set<String> pageChanges) {
+    /** {@code watched}: rules with the most rows each has watched. {@code skipped}: pairs that were not run, with the reason. {@code everyTime}, {@code ignored}: columns that need no rule. {@code nextPage}: the page opened after every try, or null; {@code pageChanges}: tables that opening it alone changed. {@code normal}: {@linkplain #hidden problems} that the person called normal. */
+    static String text(List<Result> all, Map<String, Integer> watched, List<String> skipped, Set<String> everyTime, List<String> ignored, Set<String> sideTables, boolean postgres, String nextPage, Set<String> pageChanges, Set<String> normal) {
         StringBuilder s = new StringBuilder();
         for (Result r : all.stream().sorted(Comparator.comparingInt(Report::order).thenComparingInt(r -> -r.count(Bucket.INCONSISTENT) - r.count(Bucket.HALF_DONE) - r.answers().errors())).toList()) {
             s.append(r.pair()).append(": ");
@@ -38,7 +38,7 @@ final class Report {
                     s.append('\n');
                 }
                 if (a.differ()) s.append("    answers not compared: the same order gave different answers without any overlap\n");
-                for (String rule : r.brokenAnyway()) s.append("    \"").append(rule).append("\" is also broken without any overlap: an ordinary bug\n");
+                for (String rule : r.brokenAnyway()) s.append("    \"").append(rule).append("\" is also broken without any overlap: ").append(normal.contains(hidden(r.pair(), rule)) ? "HIDDEN from the problems, because you said this is normal" : "an ordinary bug").append('\n');
             }
             if (!r.notWatched().isEmpty()) s.append("    Not watched, a lost change here would not be seen: ").append(Columns.grouped(r.notWatched())).append('\n');
             if (r.why() != null) s.append("    run because ").append(r.why()).append('\n');
@@ -53,6 +53,11 @@ final class Report {
         if (postgres) s.append("Checked on a private PostgreSQL server, with the app's own settings. Clean means that none of these runs went wrong, not that none ever can.\n");
         else s.append("SQLite lets one request write at a time. A refused overlap says nothing about what the app would do on a database server such as PostgreSQL.\n");
         return s.toString();
+    }
+
+    /** A rule that is broken anyway in one test. */
+    static String hidden(String test, String rule) {
+        return test + ": " + rule;
     }
 
     private static List<String> headlines(Result r) {

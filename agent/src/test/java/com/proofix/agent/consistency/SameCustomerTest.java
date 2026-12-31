@@ -265,6 +265,11 @@ class SameCustomerTest {
                 sql("insert into note values ('first', 1)");
                 go(x, "/");
             }
+            case "/preorder" -> { // sells what isn't there, on purpose
+                sql("update stock set have = have - 100 where product_id = 1");
+                go(x, "/thanks");
+            }
+            case "/fails" -> send(x, 500, "<title>Server error</title>");
             default -> send(x, 200, "<title>Shop</title>");
         }
     }
@@ -273,12 +278,27 @@ class SameCustomerTest {
         return check(actions, RULES);
     }
 
-    private int check(String actions, String rules) throws Exception {
-        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
-        PairRunner.Place place = new SqlitePlace("http://127.0.0.1:" + server.getAddress().getPort(), () -> List.of(db),
+    private PairRunner.Place place() {
+        return new SqlitePlace("http://127.0.0.1:" + server.getAddress().getPort(), () -> List.of(db),
                 () -> DatabaseReset.take(dir, List.of(db), dir.resolve("saved-" + saves.incrementAndGet())), () -> 0, () -> null);
+    }
+
+    private int tries(String actions, boolean yes, List<String> asked) throws Exception {
+        sql("update stock set have = 50 where product_id = 1"); // the last check left its last run; a real copy is new each time
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         try {
-            return ConsistencyCheck.run(place, Actions.parse(actions), Rules.parse(rules), 6, Map.of(), Map.of(), q -> true, new PrintStream(bytes, true, StandardCharsets.UTF_8));
+            return ConsistencyTry.run(place(), Actions.parse(actions), Rules.parse(RULES), Map.of(), q -> asked.add(q.question()) && yes, Remembered.of(dir.resolve("home"), dir), new PrintStream(bytes, true, StandardCharsets.UTF_8));
+        } finally {
+            said = bytes.toString(StandardCharsets.UTF_8);
+        }
+    }
+
+    private int check(String actions, String rules) throws Exception {
+        sql("update stock set have = 50 where product_id = 1"); // the last check left its last run; a real copy is new each time
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        PairRunner.Place place = place();
+        try {
+            return ConsistencyCheck.run(place, Actions.parse(actions), Rules.parse(rules), 6, Map.of(), Map.of(), q -> true, Remembered.of(dir.resolve("home"), dir), new PrintStream(bytes, true, StandardCharsets.UTF_8));
         } finally {
             said = bytes.toString(StandardCharsets.UTF_8);
         }
@@ -534,5 +554,47 @@ class SameCustomerTest {
             String code = Files.readString(main.resolve(f + ".java"));
             assertFalse(code.matches("(?is).*(python|flask|django|isolatedcopy|agent\\.polyglot).*"), f);
         }
+    }
+
+    @Test
+    void everyActionIsTriedAloneAndCorrectedThreeTimesAtMost() throws Exception {
+        String shop = SHOP + "  - {name: buy, request: POST /buy, needs: [start, fill]}\n  - {name: pay, request: POST /fails, form: {n: \"%s\"}}\n";
+        for (int left = 3; left > 0; left--) {
+            assertEquals(ConsistencyCheck.NOT_CLEAN, tries(shop.formatted(left), true, new java.util.ArrayList<>()));
+            assertTrue(said.contains("    buy: answered with status 302, changes basket, sale, sale_line, stock\n"), said);
+            assertTrue(said.contains("    pay: failed: status 500; " + left + " correction"), said);
+        }
+        tries(shop.formatted(0), true, new java.util.ArrayList<>());
+        assertTrue(said.contains("    pay: COULDN'T RUN: status 500; no corrections are left"), said);
+        tries(shop.formatted(9).replace("/fails", "/page"), true, new java.util.ArrayList<>()); // it would work now, but the tries are used up
+        assertTrue(said.contains("    pay: COULDN'T RUN: it failed 4 times"), said);
+    }
+
+    @Test
+    void whatIsNormalIsAskedOnceAndNeverHiddenSilently() throws Exception {
+        String shop = "shared: [stock]\nactions:\n  - {name: preorder, request: POST /preorder, touches: [stock]}\n";
+        List<String> asked = new java.util.ArrayList<>();
+        tries(shop, false, asked);
+        assertEquals(1, asked.size());
+        assertTrue(said.contains("The rule \"stock\" is broken after \"preorder\" alone, without any overlap: an ordinary bug"), said);
+        check(shop);
+        assertTrue(said.contains("\"stock\" is also broken without any overlap: an ordinary bug"), said);
+        tries(shop, true, asked);
+        assertEquals(2, asked.size(), "a no is not remembered");
+        assertTrue(said.contains("HIDDEN from the problems, because you said this is normal"), said);
+        tries(shop, true, asked);
+        assertEquals(2, asked.size());
+        assertTrue(said.contains("HIDDEN from the problems, because you said this is normal"), said);
+        check(shop);
+        assertTrue(said.contains("\"stock\" is also broken without any overlap: HIDDEN from the problems, because you said this is normal"), said);
+    }
+
+    @Test
+    void aTestThatIsNormalIsNotRunButNamed() throws Exception {
+        String shop = "shared: [stock]\nactions:\n  - {name: last, request: POST /last, touches: [stock]}\n";
+        Actions a = Actions.parse(shop);
+        Remembered.of(dir.resolve("home"), dir).normal(Remembered.test(a, a.checks(a.pairs().get(0)).get(0)));
+        check(shop);
+        assertTrue(said.contains("last + last (two customers): HIDDEN, because you said this is normal"), said);
     }
 }

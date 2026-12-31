@@ -43,8 +43,8 @@ final class ConsistencyCheck {
         }
     }
 
-    /** {@code first}, {@code second}: the cookies of the people who were logged in before; empty for none. */
-    static int run(PairRunner.Place place, Actions actions, Rules rules, int runs, Map<String, String> first, Map<String, String> second, Approver approver, PrintStream out)
+    /** {@code first}, {@code second}: the cookies of the people who were logged in before; empty for none. {@code remembered}: what the person called normal. */
+    static int run(PairRunner.Place place, Actions actions, Rules rules, int runs, Map<String, String> first, Map<String, String> second, Approver approver, Remembered remembered, PrintStream out)
             throws AngioException, ResetFailed, Unusable, InterruptedException {
         try (PairRunner runner = new PairRunner(place, actions, rules, first, second, System.nanoTime())) {
             List<Check> checks = new ArrayList<>();
@@ -54,6 +54,11 @@ final class ConsistencyCheck {
                 checks.addAll(known);
                 if (known.isEmpty()) hidden(p, runner, checks, skipped);
             }
+            for (Check k : List.copyOf(checks)) {
+                if (!remembered.isNormal(Remembered.test(actions, k))) continue;
+                checks.remove(k);
+                skipped.add(k.name() + ": HIDDEN, because you said this is normal");
+            }
             double ms = 0;
             for (Check k : checks) ms += Math.max(0, runner.estimateMs(k, runs));
             if (!checks.isEmpty() && !approver.approve(new Proposal(checks.size(), runs, Duration.ofMillis(Math.max(1000, (long) ms)), actions.nextPage()))) {
@@ -61,13 +66,19 @@ final class ConsistencyCheck {
                 return STOPPED;
             }
             List<Result> all = new ArrayList<>();
+            Set<String> normal = new TreeSet<>();
             for (Check k : checks) {
-                all.add(runner.run(k, runs));
+                Result r = runner.run(k, runs);
+                all.add(r);
+                for (String rule : r.brokenAnyway()) {
+                    if (!rules.names().contains(rule)) continue;
+                    for (Action a : List.of(k.pair().a(), k.pair().b())) if (remembered.isNormal(Remembered.rule(actions, rules, rule, a))) normal.add(Report.hidden(k.name(), rule));
+                }
                 place.check();
                 out.println("  " + all.size() + " of " + checks.size() + " done: " + k.name());
             }
             out.println();
-            out.print(Report.text(all, runner.watched(), skipped, runner.everyTime(), rules.ignored(), runner.sideTables(), place.refusal() == Answer.CONFLICT, actions.nextPage(), runner.pageChanges()));
+            out.print(Report.text(all, runner.watched(), skipped, runner.everyTime(), rules.ignored(), runner.sideTables(), place.refusal() == Answer.CONFLICT, actions.nextPage(), runner.pageChanges(), normal));
             return !all.isEmpty() && all.stream().allMatch(Result::clean) ? CLEAN : NOT_CLEAN;
         } finally {
             place.close();

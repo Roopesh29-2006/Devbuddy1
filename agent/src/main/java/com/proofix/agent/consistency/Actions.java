@@ -21,6 +21,8 @@ import java.util.regex.Pattern;
  * personal: [basket, profile]                   optional: things every customer has of their own
  * shared: [stock, coupons]                      and things all customers have together
  * next_page: /profile                           optional: an ordinary page that is opened after every try, before the verdict
+ * pairs:                                        optional: exactly these are checked, and no others
+ *   - {first: buy, second: buy, customers: 1}   1: one customer does both; 2: two customers
  * actions:
  *   - name: buy
  *     touches: [basket, stock]                  what it changes, from the two lists; left out: not known
@@ -33,7 +35,7 @@ import java.util.regex.Pattern;
  * </pre>
  * Never a password or a cookie of a real account: this file is not secret.
  */
-public record Actions(Login login, List<Action> all, Set<String> personal, String nextPage) {
+public record Actions(Login login, List<Action> all, Set<String> personal, String nextPage, List<Check> exact) {
 
     public record Login(String page, String members) {}
 
@@ -74,7 +76,7 @@ public record Actions(Login login, List<Action> all, Set<String> personal, Strin
 
     public static Actions parse(String text) throws Unusable {
         if (!(Rules.yaml(text) instanceof Map<?, ?> top) || !(top.get("actions") instanceof List<?> list) || list.isEmpty()) throw new Unusable("the actions file needs a list named \"actions\"");
-        for (Object k : top.keySet()) if (!Set.of("login", "actions", "personal", "shared", "next_page").contains(String.valueOf(k))) throw new Unusable("the actions file: unknown word \"" + k + "\"");
+        for (Object k : top.keySet()) if (!Set.of("login", "actions", "personal", "shared", "next_page", "pairs").contains(String.valueOf(k))) throw new Unusable("the actions file: unknown word \"" + k + "\"");
         Login login = null;
         if (top.get("login") != null) {
             if (!(top.get("login") instanceof Map<?, ?> l) || !l.keySet().equals(Set.of("page", "members"))) throw new Unusable("login needs a page and a members page, and nothing else");
@@ -116,10 +118,31 @@ public record Actions(Login login, List<Action> all, Set<String> personal, Strin
         Set<String> before = new java.util.HashSet<>();
         for (Action a : out) before.add(a.name());
         for (Action a : out) for (String n : a.needs()) if (!before.contains(n) || n.equals(a.name())) throw new Unusable("the action \"" + a.name() + "\" needs \"" + n + "\", which is not another action");
-        Actions all = new Actions(login, List.copyOf(out), personal, next);
+        Actions all = new Actions(login, List.copyOf(out), personal, next, exact(top.get("pairs"), out));
         for (Action a : out) all.first(a, new ArrayList<>());
         if (all.pairs().isEmpty()) throw new Unusable("every action only prepares, so there is nothing to check");
         return all;
+    }
+
+    /** Empty: the file names no pairs. */
+    private static List<Check> exact(Object o, List<Action> all) throws Unusable {
+        if (o == null) return List.of();
+        if (!(o instanceof List<?> l) || l.isEmpty()) throw new Unusable("pairs must be a list such as [{first: a, second: b, customers: 1}]");
+        List<Check> out = new ArrayList<>();
+        for (Object x : l) {
+            if (!(x instanceof Map<?, ?> m) || !m.keySet().equals(Set.of("first", "second", "customers"))) throw new Unusable("a pair needs first, second and customers, and nothing else");
+            if (!Set.of(1, 2).contains(m.get("customers"))) throw new Unusable("a pair is done by 1 or by 2 customers");
+            Action[] two = new Action[2];
+            for (int i = 0; i < 2; i++) {
+                String name = String.valueOf(m.get(i == 0 ? "first" : "second"));
+                two[i] = all.stream().filter(a -> a.name().equals(name)).findFirst().orElseThrow(() -> new Unusable("a pair names \"" + name + "\", which is not an action"));
+                if (two[i].onlyPrepares()) throw new Unusable("a pair names \"" + name + "\", which only prepares");
+            }
+            Check k = new Check(new Pair(two[0], two[1]), m.get("customers").equals(1), null);
+            if (out.contains(k)) throw new Unusable("the pair " + k.name() + " is there twice");
+            out.add(k);
+        }
+        return List.copyOf(out);
     }
 
     private static Set<String> things(Object o, String where) throws Unusable {
@@ -144,6 +167,11 @@ public record Actions(Login login, List<Action> all, Set<String> personal, Strin
         }
     }
 
+    /** A checksum of the action and of all that is done before it: another one is another try. */
+    String definition(Action a) {
+        return PostgresReset.sha(before(a) + " " + a);
+    }
+
     private List<Action> first(Action a, List<String> way) throws Unusable {
         if (way.contains(a.name())) throw new Unusable("the needs of \"" + a.name() + "\" go round in a circle");
         way.add(a.name());
@@ -159,6 +187,7 @@ public record Actions(Login login, List<Action> all, Set<String> personal, Strin
 
     /** How a pair is checked: a personal thing in common needs one customer, a shared thing two. Empty: both say what they touch, and share nothing. */
     public List<Check> checks(Pair p) {
+        if (!exact.isEmpty()) return exact.stream().filter(k -> k.pair().equals(p)).toList();
         List<String> a = p.a().touches();
         List<String> b = p.b().touches();
         boolean known = a != null && b != null;
@@ -172,6 +201,12 @@ public record Actions(Login login, List<Action> all, Set<String> personal, Strin
     }
 
     public List<Pair> pairs() {
+        if (!exact.isEmpty()) return exact.stream().map(Check::pair).distinct().toList();
+        return every();
+    }
+
+    /** Every action with itself and every other, whatever the file says. */
+    List<Pair> every() {
         List<Action> tested = all.stream().filter(a -> !a.onlyPrepares()).toList();
         List<Pair> out = new ArrayList<>();
         for (int i = 0; i < tested.size(); i++) for (int k = i; k < tested.size(); k++) out.add(new Pair(tested.get(i), tested.get(k)));

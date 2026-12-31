@@ -110,6 +110,7 @@ public final class IsolatedCopy implements AutoCloseable {
     /** Logged in to this copy: only what must not reach its log is still known. */
     private final List<TestLogin> accounts = new java.util.concurrent.CopyOnWriteArrayList<>();
     private boolean loggedIn;
+    private String commit;
     private String baseUrl;
     private RepoAnalysis running;
     private boolean closed;
@@ -170,6 +171,7 @@ public final class IsolatedCopy implements AutoCloseable {
 
             String id = "check-" + UUID.randomUUID().toString().substring(0, 8);
             IsolatedCopy copy = new IsolatedCopy(service, say, git, data.resolve("worktrees").resolve(id), data.resolve("isolation").resolve(id));
+            copy.commit = commit;
             copy.hook = new Thread(copy::close, "devbuddy-remove-isolated-copy");
             Runtime.getRuntime().addShutdownHook(copy.hook);
             boolean up = false;
@@ -513,6 +515,11 @@ public final class IsolatedCopy implements AutoCloseable {
 
     public String baseUrl() {
         return baseUrl;
+    }
+
+    /** Which commit of the app this is a copy of. */
+    public String commit() {
+        return commit;
     }
 
     /** The app as it runs in the copy, with its page list. */

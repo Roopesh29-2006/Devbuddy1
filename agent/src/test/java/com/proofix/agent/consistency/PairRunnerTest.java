@@ -210,7 +210,7 @@ class PairRunnerTest {
         assertFalse(result(60, Map.of(Bucket.CONSISTENT, 59, Bucket.LOCKED, 1), null).clean());
         assertFalse(result(60, Map.of(Bucket.CONSISTENT, 60), "why").clean());
         assertTrue(result(50, Map.of(Bucket.CONSISTENT, 50), null).clean());
-        String text = Report.text(List.of(result(0, Map.of(), null)), Map.of("r", 1), List.of(), java.util.Set.of(), List.of(), java.util.Set.of(), false, null, java.util.Set.of());
+        String text = Report.text(List.of(result(0, Map.of(), null)), Map.of("r", 1), List.of(), java.util.Set.of(), List.of(), java.util.Set.of(), false, null, java.util.Set.of(), java.util.Set.of());
         assertTrue(text.contains("NOT TESTED: no run overlapped. 0 of 60 runs overlapped."), text);
     }
 

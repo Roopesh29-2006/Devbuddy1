@@ -201,6 +201,11 @@ public final class Rules {
         return out;
     }
 
+    /** A checksum of the rule as the file has it. */
+    String definition(String name) {
+        return PostgresReset.sha(all.stream().filter(r -> r.name().equals(name)).findFirst().orElseThrow().toString());
+    }
+
     public List<String> names() {
         return all.stream().map(Rule::name).toList();
     }
