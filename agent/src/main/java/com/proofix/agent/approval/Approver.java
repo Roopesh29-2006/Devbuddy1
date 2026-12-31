@@ -12,6 +12,11 @@ public interface Approver {
     /** Something to ask: the question shown, ending in "[y/n] ". */
     interface Ask {
         String question();
+
+        /** What the button for a yes says, where there is one. */
+        default String yes() {
+            return "Yes, run exactly this";
+        }
     }
 
     /** A step-up test the agent wants to run, and the question shown for it. */

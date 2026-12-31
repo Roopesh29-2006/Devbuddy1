@@ -179,7 +179,7 @@ function mergeHooks(settings: Record<string, unknown>, hookPath: string): Record
     ];
   };
   add("UserPromptSubmit");
-  add("PreToolUse", "Bash|PowerShell");
+  add("PreToolUse", "Bash|PowerShell|mcp__.+__check_app.*");
   add("PostToolUse", "Bash|PowerShell");
   return { ...settings, hooks };
 }

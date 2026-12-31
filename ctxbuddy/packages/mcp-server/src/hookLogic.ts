@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 export interface HookInput {
   hook_event_name?: string;
   cwd?: string;
+  permission_mode?: string;
   prompt?: string;
   tool_name?: string;
   tool_input?: Record<string, unknown>;
@@ -16,6 +17,10 @@ type HookOutput = { hookSpecificOutput: Record<string, unknown> } | null;
 
 const HOOK_PATH = fileURLToPath(new URL("./hook.js", import.meta.url));
 const MAX_HINT_SYMBOLS = 6;
+/** DevBuddy's tools that need a person's yes. */
+const CHECK_TOOL = /^mcp__.+__check_app/;
+/** `devbuddy consistency check`, also with the jar: "y" could be piped into it. The mode note is the hook's alone. */
+const STARTS_CHECK = /\bconsistency["']?\s+["']?(?:check|try)\b|claude-mode\.json/i;
 
 /** The user names a tool, or pastes a command: there is nothing left to route. */
 const DIRECT_ORDER = new RegExp(
@@ -83,10 +88,27 @@ export async function handleHook(input: HookInput): Promise<HookOutput> {
       : null;
   }
 
+  if (event === "PreToolUse" && CHECK_TOOL.test(input.tool_name ?? "")) {
+    const { noteMode } = await import("./askPerson.js");
+    // An empty mode is not the normal one: then nobody knows whether a person is asked.
+    noteMode(input.permission_mode ?? "unknown");
+    return null;
+  }
+
   const command = input.tool_input?.command;
   if (typeof command !== "string") return null;
 
   if (event === "PreToolUse") {
+    if (STARTS_CHECK.test(command)) {
+      return {
+        hookSpecificOutput: {
+          hookEventName: event,
+          permissionDecision: "deny",
+          permissionDecisionReason:
+            "A check of the app needs a person's yes in the question window, so it can't be started from here. Use DevBuddy's check_app tools, or let the person run this command in their own terminal.",
+        },
+      };
+    }
     if (input.tool_input?.run_in_background) return null;
     const [{ ownFilters }, { wrapCommand }] = await Promise.all([import("./filters.js"), import("./wrapScript.js")]);
     const wrapped = wrapCommand(command, input.tool_name, await ownFilters(cwd).catch(() => []));

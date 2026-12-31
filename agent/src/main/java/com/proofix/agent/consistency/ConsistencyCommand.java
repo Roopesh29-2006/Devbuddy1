@@ -2,6 +2,7 @@ package com.proofix.agent.consistency;
 
 import com.proofix.agent.approval.Approver;
 import com.proofix.agent.approval.ConsoleApprover;
+import com.proofix.agent.approval.LineApprover;
 import com.proofix.agent.consistency.Actions.Pair;
 import com.proofix.agent.consistency.DatabaseReset.ResetFailed;
 import com.proofix.agent.polyglot.IsolatedCopy;
@@ -28,7 +29,7 @@ import java.util.Map;
 public final class ConsistencyCommand {
     private ConsistencyCommand() {}
 
-    public static final String USAGE = "usage: devbuddy consistency check --actions <file> --rules <file> [--repo <path>] [--start \"<command>\"] [--postgres <file>] [--quick]";
+    public static final String USAGE = "usage: devbuddy consistency check --actions <file> --rules <file> [--repo <path>] [--start \"<command>\"] [--postgres <file>] [--quick] [--agreed <checksum>]";
     static final int CLEAN = ConsistencyCheck.CLEAN;
     static final int STOPPED = ConsistencyCheck.STOPPED;
     static final int WRONG_USE = 2;
@@ -37,17 +38,26 @@ public final class ConsistencyCommand {
     public static int run(String[] args, Path cwd, InputStream in, PrintStream out, PrintStream err) {
         Map<String, String> given = new LinkedHashMap<>();
         boolean quick = false;
+        boolean lines = false; // the program that started DevBuddy shows the questions to the person
         if (args.length < 2 || !args[1].equals("check")) return usage(err, "only \"check\" is known");
         for (int i = 2; i < args.length; i++) {
             if (args[i].equals("--quick")) quick = true;
-            else if (List.of("--actions", "--rules", "--repo", "--start", "--postgres").contains(args[i]) && i + 1 < args.length) given.put(args[i], args[++i]);
+            else if (args[i].equals("--ask-lines")) lines = true;
+            else if (List.of("--actions", "--rules", "--repo", "--start", "--postgres", "--agreed").contains(args[i]) && i + 1 < args.length) given.put(args[i], args[++i]);
             else return usage(err, "unexpected or incomplete argument " + args[i]);
         }
         if (!given.containsKey("--actions") || !given.containsKey("--rules")) return usage(err, "--actions and --rules are needed");
         try (PolyglotRepoService service = new PolyglotRepoService()) {
             BufferedReader answers = new BufferedReader(new InputStreamReader(in, Charset.defaultCharset()));
-            return check(service, cwd.resolve(given.getOrDefault("--repo", ".")).normalize(), given.getOrDefault("--start", ""), given.containsKey("--postgres") ? PostgresSetup.read(cwd.resolve(given.get("--postgres"))) : null, Actions.read(cwd.resolve(given.get("--actions"))),
-                    Rules.read(cwd.resolve(given.get("--rules"))), quick ? PairRunner.QUICK_RUNS : PairRunner.RUNS, answers, out);
+            Locked lock = Locked.read(cwd.resolve(given.get("--actions")), cwd.resolve(given.get("--rules")), given.containsKey("--postgres") ? cwd.resolve(given.get("--postgres")) : null,
+                    given.getOrDefault("--start", ""), quick ? PairRunner.QUICK_RUNS : PairRunner.RUNS);
+            if (given.containsKey("--agreed")) lock.is(given.get("--agreed"));
+            Path repo = cwd.resolve(given.getOrDefault("--repo", ".")).normalize();
+            if (!lines) return check(service, repo, lock.start(), lock.postgres(), lock.actions(), lock.rules(), lock.runs(), answers, out);
+            if (lock.actions().login() != null) throw new Rules.Unusable("a password can't be typed here, so let the test customers sign up in the copy instead of \"login\"");
+            List<String> copy = lock.shown().stream().filter(s -> s.startsWith("Command run") || s.startsWith("Start command")).toList();
+            return check(service, repo, lock.start(), lock.postgres(), lock.actions(), lock.rules(), lock.runs(), answers, out,
+                    new LineApprover(answers, out, copy, lock.checksum()), new LineApprover(answers, out, lock.shown(), lock.checksum()));
         } catch (Rules.Unusable | IsolatedCopy.Refused | ResetFailed | AngioException | IOException e) {
             err.println("consistency: " + (e instanceof IOException ? "the app's folder could not be read" : e.getMessage()));
             return STOPPED;
@@ -65,7 +75,13 @@ public final class ConsistencyCommand {
 
     static int check(PolyglotRepoService service, Path repo, String start, PostgresSetup postgres, Actions actions, Rules rules, int runs, BufferedReader in, PrintStream out)
             throws Rules.Unusable, IsolatedCopy.Refused, ResetFailed, AngioException, IOException, InterruptedException {
-        Approver approver = new ConsoleApprover(in, out);
+        Approver person = new ConsoleApprover(in, out);
+        return check(service, repo, start, postgres, actions, rules, runs, in, out, person, person);
+    }
+
+    /** {@code forCopy} is asked before the copy is made, {@code forTests} before the tests. */
+    private static int check(PolyglotRepoService service, Path repo, String start, PostgresSetup postgres, Actions actions, Rules rules, int runs, BufferedReader in, PrintStream out, Approver forCopy, Approver forTests)
+            throws Rules.Unusable, IsolatedCopy.Refused, ResetFailed, AngioException, IOException, InterruptedException {
         List<Pair> pairs = actions.pairs();
         out.println(pairs.size() + (pairs.size() == 1 ? " pair" : " pairs") + " of actions, " + runs + " overlapped runs each. DevBuddy first does every pair once in a copy of your app, "
                 + "to measure how long the check takes, and then asks again.");
@@ -73,7 +89,7 @@ public final class ConsistencyCommand {
         if (actions.login() != null) people.add(account(1, in, out));
         // one customer is enough when every pair is done by the same one
         if (actions.login() != null && pairs.stream().anyMatch(p -> actions.checks(p).isEmpty() || actions.checks(p).stream().anyMatch(k -> !k.same()))) people.add(account(2, in, out));
-        try (IsolatedCopy copy = IsolatedCopy.open(service, PolyglotAnalyzer.analyze(repo), new IsolatedCopy.Request(start, "", postgres), approver, out::println, System.getenv())) {
+        try (IsolatedCopy copy = IsolatedCopy.open(service, PolyglotAnalyzer.analyze(repo), new IsolatedCopy.Request(start, "", postgres), forCopy, out::println, System.getenv())) {
             List<Map<String, String>> cookies = new ArrayList<>(List.of(Map.of(), Map.of()));
             for (int i = 0; i < people.size(); i++) { // one login for each start; both are in the saved state
                 if (i > 0) copy.restart();
@@ -86,7 +102,7 @@ public final class ConsistencyCommand {
                 Person.Said s = first.send(first.prepare(new Actions.Action("members", "GET", actions.login().members(), null, null, null, List.of(), true)));
                 if (s.status() < 200 || s.status() > 299) throw new Rules.Unusable("the first login didn't survive a new start of the app, so two accounts can't be used here");
             }
-            return ConsistencyCheck.run(place(copy), actions, rules, runs, cookies.get(0), cookies.get(1), approver, out);
+            return ConsistencyCheck.run(place(copy), actions, rules, runs, cookies.get(0), cookies.get(1), forTests, out);
         }
     }
 
