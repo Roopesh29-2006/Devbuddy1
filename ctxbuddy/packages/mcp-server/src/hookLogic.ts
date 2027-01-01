@@ -6,7 +6,6 @@ import { fileURLToPath } from "node:url";
 export interface HookInput {
   hook_event_name?: string;
   cwd?: string;
-  permission_mode?: string;
   prompt?: string;
   tool_name?: string;
   tool_input?: Record<string, unknown>;
@@ -22,10 +21,10 @@ type HookOutput = { hookSpecificOutput: Record<string, unknown> } | null;
 
 const HOOK_PATH = fileURLToPath(new URL("./hook.js", import.meta.url));
 const MAX_HINT_SYMBOLS = 6;
-/** DevBuddy's tools that need a person's yes. */
+/** DevBuddy's tools for "check my app". */
 const CHECK_TOOL = /^mcp__.+__check_app/;
-/** `devbuddy consistency check`, also with the jar: "y" could be piped into it. The mode note is the hook's alone. */
-const STARTS_CHECK = /\bconsistency["'`]*\s+["'`]*(?:check|try)\b|claude-mode\.json|\bremembered\.json|[\\/]checks[\\/]check-(?:try|run)-/i;
+/** `devbuddy consistency check`, also with the jar: "y" could be piped into it. What is normal, only the page says. */
+const STARTS_CHECK = /\bconsistency["'`]*\s+["'`]*(?:check|try|normal)\b|\bremembered\.json|[\\/]checks[\\/]check-(?:try|run)-/i;
 const WRITES_FILE = /^(?:Write|Edit|MultiEdit|NotebookEdit)$/;
 /** The path in front of a match; the code after it keeps its backslashes. */
 const MATCHED_PATH = /^(?:[A-Za-z]:)?[^:\n]+(?=[:-]\d+[:-])/gm;
@@ -96,12 +95,6 @@ export async function handleHook(input: HookInput): Promise<HookOutput> {
   // First of all, before anything can return: what must not happen without the person.
   if (event === "PreToolUse") {
     const tool = input.tool_name ?? "";
-    if (CHECK_TOOL.test(tool)) {
-      const { noteMode } = await import("./askPerson.js");
-      // An empty mode is not the normal one: then nobody knows whether a person is asked.
-      noteMode(input.permission_mode ?? "unknown");
-      return null;
-    }
     if (WRITES_FILE.test(tool)) {
       const file = input.tool_input?.file_path ?? input.tool_input?.notebook_path;
       if (typeof file !== "string") return null;
@@ -111,7 +104,7 @@ export async function handleHook(input: HookInput): Promise<HookOutput> {
     const command = input.tool_input?.command;
     if (typeof command === "string" && STARTS_CHECK.test(command)) {
       return deny(
-        "A check of the app needs a yes in the question window, so it can't be started, and its files can't be changed, from here. Use DevBuddy's check_app tools, or let the person run this command in their own terminal."
+        "A check of the app needs a yes on DevBuddy's page, so it can't be started, and its files can't be changed, from here. Use DevBuddy's check_app tools, or let the person run this command in their own terminal."
       );
     }
   }

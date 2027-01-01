@@ -17,6 +17,11 @@ public interface Approver {
         default String yes() {
             return "Yes, run exactly this";
         }
+
+        /** What a program that shows the question needs to know of it, such as its kind; the person reads {@link #question}. */
+        default java.util.Map<String, Object> about() {
+            return java.util.Map.of();
+        }
     }
 
     /** A step-up test the agent wants to run, and the question shown for it. */

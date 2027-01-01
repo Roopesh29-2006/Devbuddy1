@@ -5,10 +5,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { PassThrough } from "node:stream";
-import { after, beforeEach, test } from "node:test";
-import { automatic, noteMode } from "./askPerson.js";
-import { changed, CheckJobs, registerCheckAppTools, type SpawnCheck } from "./checkApp.js";
-import { BEGIN, FORMAT, LIMITS, SKILL } from "./checkAppText.js";
+import { after, test } from "node:test";
+import { changed, checksum, CheckJobs, registerCheckAppTools, result, type SpawnCheck } from "./checkApp.js";
+import { BEGIN, FORMAT, LIMITS, SAY_FIRST, SKILL } from "./checkAppText.js";
 import { handleHook } from "./hookLogic.js";
 import { runCheckAppSetup, runSetup, SECRETS } from "./setup.js";
 
@@ -24,12 +23,16 @@ git("commit", "-qm", "first");
 after(() => fs.rmSync(home, { recursive: true, force: true }));
 
 type Result = { content: { text: string }[]; isError?: boolean };
-type Form = { message: string; requestedSchema: { properties: Record<string, { enum: string[]; title: string }> } };
+type Person = (html: string) => string | null;
+type Java = (args: string[], out: PassThrough, answers: PassThrough, end: (code: number) => void) => void;
 
-/** The tools with a person who answers as `person` says, and a DevBuddy that plays `java`. */
-function setup(person: (form: Form) => unknown, java: (args: string[], out: PassThrough, answers: PassThrough, end: (code: number) => void) => void) {
+/** The tools with a person who sees each page and answers with a form (null: closes it), and a DevBuddy that plays `java`. */
+function setup(person: Person, java: Java, opener?: (link: string) => Promise<string | null>) {
   const tools = new Map<string, { text: string; run: (input: Record<string, unknown>) => Promise<Result> }>();
-  const asked: Form[] = [];
+  const pages: string[] = [];
+  const links: string[] = [];
+  const see: (() => Promise<string>)[] = [];
+  const press: ((form: string, what?: string) => Promise<unknown>)[] = [];
   const started: string[][] = [];
   const spawn: SpawnCheck = (args) => {
     started.push(args);
@@ -41,118 +44,163 @@ function setup(person: (form: Form) => unknown, java: (args: string[], out: Pass
     setTimeout(() => java(args, child.stdout, child.stdin, end), 5);
     return child as never;
   };
-  const mcp = {
-    server: {
-      getClientCapabilities: () => ({ elicitation: {} }),
-      elicitInput: async (form: Form) => (asked.push(form), person(form)),
-    },
-    tool: (name: string, text: string, _schema: unknown, run: never) => tools.set(name, { text, run }),
+  const browser = async (link: string) => {
+    links.push(link);
+    const origin = new URL(link).origin;
+    const first = await fetch(link, { redirect: "manual" });
+    const cookie = first.headers.get("set-cookie")!.split(";")[0];
+    const at = origin + first.headers.get("location");
+    const html = await (await fetch(at, { headers: { cookie } })).text();
+    const token = /name="token" value="([0-9a-f]+)"/.exec(html)![1];
+    const send = (form: string, what = "answer") =>
+      fetch(at + what, { method: "POST", redirect: "manual", headers: { cookie, origin, "content-type": "application/x-www-form-urlencoded" }, body: `token=${token}&${form}` });
+    pages.push(html);
+    see.push(async () => (await fetch(at, { headers: { cookie } })).text());
+    press.push(send);
+    const answer = person(html);
+    if (answer !== null) setTimeout(() => void send(answer), 5);
+    else {
+      const tab = new AbortController();
+      await fetch(`${at}events`, { headers: { cookie }, signal: tab.signal });
+      tab.abort();
+    }
+    return null;
   };
-  registerCheckAppTools(mcp as never, new CheckJobs(spawn), () => "devbuddy.jar", 3000);
-  const call = async (name: string, input: Record<string, unknown>, mode = "default") => {
-    noteMode(mode);
-    const r = await tools.get(name)!.run(input);
-    return r.content[0].text;
-  };
-  return { tools, asked, started, call };
+  const mcp = { tool: (name: string, text: string, _schema: unknown, run: never) => tools.set(name, { text, run }) };
+  registerCheckAppTools(mcp as never, new CheckJobs(spawn, opener ?? browser, { closed: 50 }), () => "devbuddy.jar", 3000);
+  const call = async (name: string, input: Record<string, unknown>) => (await tools.get(name)!.run(input)).content[0].text;
+  return { tools, pages, links, see, press, started, call };
 }
 
-const question = (covers: string[], number = 1) => `DEVBUDDY ASKS ${JSON.stringify({ number, question: "Go on?", yes: "Yes, run exactly this", covers, checksum: "c".repeat(64) })}\n`;
+const given = (args: string[], name: string) => args[args.indexOf(name) + 1];
+/** The checksum that the real DevBuddy makes of the files it was given. */
+const sum = (args: string[]) => checksum({ actions: fs.readFileSync(given(args, "--actions"), "utf-8"), rules: fs.readFileSync(given(args, "--rules"), "utf-8") }, args.includes("--start") ? given(args, "--start") : "");
+const question = (args: string[], about: object, covers: string[], number = 1, sha = sum(args)) => `DEVBUDDY ASKS ${JSON.stringify({ number, question: "Go on?", yes: "Yes", covers, checksum: sha, about })}\n`;
+const COPY = { kind: "copy", commit: "abc1234", files: ["local.cfg"], postgres: false };
 const ACTIONS = "actions:\n  - {name: a, request: POST /a}\n  - {name: b, request: POST /b}\n";
-const say = (answer: string) => ({ action: "accept", content: { answer } });
-const YES = say("Yes, run exactly this");
-beforeEach(() => fs.rmSync(path.join(home, "store", "claude-mode.json"), { force: true }));
+const RULES = "rules:\n  - {name: stock, kind: value, table: t, columns: [c]}\n";
+const INPUT = { repoPath: app, actions: ACTIONS, rules: RULES };
+const ALL = "answer=yes&choice=0&choice=1&choice=2";
+const STORIES = [
+  { story: "Two people do a at once", stays_true: "nothing of a is lost", first: "a", second: "a", customers: 2 },
+  { story: "One person does a and b", stays_true: "a and b fit together", first: "a", second: "b", customers: 1 },
+  { story: "Two people do b at once", stays_true: "nothing of b is lost", first: "b", second: "b", customers: 2 },
+];
+const RESULTS = "a + a (two customers): INCONSISTENT. 10 of 10 runs overlapped.\n    8: inconsistent\na + b (same customer): clean. 60 of 60 runs overlapped.\nb + b (two customers): clean. 60 of 60 runs overlapped.\n";
 
-const tryJava = (_: string[], out: PassThrough, answers: PassThrough, end: (code: number) => void) => {
-  out.write(question(["Start command: x"]));
-  answers.once("data", (d) => {
-    const yes = String(d).startsWith("yes 1 ");
-    out.write(yes ? "Every action alone:\n" : "nothing was made\n");
-    end(yes ? 0 : 1);
-  });
-};
+const java =
+  (o: { covers?: (c: string[]) => string[]; about?: object; seconds?: number; sha?: string; fields?: string } = {}): Java =>
+  (args, out, answers, end) => {
+    if (args.includes("normal")) return end(0);
+    const once = args.includes("try");
+    const replies: string[] = [];
+    answers.on("data", (d) => {
+      const yes = String(d).startsWith(`yes ${replies.push(String(d))} `);
+      if (!yes) return end(1);
+      if (once) {
+        out.write(`Every action alone:\nTakes at most about 30 s: a + a (two customers)\nTakes at most about 30 s: a + b (same customer)\nTakes at most about 30 s: b + b (two customers)\n${o.fields ?? ""}`);
+        return end(0);
+      }
+      if (replies.length === 2) return out.write(RESULTS + (o.fields ?? "")), end(4);
+      const pairs = JSON.parse(/^pairs: (.*)$/m.exec(fs.readFileSync(given(args, "--actions"), "utf-8"))![1]) as { first: string; second: string; customers: number }[];
+      const covers = [...pairs.map((p) => `Test: ${p.first} + ${p.second} (${p.customers === 1 ? "same customer" : "two customers"}), up to 60 runs`), "Rule: stock", "Start command: x"];
+      out.write(question(args, { kind: "tests", seconds: o.seconds ?? 40 }, (o.covers ?? ((c) => c))(covers), 2, o.sha));
+    });
+    out.write(question(args, once ? COPY : (o.about ?? COPY), ["Start command: x", ...(once ? ["Done once in the copy: a", "Done once in the copy: b"] : [])]));
+  };
+const jobId = (t: string) => /jobId: (\S+)/.exec(t)![1];
 
-test("try asks in the window, and a no runs nothing", async () => {
-  const no = setup(() => say("No"), tryJava);
-  const t = await no.call("check_app_try", { repoPath: app, actions: ACTIONS, rules: "rules: []" });
-  assert.equal(no.asked.length, 1);
-  assert.match(no.asked[0].message, /- Start command: x/);
-  assert.match(t, /state: failed/);
-  assert.match(t, /Not run: you said no\./);
-  assert.doesNotMatch(t, /Every action alone/);
-  const yes = setup(() => YES, tryJava);
-  assert.match(await yes.call("check_app_try", { repoPath: app, actions: ACTIONS, rules: "rules: []" }), /state: done[\s\S]*Every action alone/);
+test("try asks on a page that shows what it covers, and each kind of no runs nothing and is never called failed", async () => {
+  const yes = setup(() => "answer=yes", java());
+  const t = await yes.call("check_app_try", INPUT);
+  assert.match(t, /state: done[\s\S]*Every action alone/);
+  for (const part of ["May I copy your app and try these actions once?", "Start command: x", "\u2022 a", "\u2022 b", "&quot;a&quot; is the request POST /a", "abc1234", "local.cfg", ">Yes</button>", ">No</button>"]) assert.ok(yes.pages[0].includes(part), part);
   assert.deepEqual(yes.started[0].slice(0, 5), ["-jar", "devbuddy.jar", "consistency", "try", "--ask-lines"]);
   assert.ok(!fs.readdirSync(app).some((f) => f.endsWith(".yml")), "nothing is written into the project");
-});
+  const secret = yes.links[0].split("/").pop()!;
+  assert.ok(!t.includes(secret) && !t.includes("127.0.0.1"), "Claude never gets the link");
+  const all = (dir: string): string => fs.readdirSync(dir, { withFileTypes: true }).map((f) => (f.isDirectory() ? all(path.join(dir, f.name)) : fs.readFileSync(path.join(dir, f.name), "utf-8"))).join("");
+  assert.ok(!all(process.env.CTX_COMPILE_HOME!).includes(secret), "no file has the link");
 
-test("an automatic mode starts nothing and says how to go on", async () => {
-  const s = setup(() => YES, tryJava);
-  for (const mode of ["auto", "acceptEdits", "bypassPermissions", "dontAsk", "plan"]) {
-    const t = await s.call("check_app_try", { repoPath: app, actions: ACTIONS, rules: "r" }, mode);
-    assert.match(t, /Turn auto mode off with Shift\+Tab, then ask again/, mode);
+  for (const [s, why] of [
+    [setup(() => "answer=no", java()), /Not run: you said no\./],
+    [setup(() => null, java()), /Not run: the page was closed without an answer\./],
+    [setup(() => null, java(), async () => "no browser"), /Not run: DevBuddy's page didn't open in your browser \(no browser\)\./],
+  ] as const) {
+    const no = await s.call("check_app_try", INPUT);
+    assert.match(no, why);
+    assert.match(no, /state: not run/);
+    assert.doesNotMatch(no, /fail|Every action alone/i);
   }
-  assert.deepEqual([s.started, s.asked], [[], []]);
 });
 
-test("a question that comes later waits while the mode is automatic, and is asked afterwards", async () => {
-  const s = setup(() => YES, (_, out, answers, end) => {
-    out.write(question(["one"]));
-    answers.on("data", (d) => {
-      if (String(d).startsWith("yes 1 ")) setTimeout(() => out.write(question(["two"], 2)), 3300);
-      else {
-        out.write(`second: ${d}`);
-        end(0);
-      }
-    });
-  });
-  const id = /jobId: (\S+)/.exec(await s.call("check_app_try", { repoPath: app, actions: ACTIONS, rules: "r" }))![1];
-  assert.match(await s.call("check_app_try", { repoPath: app, actions: ACTIONS, rules: "r" }), /Another check is running/);
-  await new Promise((r) => setTimeout(r, 500));
-  assert.match(await s.call("check_app_status", { jobId: id }, "auto"), /waiting for the person[\s\S]*NOT ASKED YET: Turn auto mode off/);
-  assert.equal(s.asked.length, 1);
-  assert.match(await s.call("check_app_status", { jobId: id }), /state: done[\s\S]*second: yes 2 /);
-  assert.equal(s.asked.length, 2);
+test("the person ticks the stories; only those run, one yes covers the new copy too, and the page shows each result", async () => {
+  const s = setup((html) => (html.includes("What should I test") ? "answer=yes&choice=0&choice=1" : "answer=yes"), java());
+  const tryId = jobId(await s.call("check_app_try", INPUT));
+  const t = await s.call("check_app_run", { tryId, stories: STORIES });
+  assert.equal(s.pages.length, 2, "no third question");
+  for (const part of [...STORIES.flatMap((x) => [x.story, `Must stay true: ${x.stays_true}`]), "I test a copy. Your app and your data are not changed.", "This takes at most about", "Rule: stock", "Run these tests", "Don&#39;t run"]) assert.ok(s.pages[1].includes(part), part);
+  assert.doesNotMatch(s.pages[1], /This is normal/);
+  const text = fs.readFileSync(given(s.started[1], "--actions"), "utf-8");
+  assert.ok(text.startsWith('pairs: [{"first":"a","second":"a","customers":2},{"first":"a","second":"b","customers":1}]\nactions:'), text);
+  assert.match(t, /state: done[\s\S]*"Two people do b at once".*NOT TESTED, the person didn't tick it/);
+  assert.ok(t.includes(LIMITS) && t.includes("INCONSISTENT"));
+  const now = await s.see[1]();
+  for (const part of ["Problem: wrong data in 8 of 10 tries.", "No problem found in 60 tries.", "Not tested: you didn&#39;t tick it."]) assert.ok(now.includes(part), part);
+  assert.equal((now.match(/This is normal in my app/g) ?? []).length, 1);
+  await s.press[1]("row=0", "normal");
+  assert.deepEqual([s.started[2][3], given(s.started[2], "--test")], ["normal", "a + a (two customers)"]);
+  assert.match(await s.see[1](), /You called this normal/);
+  assert.match(await s.call("check_app_run", { tryId: "other", stories: STORIES }), /Finish check_app_try first/);
 });
 
-test("the person chooses the stories; only those run, and the others are named", async () => {
-  const stories = [
-    { story: "Two people do a at once", first: "a", second: "a", customers: 2 },
-    { story: "One person does a and b", first: "a", second: "b", customers: 1 },
-    { story: "Two people do b at once", first: "b", second: "b", customers: 2 },
-  ];
-  let choice: unknown = { action: "accept", content: { story1: "Run it", story2: "This is normal in my app", story3: "Skip" } };
-  const s = setup(
-    (form) => (form.requestedSchema.properties.story1 ? choice : YES),
-    (args, out, answers, end) => {
-      if (args.includes("try")) return tryJava(args, out, answers, end);
-      out.write(question(["Test: a + a (two customers), up to 60 runs"]));
-      answers.once("data", () => (out.write("a + a (two customers): clean.\n"), end(0)));
-    }
-  );
-  const tryId = /jobId: (\S+)/.exec(await s.call("check_app_try", { repoPath: app, actions: ACTIONS, rules: "r" }))![1];
-  const t = await s.call("check_app_run", { tryId, stories });
-  const form = s.asked[1].requestedSchema.properties;
-  assert.deepEqual(form.story2.enum, ["Run it", "Skip", "This is normal in my app"]);
-  assert.match(s.asked[2].message, /a \+ a \(two customers\), up to 60 runs: Two people do a at once/);
-  const file = s.started[1][s.started[1].indexOf("--actions") + 1];
-  const text = fs.readFileSync(file, "utf-8");
-  assert.ok(text.startsWith('pairs: [{"first":"a","second":"a","customers":2}]\nnormal: [{"first":"a","second":"b","customers":1}]\nactions:'), text);
-  assert.match(t, /"Two people do b at once".*NOT TESTED, the person skipped it/);
-  assert.match(t, /"One person does a and b".*HIDDEN, the person called it normal/);
-  assert.match(t, /clean\./);
-  assert.ok(t.includes(LIMITS));
-
-  const before = s.started.length;
-  for (choice of [{ action: "decline" }, { action: "cancel" }, { action: "accept", content: {} }, { action: "accept", content: { story1: "Skip", story2: "This is normal in my app", story3: "Skip" } }]) {
-    assert.match(await s.call("check_app_run", { tryId, stories }), /nothing was run|Nothing was run/);
+test("a no on the page of the tests starts nothing", async () => {
+  for (const [answer, why] of [["answer=no", /Not run: you said no\./], ["answer=yes", /Not run: no test was chosen\./], [null, /Not run: the page was closed/]] as const) {
+    const s = setup((html) => (html.includes("What should I test") ? answer : "answer=yes"), java());
+    const t = await s.call("check_app_run", { tryId: jobId(await s.call("check_app_try", INPUT)), stories: STORIES });
+    assert.match(t, why);
+    assert.doesNotMatch(t, /fail/i);
+    assert.equal(s.started.length, 1, "DevBuddy was not started");
   }
-  assert.equal(s.started.length, before);
-  assert.match(await s.call("check_app_run", { tryId: "other", stories }), /Finish check_app_try first/);
+});
+
+test("the yes counts only for exactly what the page showed", async () => {
+  const run = async (o: Parameters<typeof java>[0]) => {
+    const s = setup((html) => (html.includes("What should I test") ? ALL : "answer=yes"), java(o));
+    return { s, t: await s.call("check_app_run", { tryId: jobId(await s.call("check_app_try", INPUT)), stories: STORIES }) };
+  };
+  for (const [name, o] of Object.entries({
+    "another test": { covers: (c: string[]) => [...c, "Test: b + a (two customers), up to 60 runs"] },
+    "another rule": { covers: (c: string[]) => c.map((l) => l.replace("stock", "other")) },
+    "another commit": { about: { ...COPY, commit: "fff" } },
+    "another local file": { about: { ...COPY, files: [] } },
+    "other files on the disk": { sha: "0".repeat(64) },
+  })) {
+    const { t } = await run(o);
+    assert.match(t, /Not run: something changed after you saw the page/, name);
+    assert.doesNotMatch(t, /INCONSISTENT/, name);
+  }
+  const longer = await run({ seconds: 3000 });
+  assert.equal(longer.s.pages.length, 3);
+  assert.match(longer.s.pages[2], /It takes longer than I told you[\s\S]*50 minutes/);
+  assert.match(longer.t, /state: done/);
+});
+
+test("each result is one honest line", () => {
+  const T = "a + a (two customers)";
+  const line = (head: string, ...more: string[]) => result([`${T}: ${head}`, ...more], T);
+  assert.deepEqual(line("INCONSISTENT. HALF DONE. 10 of 60 runs overlapped.", "    7: inconsistent", "    2: refused, but left a half-done state"), { text: "Problem: wrong data in 7 of 10 tries.", problem: true });
+  assert.deepEqual(line("HALF DONE. 10 of 60 runs overlapped.", "    2: refused, but left a half-done state"), { text: "Problem: only half of it was saved in 2 of 10 tries.", problem: true });
+  assert.equal(line("SERVER ERROR in 4 of 60 runs. 60 of 60 runs overlapped.").text, "Problem: a server error in 4 of 60 tries.");
+  assert.equal(line("LOOK AT THIS: a page that neither order gives in 60 of 60 runs. 60 of 60 runs overlapped.").problem, false);
+  assert.match(line("NOTHING WRONG IN WHAT WAS WATCHED, 2 columns not watched. 60 of 60 runs overlapped.").text, /^No problem found in what was watched, in 60 tries/);
+  for (const head of ["NOT TESTED: no run overlapped. 0 of 60 runs overlapped.", "NOT PROVEN SAFE. 60 of 60 runs overlapped.", "NOT RELIABLE: x. 60 of 60 runs overlapped."]) assert.match(line(head).text, /^Not known/, head);
+  assert.match(result([`${T}: HIDDEN, because you said this is normal`], T).text, /you called this normal before/);
+  assert.match(result([], T).text, /^Not known/);
 });
 
 test("begin and try stop at changes that are not in git", async () => {
-  const s = setup(() => YES, tryJava);
+  const s = setup(() => "answer=yes", java());
   assert.match(await s.call("check_app_begin", { repoPath: app }), /Supported now: Flask or Django/);
   fs.writeFileSync(path.join(app, "new.py"), "");
   assert.match(await s.call("check_app_begin", { repoPath: app }), /STOP HERE: There are changes that are not in git \(new\.py\)/);
@@ -162,25 +210,15 @@ test("begin and try stop at changes that are not in git", async () => {
 });
 
 test("important fields that no rule watches come back to Claude once, then the person sees the line; the lists are only saved", async () => {
-  const s = setup(
-    (form) => (form.requestedSchema.properties.story1 ? { action: "accept", content: { story1: "Run it" } } : YES),
-    (args, out, answers, end) => {
-      out.write(question(["x"]));
-      answers.once("data", () => {
-        if (args.includes("check")) out.write("a + a (two customers): clean.\n    Not watched, a lost change here would not be seen: t (secret_list)\nChanges every time, so not compared: t (at).\nIgnored by the rules file: none.\n");
-        out.write("Fields: 2 important fields not watched: quantity, status. 46 technical fields left out.\n");
-        end(0);
-      });
-    }
-  );
-  const stories = [{ story: "Two people do a at once", first: "a", second: "a", customers: 2 }];
-  const again = async () => /jobId: (\S+)/.exec(await s.call("check_app_try", { repoPath: app, actions: ACTIONS, rules: "r" }))![1];
-  assert.match(await s.call("check_app_run", { tryId: await again(), stories }), /^Not yet\. 2 important fields not watched: quantity, status\..*call check_app_try again/);
-  assert.equal(s.asked.length, 1, "the person is not asked about tests yet");
-  const t = await s.call("check_app_run", { tryId: await again(), stories });
-  assert.match(s.asked[2].message, /2 important fields not watched: quantity, status\. 46 technical fields left out\./);
+  const fields = "    Not watched, a lost change here would not be seen: t (secret_list)\nChanges every time, so not compared: t (at).\nFields: 2 important fields not watched: quantity, status. 46 technical fields left out.\n";
+  const s = setup((html) => (html.includes("What should I test") ? ALL : "answer=yes"), java({ fields }));
+  const again = async () => jobId(await s.call("check_app_try", INPUT));
+  assert.match(await s.call("check_app_run", { tryId: await again(), stories: STORIES }), /^Not yet\. 2 important fields not watched: quantity, status\..*call check_app_try again/);
+  assert.equal(s.pages.length, 1, "the person is not asked about tests yet");
+  const t = await s.call("check_app_run", { tryId: await again(), stories: STORIES });
+  assert.match(s.pages[2], /2 important fields not watched: quantity, status\. 46 technical fields left out\./);
   assert.match(t, /Fields: 2 important fields not watched/);
-  assert.doesNotMatch(t, /secret_list|Changes every time|Ignored by/);
+  assert.doesNotMatch(t, /secret_list|Changes every time/);
   const saved = fs.readFileSync(/Full report.*: (.+report\.txt)/.exec(t)![1], "utf-8");
   assert.match(saved, /t \(secret_list\)[\s\S]*Changes every time/);
 });
@@ -211,29 +249,28 @@ test("the texts ask every question of both kinds", () => {
 });
 
 test("the texts name no app that was tested and no known bug, and don't promise a person", () => {
-  const s = setup(() => YES, tryJava);
+  const s = setup(() => "answer=yes", java());
   const all = [BEGIN, FORMAT, LIMITS, SKILL, ...[...s.tools.values()].map((t) => t.text)].join("\n");
   for (const word of ["oscar", "ctfd", "dribdat", "wger", "bakery", "pretalx", "goreal", "flaskbb", "cart", "checkout", "voucher", "coupon", "shop", "\\border\\b", "\\bbuy", "purchase", "last one", "last item", "twice", "lost item", "t-shirt", "ticket"]) {
     assert.doesNotMatch(all, new RegExp(word, "i"), word);
   }
+  assert.ok(SKILL.includes(SAY_FIRST) && s.tools.get("check_app_begin")!.text.includes(SAY_FIRST));
   assert.match(all, /never say that only a person can say yes/);
   for (const m of all.matchAll(/only (?:a|the) person can/g)) assert.match(all.slice(Math.max(0, m.index - 30), m.index), /never (?:say|claim) that $/);
 });
 
-test("Claude's file tools can't write the mode, the files of a check or what is normal", async () => {
+test("Claude's file tools can't write the files of a check or what is normal", async () => {
   const store = process.env.CTX_COMPILE_HOME!;
   const ask = async (tool_name: string, file: string, key = "file_path") =>
-    (await handleHook({ hook_event_name: "PreToolUse", tool_name, cwd: app, permission_mode: "default", tool_input: { [key]: file } }))?.hookSpecificOutput.permissionDecision;
+    (await handleHook({ hook_event_name: "PreToolUse", tool_name, cwd: app, tool_input: { [key]: file } }))?.hookSpecificOutput.permissionDecision;
   for (const tool of ["Write", "Edit", "MultiEdit"]) {
-    assert.equal(await ask(tool, path.join(store, "claude-mode.json")), "deny", tool);
-    assert.equal(await ask(tool, path.join(store, "x", "..", "Claude-Mode.json")), process.platform === "win32" ? "deny" : undefined);
-    assert.equal(await ask(tool, path.relative(app, path.join(store, "claude-mode.json"))), "deny", "relative");
+    assert.equal(await ask(tool, path.join(store, "x", "..", "Checks", "a.yml")), process.platform === "win32" ? "deny" : undefined);
+    assert.equal(await ask(tool, path.relative(app, path.join(store, "checks", "a.yml"))), "deny", "relative");
     assert.equal(await ask(tool, path.join(store, "checks", "check-try-1", "actions.yml")), "deny");
     assert.equal(await ask(tool, path.join(home, "data", "checks", "0123456789abcdef", "remembered.json")), "deny");
     assert.equal(await ask(tool, path.join(app, "app.py")), undefined);
   }
-  assert.equal(await ask("NotebookEdit", path.join(store, "claude-mode.json"), "notebook_path"), "deny");
-  assert.match(automatic()!, /hook did not run/, "none of these calls is a note of the mode");
+  assert.equal(await ask("NotebookEdit", path.join(store, "checks", "a.ipynb"), "notebook_path"), "deny");
 });
 
 test("the hook never shortens a check_app result, not even one it has seen before, and shortens others", async () => {
@@ -255,7 +292,7 @@ test("the hook never shortens a check_app result, not even one it has seen befor
 
 test("the blocks come before everything else the hook does", async () => {
   const deny = async (tool_input: Record<string, unknown>, tool_name = "Bash") =>
-    (await handleHook({ hook_event_name: "PreToolUse", tool_name, cwd: app, session_id: "s", permission_mode: "default", tool_input }))?.hookSpecificOutput.permissionDecision;
+    (await handleHook({ hook_event_name: "PreToolUse", tool_name, cwd: app, session_id: "s", tool_input }))?.hookSpecificOutput.permissionDecision;
   const start = "java -jar devbuddy-agent.jar consistency check --repo .";
   for (const shell of ["Bash", "PowerShell"]) {
     assert.equal(await deny({ command: start }, shell), "deny");
@@ -275,12 +312,13 @@ test("setup --check-app adds only what is needed, keeps the rest, and leaves git
   const read = () => JSON.parse(fs.readFileSync(path.join(app, ".claude", "settings.local.json"), "utf-8"));
   assert.deepEqual(read().permissions, { allow: ["Read"], deny: ["Read(x)", ...SECRETS] });
   const matcher = new RegExp(`^(?:${read().hooks.PreToolUse[0].matcher})$`);
-  for (const t of ["Write", "Edit", "Bash", "PowerShell", "mcp__ctx-compile__check_app_run"]) assert.match(t, matcher);
+  for (const t of ["Write", "Edit", "Bash", "PowerShell"]) assert.match(t, matcher);
+  assert.doesNotMatch("mcp__ctx-compile__check_app_run", matcher, "no check of the mode any more");
   assert.match(fs.readFileSync(path.join(app, ".claude/skills/check-my-app/SKILL.md"), "utf-8"), /^---\nname: check-my-app\n/);
   assert.ok(!fs.existsSync(path.join(app, "CLAUDE.md")));
   await runSetup(app, { statusLine: false, panel: false, home });
   assert.equal(read().hooks.PreToolUse.length, 1);
   for (const t of ["Bash", "PowerShell", "Read", "Grep", "Glob", "mcp__db__list"]) assert.match(t, new RegExp(`^(?:${read().hooks.PostToolUse[0].matcher})$`));
   assert.equal(read().hooks.SessionStart[0].matcher, "compact|clear");
-  assert.match(read().hooks.PreToolUse[0].matcher, /check_app/, "the ordinary setup doesn't switch it off");
+  assert.match(read().hooks.PreToolUse[0].matcher, /NotebookEdit/, "the ordinary setup doesn't switch it off");
 });

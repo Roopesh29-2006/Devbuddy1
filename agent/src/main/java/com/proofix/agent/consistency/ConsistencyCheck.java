@@ -37,6 +37,11 @@ final class ConsistencyCheck {
     /** The question before the check itself. */
     record Proposal(int pairs, int runs, Duration estimate, String nextPage) implements Approver.Ask {
         @Override
+        public java.util.Map<String, Object> about() {
+            return java.util.Map.of("kind", "tests", "seconds", estimate.toSeconds());
+        }
+
+        @Override
         public String question() {
             return (nextPage == null ? "" : "After every try DevBuddy opens the page " + nextPage + " as the same customer, and looks at the data again. ") + "Check " + pairs + (pairs == 1 ? " pair" : " pairs") + " of actions, " + runs + " overlapped runs each, in the copy? Fewer when the same problem keeps coming. At most about " + Approver.roughly(estimate)
                     + ", measured by doing every pair once; longer when the app makes requests wait for its database. [y/n] ";
