@@ -1,0 +1,79 @@
+/** What Claude is told. General only: no names of apps that DevBuddy was tested on and no known bugs; a test looks after that. */
+
+export const LIMITS = [
+  "How safe the person's yes is:",
+  "- Blocked: starting a check from Claude's terminal, and changing DevBuddy's note of Claude Code's mode or its check files with Claude's file and terminal tools. In every mode but the normal one DevBuddy doesn't ask and doesn't run. No answer is a no.",
+  "- Not blocked: an Elicitation hook in Claude Code's settings could answer the question window by itself, and a program or script that is started in another way could change those files. So never say that only a person can say yes.",
+].join("\n");
+
+export const BEGIN = `Tell the person this first, in your own short words, before you read any code:
+- Supported now: Flask or Django apps, started with "flask run" or "manage.py runserver", already installed, with Python 3.11 or newer; SQLite or PostgreSQL; everything committed in git; sign-up without an e-mail link.
+- Not yet: other languages, MySQL, and apps that need Redis or another service.
+- You will read the app's code. You will not open .env files, keys or database files.
+- DevBuddy works on a copy on this computer and asks before it makes one and before it tests.
+If the app is not supported, say so and stop.
+
+Then:
+1. Read the code. For every part of the app, and every page that changes data, not only the obvious ones, ask:
+   To test: What can run out? What if the same button is pressed two times quickly? What if two people change the same thing? What must always add up?
+   Only to report: What if it stops halfway? What if something arrives late? Who can see or change what isn't theirs? What gets slow with more data?
+2. Write the actions and the rules. Don't write files; the tools take the text.
+3. Call check_app_try. Correct what failed. What still fails after three corrections is listed as "couldn't run".
+   It also lists the fields that the actions changed and no rule watches. Add a rule for each that matters (amounts, counts, totals, states, owners), also when it is under "looks technical", and call check_app_try once more. Put a field on the ignore list only when a wrong value would do no harm. Do this before the person is asked about the tests.
+4. From its list "worth a test" take the first 5 and write one short story for each. Name its other ideas to the person as not tested.
+5. Call check_app_run with the stories, and check_app_status until it is done.
+6. Report the result of every story, DevBuddy's one line that starts with "Fields:" in its words, where the full report is, what was not tested, not watched or hidden, and what "look at this" and "not a problem" lines say. Never say that nothing can clash, only what was checked. Your own opinion is not the verdict: DevBuddy's is.
+7. What you found with the questions "only to report" comes last, under the words "Claude suspects this, DevBuddy didn't test it", each with the file and line. Never mix it with the results, and never call it a bug that was found.`;
+
+export const FORMAT = `HOW TO WRITE THE ACTIONS (YAML)
+next_page: /profile            an ordinary page that changes nothing on purpose; opened after every try
+actions:
+  - {name: sign up, only_prepares: true, request: POST /signup, from: /signup, form: {email: "guest{person}@example.invalid", password: only-A-test-7291}}
+  - {name: open a desk, only_prepares: true, request: GET /desks/4, needs: [sign up]}
+  - {name: reserve a desk, request: POST /desks/4/reserve, from: /desks/4, form: {day: "2030-01-01"}, needs: [sign up, open a desk]}
+  - {name: write a note, request: POST /notes, json: {text: hello}, needs: [sign up]}
+- Every action is one real request of the app, with the addresses and ids that the copy's data has. request: GET, POST, PUT, PATCH or DELETE and a path.
+- from: the page that holds the form. DevBuddy opens it first and sends its hidden fields too, such as a CSRF token. form: what a person fills in, and the button's name if the app looks at it. Use json instead of form for an API.
+- needs: actions that the same person does before, the first one first. only_prepares: true for those that are not tested themselves.
+- {person} becomes 1 or 2. Let test customers sign up in the copy; never use a real account or password.
+- Write an action for everything that changes shared or personal data, also the small ones, and for the steps before and after an important one. DevBuddy pairs them itself, also each with itself.
+- Don't say what an action touches; DevBuddy measures it.
+
+HOW TO WRITE THE RULES (YAML), only table and column names, never SQL
+rules:
+  - {name: free desks, kind: never_negative, table: room, value: "desks - taken", harm: stock}
+  - {name: one use of a pass, kind: used_once, table: pass_use, key: [pass_id]}
+  - {name: one account for an e-mail, kind: unique, table: person, columns: [email]}
+  - {name: bill is the sum of its lines, kind: sum, table: bill, total: total, parts: {table: bill_line, key: bill_id, value: amount}, harm: money}
+  - {name: open lists, kind: basket, table: list, where: {state: Open}, owner: person_id, lines: {table: list_line, key: list_id, product: thing_id, count: n}}
+  - {name: notes, kind: value, table: note, columns: [text]}
+ignore: [note.changed_by]
+- basket: a parent with lines: which things, how many of each, how many parents; owner may be left out, else each owner has one.
+- value: no change of these columns may be lost. Write one for every column that matters and that no other rule covers, and for the state of a parent in both its states.
+- where: {column: value} is allowed for every kind. harm: money, stock, lost data or other.
+- DevBuddy compares everything with doing the two actions one after the other, so a rule needs no numbers.
+
+POSTGRESQL, when the app can use it. Prefer it: SQLite lets one request write at a time, so it hides most clashes.
+env: {DATABASE_URL: "{url}"}        or the app's own variables with {host}, {port}, {name}, {user} and {password}
+commands: [python manage.py migrate, python manage.py loaddata sample.json]
+- DevBuddy starts an empty private server. The commands run in the copy, must be Python, and must make the tables and enough data for the actions. Use the python of the app's own environment.
+start: the start command, with that same python, when the usual one isn't right.`;
+
+export const SKILL = `---
+name: check-my-app
+description: Checks a Flask or Django app for wrong data that appears only when people act at the same moment, on a safe local copy. Use when the person says "check my app", or asks for bugs with simultaneous users, double clicks or race conditions.
+---
+<!-- written by ctx-compile setup -->
+
+Use DevBuddy's tools one after the other, and nothing else, to run anything:
+
+1. \`check_app_begin\` with the folder. Tell the person what it says to tell them, before you read any code.
+2. Read the code, and write the actions and rules as it describes. Never open \`.env\` files, keys or database files, and don't look for reports about this app elsewhere on the computer or the internet.
+3. \`check_app_try\`. The person sees a question window. After a no, stop.
+4. \`check_app_run\` with the best stories. The person chooses, and then says yes or no to exactly those tests.
+5. \`check_app_status\` until it is done, then the result in simple words: one clear line for each story, then the line about the fields, and what was not tested, not watched or hidden.
+6. Last, apart from the results and only if you have some: "Claude suspects this, DevBuddy didn't test it".
+
+If DevBuddy says that Claude Code is in an automatic mode, give the person its words: "Turn auto mode off with Shift+Tab, then ask again". Never answer for the person, and never claim that only a person can say yes; the tools say what is blocked and what isn't.
+Don't change the app's code unless the person asks for it.
+`;

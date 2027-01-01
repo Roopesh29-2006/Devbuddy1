@@ -2,6 +2,7 @@ package com.proofix.agent.consistency;
 
 import com.proofix.agent.approval.Approver;
 import com.proofix.agent.approval.ConsoleApprover;
+import com.proofix.agent.approval.LineApprover;
 import com.proofix.agent.consistency.Actions.Pair;
 import com.proofix.agent.consistency.DatabaseReset.ResetFailed;
 import com.proofix.agent.polyglot.IsolatedCopy;
@@ -28,7 +29,7 @@ import java.util.Map;
 public final class ConsistencyCommand {
     private ConsistencyCommand() {}
 
-    public static final String USAGE = "usage: devbuddy consistency check --actions <file> --rules <file> [--repo <path>] [--start \"<command>\"] [--postgres <file>] [--quick]";
+    public static final String USAGE = "usage: devbuddy consistency check|try --actions <file> --rules <file> [--repo <path>] [--start \"<command>\"] [--postgres <file>] [--quick] [--agreed <checksum>]";
     static final int CLEAN = ConsistencyCheck.CLEAN;
     static final int STOPPED = ConsistencyCheck.STOPPED;
     static final int WRONG_USE = 2;
@@ -37,18 +38,34 @@ public final class ConsistencyCommand {
     public static int run(String[] args, Path cwd, InputStream in, PrintStream out, PrintStream err) {
         Map<String, String> given = new LinkedHashMap<>();
         boolean quick = false;
-        if (args.length < 2 || !args[1].equals("check")) return usage(err, "only \"check\" is known");
+        boolean lines = false; // the program that started DevBuddy shows the questions to the person
+        if (args.length < 2 || !List.of("check", "try").contains(args[1])) return usage(err, "only \"check\" and \"try\" are known");
+        boolean once = args[1].equals("try"); // every action once and alone, to see whether it works
         for (int i = 2; i < args.length; i++) {
             if (args[i].equals("--quick")) quick = true;
-            else if (List.of("--actions", "--rules", "--repo", "--start", "--postgres").contains(args[i]) && i + 1 < args.length) given.put(args[i], args[++i]);
+            else if (args[i].equals("--ask-lines")) lines = true;
+            else if (List.of("--actions", "--rules", "--repo", "--start", "--postgres", "--agreed").contains(args[i]) && i + 1 < args.length) given.put(args[i], args[++i]);
             else return usage(err, "unexpected or incomplete argument " + args[i]);
         }
         if (!given.containsKey("--actions") || !given.containsKey("--rules")) return usage(err, "--actions and --rules are needed");
         try (PolyglotRepoService service = new PolyglotRepoService()) {
             BufferedReader answers = new BufferedReader(new InputStreamReader(in, Charset.defaultCharset()));
-            return check(service, cwd.resolve(given.getOrDefault("--repo", ".")).normalize(), given.getOrDefault("--start", ""), given.containsKey("--postgres") ? PostgresSetup.read(cwd.resolve(given.get("--postgres"))) : null, Actions.read(cwd.resolve(given.get("--actions"))),
-                    Rules.read(cwd.resolve(given.get("--rules"))), quick ? PairRunner.QUICK_RUNS : PairRunner.RUNS, answers, out);
-        } catch (Rules.Unusable | IsolatedCopy.Refused | ResetFailed | AngioException | IOException e) {
+            Locked lock = Locked.read(cwd.resolve(given.get("--actions")), cwd.resolve(given.get("--rules")), given.containsKey("--postgres") ? cwd.resolve(given.get("--postgres")) : null,
+                    given.getOrDefault("--start", ""), quick ? PairRunner.QUICK_RUNS : PairRunner.RUNS);
+            if (given.containsKey("--agreed")) lock.is(given.get("--agreed"));
+            Path repo = cwd.resolve(given.getOrDefault("--repo", ".")).normalize();
+            Approver person = new ConsoleApprover(answers, out);
+            if (!lines) return check(service, repo, lock, once, answers, out, person, person);
+            if (lock.actions().login() != null) throw new Rules.Unusable("a password can't be typed here, so let the test customers sign up in the copy instead of \"login\"");
+            List<String> copy = new ArrayList<>(lock.shown().stream().filter(s -> s.startsWith("Command run") || s.startsWith("Variables set") || s.startsWith("Start command")).toList());
+            if (once) for (Actions.Action a : lock.actions().all()) copy.add("Done once in the copy: " + a.name());
+            return check(service, repo, lock, once, answers, out,
+                    new LineApprover(answers, out, copy, lock.checksum()), new LineApprover(answers, out, lock.shown(), lock.checksum()));
+        } catch (IsolatedCopy.Refused e) {
+            if (!lines) err.println("consistency: " + e.getMessage());
+            else err.println("consistency: " + e.safe() + (e.safe().equals(e.getMessage()) ? "" : ". The app's own words are not shown here, because they may hold data"));
+            return STOPPED;
+        } catch (Rules.Unusable | ResetFailed | AngioException | IOException e) {
             err.println("consistency: " + (e instanceof IOException ? "the app's folder could not be read" : e.getMessage()));
             return STOPPED;
         } catch (InterruptedException e) {
@@ -65,15 +82,25 @@ public final class ConsistencyCommand {
 
     static int check(PolyglotRepoService service, Path repo, String start, PostgresSetup postgres, Actions actions, Rules rules, int runs, BufferedReader in, PrintStream out)
             throws Rules.Unusable, IsolatedCopy.Refused, ResetFailed, AngioException, IOException, InterruptedException {
-        Approver approver = new ConsoleApprover(in, out);
+        Approver person = new ConsoleApprover(in, out);
+        return check(service, repo, new Locked(actions, rules, postgres, start, runs, ""), false, in, out, person, person);
+    }
+
+    /** {@code once}: only try every action. {@code forCopy} is asked before the copy is made, {@code forTests} before the tests. */
+    private static int check(PolyglotRepoService service, Path repo, Locked lock, boolean once, BufferedReader in, PrintStream out, Approver forCopy, Approver forTests)
+            throws Rules.Unusable, IsolatedCopy.Refused, ResetFailed, AngioException, IOException, InterruptedException {
+        Actions actions = lock.actions();
+        Rules rules = lock.rules();
+        int runs = lock.runs();
         List<Pair> pairs = actions.pairs();
-        out.println(pairs.size() + (pairs.size() == 1 ? " pair" : " pairs") + " of actions, " + runs + " overlapped runs each. DevBuddy first does every pair once in a copy of your app, "
+        if (once) out.println("DevBuddy does every action once, alone, in a copy of your app.");
+        else out.println(pairs.size() + (pairs.size() == 1 ? " pair" : " pairs") + " of actions, " + runs + " overlapped runs each. DevBuddy first does every pair once in a copy of your app, "
                 + "to measure how long the check takes, and then asks again.");
         List<String[]> people = new ArrayList<>();
         if (actions.login() != null) people.add(account(1, in, out));
         // one customer is enough when every pair is done by the same one
-        if (actions.login() != null && pairs.stream().anyMatch(p -> actions.checks(p).isEmpty() || actions.checks(p).stream().anyMatch(k -> !k.same()))) people.add(account(2, in, out));
-        try (IsolatedCopy copy = IsolatedCopy.open(service, PolyglotAnalyzer.analyze(repo), new IsolatedCopy.Request(start, "", postgres), approver, out::println, System.getenv())) {
+        if (!once && actions.login() != null && pairs.stream().anyMatch(p -> actions.checks(p).isEmpty() || actions.checks(p).stream().anyMatch(k -> !k.same()))) people.add(account(2, in, out));
+        try (IsolatedCopy copy = IsolatedCopy.open(service, PolyglotAnalyzer.analyze(repo), new IsolatedCopy.Request(lock.start(), "", lock.postgres(), once), forCopy, out::println, System.getenv())) {
             List<Map<String, String>> cookies = new ArrayList<>(List.of(Map.of(), Map.of()));
             for (int i = 0; i < people.size(); i++) { // one login for each start; both are in the saved state
                 if (i > 0) copy.restart();
@@ -86,7 +113,10 @@ public final class ConsistencyCommand {
                 Person.Said s = first.send(first.prepare(new Actions.Action("members", "GET", actions.login().members(), null, null, null, List.of(), true)));
                 if (s.status() < 200 || s.status() > 299) throw new Rules.Unusable("the first login didn't survive a new start of the app, so two accounts can't be used here");
             }
-            return ConsistencyCheck.run(place(copy), actions, rules, runs, cookies.get(0), cookies.get(1), approver, out);
+            Remembered remembered = Remembered.of(service.paths().root(), repo);
+            remembered.at(copy.commit());
+            if (once) return ConsistencyTry.run(place(copy), actions, rules, cookies.get(0), forCopy, remembered, out);
+            return ConsistencyCheck.run(place(copy), actions, rules, runs, cookies.get(0), cookies.get(1), forTests, remembered, out);
         }
     }
 
@@ -111,6 +141,18 @@ public final class ConsistencyCommand {
 
     /** The only place that knows how the app was started. */
     private static PairRunner.Place place(IsolatedCopy copy) throws ResetFailed {
+        return new PlaceWithFiles(database(copy), copy.root(), copy.beside(), () -> databases(copy));
+    }
+
+    private static List<Path> databases(IsolatedCopy copy) throws ResetFailed {
+        try {
+            return copy.databases();
+        } catch (IOException e) {
+            throw new ResetFailed("the copy's database could not be found");
+        }
+    }
+
+    private static PairRunner.Place database(IsolatedCopy copy) throws ResetFailed {
         SqlitePlace.Ask<Void> check = () -> {
             try {
                 copy.check();
@@ -120,18 +162,18 @@ public final class ConsistencyCommand {
             }
         };
         if (copy.postgres() != null) return new PostgresPlace(copy.baseUrl(), copy.postgres(), copy::lockedLines, check);
-        return new SqlitePlace(copy.baseUrl(), () -> {
-            try {
-                return copy.databases();
-            } catch (IOException e) {
-                throw new ResetFailed("the copy's database could not be found");
-            }
-        }, () -> {
+        return new SqlitePlace(copy.baseUrl(), () -> databases(copy), () -> {
             try {
                 return copy.save();
             } catch (IsolatedCopy.Refused e) {
                 throw new ResetFailed(e.getMessage());
             }
-        }, copy::lockedLines, check);
+        }, copy::lockedLines, check, () -> {
+            try {
+                return copy.reads();
+            } catch (IOException e) {
+                throw new ResetFailed("what the copy reads could not be seen");
+            }
+        });
     }
 }

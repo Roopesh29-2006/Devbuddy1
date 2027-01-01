@@ -191,6 +191,32 @@ class IsolatedCopyTest {
     }
 
     @Test
+    void itTellsWhichTablesAreReadOnlyWhenAskedTo() throws Exception {
+        repo("'app.db'");
+        String command = PYTHON + " -m flask --app app run --port 5000";
+        try (PolyglotRepoService service = new PolyglotRepoService(dir.resolve("data"))) {
+            try (IsolatedCopy copy = IsolatedCopy.open(service, PolyglotAnalyzer.analyze(repo.dir), new IsolatedCopy.Request(command, "/", null, true), q -> true, said::add, System.getenv())) {
+                for (int i = 0; i < 3; i++) { // the same statement each time
+                    Thread.sleep(60);
+                    java.util.Set<String> before = copy.reads();
+                    send(copy, "GET", "/");
+                    java.util.Set<String> now = copy.reads();
+                    now.removeAll(before);
+                    assertEquals(List.of("item"), now.stream().map(x -> x.substring(x.indexOf('\t') + 1)).distinct().toList(), "round " + i);
+                }
+                assertEquals("10", send(copy, "GET", "/"));
+                send(copy, "POST", "/buy");
+                assertEquals("9", send(copy, "GET", "/"));
+                copy.check();
+            }
+            try (IsolatedCopy copy = open(service, command, q -> true)) {
+                send(copy, "GET", "/");
+                assertEquals(java.util.Set.of(), copy.reads());
+            }
+        }
+    }
+
+    @Test
     void everythingRealIsOutOfReach() throws Exception {
         repo("'app.db'");
         Map<String, String> before = folder();
@@ -271,6 +297,19 @@ class IsolatedCopyTest {
             assertThrows(IsolatedCopy.Refused.class, () -> open(service, RUN, null));
             nothingLeft();
         }
+        // the files of DevBuddy's own setup don't count, a file of the app next to them does
+        Files.createDirectories(repo.dir.resolve(".claude/skills/check-my-app"));
+        for (String f : List.of(".mcp.json", "CLAUDE.md", "devbuddy.yml", ".claude/settings.local.json", ".claude/skills/check-my-app/SKILL.md")) Files.writeString(repo.dir.resolve(f), "{}\n");
+        try (PolyglotRepoService service = new PolyglotRepoService(dir.resolve("data"))) {
+            String no = assertThrows(IsolatedCopy.Refused.class, () -> open(service, RUN, ask -> false)).getMessage();
+            assertTrue(no.contains("you said no"), no);
+            Map<String, String> other = new java.util.TreeMap<>(System.getenv());
+            other.put("GIT_TEST_ASSUME_DIFFERENT_OWNER", "1");
+            String owner = assertThrows(IsolatedCopy.Refused.class, () -> IsolatedCopy.open(service, PolyglotAnalyzer.analyze(repo.dir), new IsolatedCopy.Request(RUN, "/"), ask -> true, said::add, other)).getMessage();
+            assertTrue(owner.contains("another user of this computer owns it") && !owner.contains("not in a git repository"), owner);
+        }
+        assertTrue(IsolatedCopy.setup("my app/.claude/", "my app") && IsolatedCopy.setup("\"my app/.mcp.json\"", "my app") && IsolatedCopy.setup(".claude/", "my app"));
+        for (String f : List.of("other/.mcp.json", "app.py", "my app/claude/x.py", ".mcp.json -> app.py", ".claudex/a.py")) assertFalse(IsolatedCopy.setup(f, "my app"), f);
         Files.writeString(repo.dir.resolve("app.py"), "\n# more\n", java.nio.file.StandardOpenOption.APPEND);
         refused(RUN, "uncommitted changes");
     }

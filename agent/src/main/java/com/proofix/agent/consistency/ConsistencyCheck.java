@@ -35,17 +35,17 @@ final class ConsistencyCheck {
     private static final Set<String> SIDE_TABLES = Set.of("session", "sessions", "log", "logs", "logentry", "logentries", "auditlog");
 
     /** The question before the check itself. */
-    record Proposal(int pairs, int runs, Duration estimate) implements Approver.Ask {
+    record Proposal(int pairs, int runs, Duration estimate, String nextPage) implements Approver.Ask {
         @Override
         public String question() {
-            return "Check " + pairs + (pairs == 1 ? " pair" : " pairs") + " of actions, " + runs + " overlapped runs each, in the copy? About " + Approver.roughly(estimate)
+            return (nextPage == null ? "" : "After every try DevBuddy opens the page " + nextPage + " as the same customer, and looks at the data again. ") + "Check " + pairs + (pairs == 1 ? " pair" : " pairs") + " of actions, " + runs + " overlapped runs each, in the copy? Fewer when the same problem keeps coming. At most about " + Approver.roughly(estimate)
                     + ", measured by doing every pair once; longer when the app makes requests wait for its database. [y/n] ";
         }
     }
 
-    /** {@code first}, {@code second}: the cookies of the people who were logged in before; empty for none. */
-    static int run(PairRunner.Place place, Actions actions, Rules rules, int runs, Map<String, String> first, Map<String, String> second, Approver approver, PrintStream out)
-            throws AngioException, ResetFailed, Unusable, InterruptedException {
+    /** {@code first}, {@code second}: the cookies of the people who were logged in before; empty for none. {@code remembered}: what the person called normal. */
+    static int run(PairRunner.Place place, Actions actions, Rules rules, int runs, Map<String, String> first, Map<String, String> second, Approver approver, Remembered remembered, PrintStream out)
+            throws AngioException, ResetFailed, Unusable, InterruptedException, java.io.IOException {
         try (PairRunner runner = new PairRunner(place, actions, rules, first, second, System.nanoTime())) {
             List<Check> checks = new ArrayList<>();
             List<String> skipped = new ArrayList<>();
@@ -54,21 +54,42 @@ final class ConsistencyCheck {
                 checks.addAll(known);
                 if (known.isEmpty()) hidden(p, runner, checks, skipped);
             }
+            for (Check k : List.copyOf(checks)) {
+                if (!remembered.isNormal(Remembered.test(actions, k))) continue;
+                checks.remove(k);
+                skipped.add(k.name() + ": HIDDEN, because you said this is normal");
+            }
             double ms = 0;
             for (Check k : checks) ms += Math.max(0, runner.estimateMs(k, runs));
-            if (!checks.isEmpty() && !approver.approve(new Proposal(checks.size(), runs, Duration.ofMillis(Math.max(1000, (long) ms))))) {
+            if (!checks.isEmpty() && !approver.approve(new Proposal(checks.size(), runs, Duration.ofMillis(Math.max(1000, (long) ms)), actions.nextPage()))) {
                 out.println("Nothing was checked.");
                 return STOPPED;
             }
+            for (Check k : actions.normal()) { // what the yes was for, too
+                remembered.normal(Remembered.test(actions, k));
+                skipped.add(k.name() + ": HIDDEN, because you said this is normal");
+            }
             List<Result> all = new ArrayList<>();
+            Set<String> normal = new TreeSet<>();
             for (Check k : checks) {
-                all.add(runner.run(k, runs));
+                Result r = runner.run(k, runs);
+                all.add(r);
+                for (String rule : r.brokenAnyway()) {
+                    if (!rules.names().contains(rule)) continue;
+                    for (Action a : List.of(k.pair().a(), k.pair().b())) if (remembered.isNormal(Remembered.rule(actions, rules, rule, a))) normal.add(Report.hidden(k.name(), rule));
+                }
                 place.check();
                 out.println("  " + all.size() + " of " + checks.size() + " done: " + k.name());
             }
             out.println();
-            out.print(Report.text(all, runner.watched(), skipped, place.refusal() == Answer.CONFLICT));
+            out.print(Report.text(all, runner.watched(), skipped, runner.everyTime(), rules.ignored(), runner.sideTables(), place.refusal() == Answer.CONFLICT, actions.nextPage(), runner.pageChanges(), normal));
+            Set<String> not = new TreeSet<>();
+            all.forEach(r -> not.addAll(r.notWatched()));
+            if (!all.isEmpty()) out.print("Fields: " + Columns.line(not, runner.important(), rules.ignored()) + "\n");
+            for (String note : place.notes()) out.println(note + ".");
             return !all.isEmpty() && all.stream().allMatch(Result::clean) ? CLEAN : NOT_CLEAN;
+        } finally {
+            place.close();
         }
     }
 

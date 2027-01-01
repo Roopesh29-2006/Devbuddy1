@@ -55,6 +55,22 @@ class CheckerTest {
         is(Bucket.INCONSISTENT, List.of("stock"), SALES, state(10, 0), Answer.DONE, Answer.DECLINED);
     }
 
+    /** Buy and add another item: closed cart, order and open cart each look like one of the two orders, but not like the same one. */
+    @Test
+    void oneOrderMustExplainEverythingTogether() {
+        Reference right = new Reference(List.of(shop("1", "1", "2"), shop("1, 2", "1, 2", "none")), shop("1", "1", "none"), shop("none", "none", "1, 2"), shop("none", "none", "1"));
+        is(Bucket.CONSISTENT, List.of(), right, shop("1", "1", "2"), Answer.DONE, Answer.DONE);
+        is(Bucket.CONSISTENT, List.of(), right, shop("1, 2", "1, 2", "none"), Answer.DONE, Answer.DONE);
+        is(Bucket.INCONSISTENT, List.of(), right, shop("1, 2", "1", "none"), Answer.DONE, Answer.DONE);
+        assertEquals(List.of("closed", "open", "order"), Checker.judge(right, shop("1, 2", "1", "none"), Answer.DONE, Answer.DONE).together());
+        is(Bucket.HALF_DONE, List.of(), right, shop("1, 2", "1", "none"), Answer.DONE, Answer.ERROR);
+        is(Bucket.ERROR, List.of(), right, shop("1", "1", "none"), Answer.DONE, Answer.ERROR);
+    }
+
+    private static Map<String, Reading> shop(String closed, String order, String open) {
+        return Map.of("closed", new Reading(0, List.of(closed)), "order", new Reading(0, List.of(order)), "open", new Reading(0, List.of(open)));
+    }
+
     @Test
     void aRefusalIsNeitherConsistentNorInconsistent() {
         is(Bucket.LOCKED, List.of(), SALES, state(9, 0), Answer.DONE, Answer.LOCKED);

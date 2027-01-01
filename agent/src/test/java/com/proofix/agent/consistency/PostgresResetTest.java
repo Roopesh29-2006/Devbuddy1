@@ -119,6 +119,54 @@ class PostgresResetTest {
     }
 
     @Test
+    void onlyWhatTheAppReadsCounts() throws Exception {
+        PostgresPlace place = new PostgresPlace("", server, () -> 0, () -> null);
+        Rules rules = Rules.parse("rules:\n  - {name: have, kind: never_negative, table: stock, value: have}\n");
+        try (PairRunner.Saved saved = place.save()) {
+            for (int i = 0; i < 2; i++) {
+                saved.reset(); // DevBuddy reads every table here
+                place.look(rules);
+                PairRunner.Reads reads = place.reads();
+                try (Connection c = app()) {
+                    run(c, "SELECT * FROM sale", "SELECT t FROM \"Odd \"\"name\"", "INSERT INTO log VALUES ('x')");
+                }
+                assertEquals(java.util.Set.of("sale", "\"Odd \"\"name\""), reads.end(), "round " + i);
+            }
+            saved.reset();
+            PairRunner.Reads none = place.reads();
+            assertEquals(java.util.Set.of(), none.end());
+            PairRunner.Reads open = place.reads();
+            try (Connection c = app()) { // an app that keeps its connection
+                run(c, "SELECT * FROM stock");
+                assertEquals(java.util.Set.of("stock"), open.end());
+            }
+        } finally {
+            place.close();
+        }
+    }
+
+    @Test
+    void theSameRowsLookTheSameHoweverOftenTheyAreRead() throws Exception {
+        try (Connection c = app()) {
+            run(c, "CREATE TABLE kinds (id serial PRIMARY KEY, f float8, r real, n numeric, d date, t timestamptz, b boolean, raw bytea, j jsonb, u uuid)",
+                    "INSERT INTO kinds (f, r, n, d, t, b, raw, j, u) VALUES (0, 1, 1.50, '2026-01-02', '2026-01-02 03:04:05+01', true, '\\x00ff', '{\"a\": 1}', '00000000-0000-0000-0000-000000000001')");
+        }
+        PostgresPlace place = new PostgresPlace("", server, () -> 0, () -> null);
+        try {
+            Rules rules = Rules.parse("rules:\n  - {name: all, kind: value, table: kinds, columns: [f, r, n, d, t, b, raw, j, u]}\n");
+            var columns = place.columns(rules, java.util.Set.of("kinds"));
+            var values = place.look(rules);
+            assertEquals(9, columns.get("kinds").size());
+            for (int i = 0; i < 15; i++) {
+                assertEquals(columns, place.columns(rules, java.util.Set.of("kinds")), "read " + i);
+                assertEquals(values, place.look(rules), "read " + i);
+            }
+        } finally {
+            place.close();
+        }
+    }
+
+    @Test
     void aCounterAloneIsNoticedAndPutBack() throws Exception {
         try (Connection c = app(); PostgresReset reset = PostgresReset.take(server)) {
             c.setAutoCommit(false);

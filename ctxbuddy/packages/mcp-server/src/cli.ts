@@ -142,16 +142,19 @@ async function handleSetupCommand(argv: string[]): Promise<void> {
   let hooks = true;
   let statusLine = true;
   let panel = true;
+  let checkApp = false;
   for (const a of argv) {
     if (a === "--dry-run") dryRun = true;
     else if (a === "--no-hooks") hooks = false;
     else if (a === "--no-statusline") statusLine = false;
     else if (a === "--no-panel") panel = false;
+    else if (a === "--check-app") checkApp = true;
     else if (!a.startsWith("-")) repo = a;
     else throw new Error(`setup: unexpected argument ${a}`);
   }
-  const { runSetup } = await import("./setup.js");
-  const changes = await runSetup(repo, { dryRun, hooks, statusLine, panel });
+  if (checkApp && argv.some((a) => a.startsWith("-") && a !== "--check-app")) throw new Error("setup: --check-app stands alone");
+  const { runCheckAppSetup, runSetup } = await import("./setup.js");
+  const changes = checkApp ? await runCheckAppSetup(repo) : await runSetup(repo, { dryRun, hooks, statusLine, panel });
   console.log(`[ctx-compile setup] ${path.resolve(repo)}${dryRun ? " (dry run, nothing written)" : ""}`);
   for (const c of changes) {
     console.log(`  ${c.file}: ${c.action}`);
@@ -439,6 +442,7 @@ async function main(): Promise<void> {
         "Usage:",
         '  ctx-compile --repo <path> --task "<coding task>" [--budget 4000] [--json]',
         "  ctx-compile setup [project folder] [--dry-run] [--no-hooks] [--no-statusline] [--no-panel]",
+        "  ctx-compile setup [project folder] --check-app       (only what \"check my app\" needs)",
         "  ctx-compile doctor [project folder]",
         "  ctx-compile dashboard [project folder] [--no-open]",
         "  ctx-compile report [--repo <path>] [--days 7] [--by day|week|month|window] [--json]",

@@ -45,7 +45,9 @@ class SameCustomerTest {
               - {name: stock, kind: never_negative, table: stock, value: have}
               - {name: total, kind: sum, table: sale, total: total, parts: {table: sale_line, key: sale_id, value: amount}}
               - {name: open basket, kind: basket, table: basket, where: {status: Open}, owner: owner_id, lines: {table: line, key: basket_id, product: product_id, count: quantity}}
-              - {name: others, kind: never_negative, table: note, value: n}
+              - {name: others, kind: value, table: note, columns: [what, n]}
+              - {name: lines, kind: value, table: line, columns: [basket_id, product_id, quantity]}
+              - {name: basket status, kind: value, table: basket, columns: [status]}
             """;
     private static final String SHOP = """
             personal: [basket, wishlist]
@@ -83,7 +85,8 @@ class SameCustomerTest {
         for (String s : List.of("create table basket (id integer primary key, owner_id integer, status text)", "create table line (basket_id integer, product_id integer, quantity integer, unique (basket_id, product_id))",
                 "create table stock (product_id integer primary key, have integer)", "insert into stock values (1, 50), (2, 50)", "create table sale (id integer primary key, total integer)",
                 "create table sale_line (sale_id integer, amount integer)", "create table note (what text, n integer)", "create table stats (n integer)", "insert into stats values (0)",
-                "create table access_log (what text)", "create table seen (id integer primary key)")) sql(s);
+                "create table access_log (what text)", "create table seen (id integer primary key)",
+                "create table part (id integer primary key, quantity integer, batch text, changed_at text, changed_by text)", "insert into part values (1, 10, 'old', '-', '-'), (2, 10, 'old', '-', '-')")) sql(s);
         threads = Executors.newFixedThreadPool(8);
         server = HttpServer.create(new InetSocketAddress(InetAddress.getByName("127.0.0.1"), 0), 0);
         server.setExecutor(threads);
@@ -131,6 +134,21 @@ class SameCustomerTest {
         }
     }
 
+    /** So the other one has written. */
+    private static void pause() {
+        try {
+            Thread.sleep(60);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    private String text(String sql) throws SQLException {
+        try (Connection c = DriverManager.getConnection("jdbc:sqlite:" + db); java.sql.Statement s = c.createStatement(); ResultSet r = s.executeQuery(sql)) {
+            return r.next() ? r.getString(1) : null;
+        }
+    }
+
     private void answer(HttpExchange x) throws IOException, SQLException {
         String cookie = String.valueOf(x.getRequestHeaders().getFirst("Cookie")).replaceAll("\\D", "");
         int me = cookie.isEmpty() ? 0 : Integer.parseInt(cookie);
@@ -168,6 +186,43 @@ class SameCustomerTest {
                 sql("update basket set status = 'Bought' where id = ?", me);
                 go(x, "/thanks");
             }
+            case "/checkout" -> { // the planted bug: reads the basket, and closes it with whatever came in since
+                if (fixed) sql("update basket set status = 'Bought' where id = ?", me);
+                int n = sql("select sum(quantity) from line where basket_id = ?", me);
+                think();
+                pause();
+                sql("insert into sale_line values (1, ?)", n);
+                if (!fixed) sql("update basket set status = 'Bought' where id = ?", me);
+                go(x, "/thanks");
+            }
+            case "/put" -> { // into the open basket, or a new one
+                think();
+                if (sql("insert into line select id, 2, 1 from basket where owner_id = ? and status = 'Open'", me) == 0) {
+                    sql("insert into line values (?, 2, 1)", sql("insert into basket (owner_id, status) values (?, 'Open') returning id", me));
+                }
+                go(x, "/basket");
+            }
+            case "/order" -> { // right, but the second of two at once finds no open basket and makes no new one
+                int open = sql("select id from basket where owner_id = ? and status = 'Open'", me);
+                if (open < 0) open = sql("insert into basket (owner_id, status) values (?, 'Open') returning id", me);
+                think();
+                sql("update basket set status = 'Bought' where id = ? and status = 'Open' and id in (select basket_id from line)", open);
+                go(x, "/thanks");
+            }
+            case "/cart" -> { // an ordinary page, which gives everyone an open basket
+                if (me > 0 && sql("select count(*) from basket where owner_id = ? and status = 'Open'", me) == 0) sql("insert into basket (owner_id, status) values (?, 'Open')", me);
+                send(x, 200, "<title>Basket</title>");
+            }
+            case "/fragile" -> { // a page that can't show a sale without all its lines
+                boolean half = sql("select count(*) from sale_line where amount <> (select sum(quantity) from line join basket on basket.id = basket_id where status = 'Bought')") > 0;
+                send(x, half ? 500 : 200, "<title>Sales</title>");
+            }
+            case "/last" -> { // the planted bug: one is left, and both are told that they have it
+                boolean mine = fixed ? sql("update stock set have = 0 where product_id = 2 and have = 1") > 0 : sql("select have from stock where product_id = 2") == 1;
+                think();
+                if (mine) sql("update stock set have = 0 where product_id = 2");
+                go(x, mine ? "/thanks" : "/sold-out");
+            }
             case "/join", "/wish" -> {
                 sql("insert into note values (?, 1)", x.getRequestURI().getPath());
                 sql("insert into access_log values ('x')");
@@ -190,6 +245,19 @@ class SameCustomerTest {
                 sql("insert into note values ('mood', 1)");
                 send(x, 200, "<title>Saved " + List.of("well", "fast", "again").get(mood.incrementAndGet() % 3) + "</title>");
             }
+            case "/restock" -> { // the planted bug: writes back the text that it read
+                String batch = text("select batch from part where id = 1");
+                think();
+                pause();
+                if (fixed) sql("update part set quantity = quantity + 1, changed_at = ?, changed_by = 'r' where id = 1", System.nanoTime() + "");
+                else sql("update part set quantity = quantity + 1, batch = ?, changed_at = ?, changed_by = 'r' where id = 1", batch, System.nanoTime() + "");
+                go(x, "/");
+            }
+            case "/batch" -> {
+                think();
+                sql("update part set batch = 'new' where id = 1");
+                go(x, "/");
+            }
             case "/first" -> {
                 boolean there = sql("select count(*) from seen where id = 7") > 0;
                 think();
@@ -197,16 +265,50 @@ class SameCustomerTest {
                 sql("insert into note values ('first', 1)");
                 go(x, "/");
             }
+            case "/preorder" -> { // sells what isn't there, on purpose
+                sql("update stock set have = have - 100 where product_id = 1");
+                go(x, "/thanks");
+            }
+            case "/count" -> { // keeps its number in a file, not in the database
+                Path file = dir.resolve("copy").resolve("count.txt");
+                int n = Files.exists(file) ? Integer.parseInt(Files.readString(file)) : 0;
+                Files.writeString(file, String.valueOf(n + 1));
+                sql("insert into note values ('count', ?)", n);
+                go(x, "/");
+            }
+            case "/fails" -> send(x, 500, "<title>Server error</title>");
             default -> send(x, 200, "<title>Shop</title>");
         }
     }
 
     private int check(String actions) throws Exception {
-        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
-        PairRunner.Place place = new SqlitePlace("http://127.0.0.1:" + server.getAddress().getPort(), () -> List.of(db),
+        return check(actions, RULES);
+    }
+
+    private PairRunner.Place place() {
+        return new SqlitePlace("http://127.0.0.1:" + server.getAddress().getPort(), () -> List.of(db),
                 () -> DatabaseReset.take(dir, List.of(db), dir.resolve("saved-" + saves.incrementAndGet())), () -> 0, () -> null);
+    }
+
+    private int tries(String actions, boolean yes, List<String> asked) throws Exception {
+        sql("update stock set have = 50 where product_id = 1"); // the last check left its last run; a real copy is new each time
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         try {
-            return ConsistencyCheck.run(place, Actions.parse(actions), Rules.parse(RULES), 6, Map.of(), Map.of(), q -> true, new PrintStream(bytes, true, StandardCharsets.UTF_8));
+            return ConsistencyTry.run(place(), Actions.parse(actions), Rules.parse(RULES), Map.of(), q -> asked.add(q.question()) && yes, Remembered.of(dir.resolve("home"), dir), new PrintStream(bytes, true, StandardCharsets.UTF_8));
+        } finally {
+            said = bytes.toString(StandardCharsets.UTF_8);
+        }
+    }
+
+    private int check(String actions, String rules) throws Exception {
+        return check(actions, rules, 6, place());
+    }
+
+    private int check(String actions, String rules, int runs, PairRunner.Place place) throws Exception {
+        sql("update stock set have = 50 where product_id = 1"); // the last check left its last run; a real copy is new each time
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        try {
+            return ConsistencyCheck.run(place, Actions.parse(actions), Rules.parse(rules), runs, Map.of(), Map.of(), q -> true, Remembered.of(dir.resolve("home"), dir), new PrintStream(bytes, true, StandardCharsets.UTF_8));
         } finally {
             said = bytes.toString(StandardCharsets.UTF_8);
         }
@@ -281,7 +383,7 @@ class SameCustomerTest {
                   - {name: page, request: POST /page, touches: [wishlist]}
                 """));
         String page = about("page + page (same customer)");
-        assertTrue(page.contains(": ANSWER THAT NEITHER ORDER GIVES in 6 of 6 runs.") && page.contains("6: consistent"), said);
+        assertTrue(page.contains(": LOOK AT THIS: a page that neither order gives in 6 of 6 runs.") && page.contains("6: consistent"), said);
         assertTrue(page.contains("an answer that neither order gives in 6 of 6 runs (status 200, another page: ") && page.contains("; in 6 of them the data was saved correctly all the same"), said);
     }
 
@@ -303,6 +405,154 @@ class SameCustomerTest {
         String first = about("first + first (two customers)");
         assertTrue(first.contains(": SERVER ERROR in ") && first.contains(" of 6 runs. 6 of 6 runs overlapped.") && first.contains("(status 500: "), said);
         assertTrue(said.indexOf("SERVER ERROR") < said.indexOf("Rules checked"), said);
+    }
+
+    private static final String LOST = SHOP + """
+              - {name: buy, request: POST /checkout, needs: [start, fill], touches: [basket]}
+              - {name: add another, request: POST /put, needs: [start], touches: [basket]}
+            """;
+    /** No rule compares a basket with its sale. */
+    private static final String EACH_TABLE = """
+            rules:
+              - {name: open baskets, kind: basket, table: basket, where: {status: Open}, lines: {table: line, key: basket_id, product: product_id, count: quantity}}
+              - {name: closed baskets, kind: basket, table: basket, where: {status: Bought}, lines: {table: line, key: basket_id, product: product_id, count: quantity}}
+              - {name: sold, kind: value, table: sale_line, columns: [amount]}
+            """;
+
+    /** The item is in the closed basket, as if it came first, but was not sold, as if it came last. Every table alone looks right. */
+    @Test
+    void anItemLostWhileBuyingIsCaughtWithoutARuleThatComparesTheTables() throws Exception {
+        assertEquals(ConsistencyCheck.NOT_CLEAN, check(LOST, EACH_TABLE));
+        String pair = about("buy + add another (same customer)");
+        assertTrue(pair.contains(": INCONSISTENT. 6 of 6 runs overlapped."), said);
+        assertTrue(pair.contains("each possible, but no single order gives them together: \"closed baskets\", \"open baskets\", \"sold\" in 6 of 6 runs"), said);
+        assertFalse(pair.contains("values of") || pair.contains("broke"), said);
+    }
+
+    @Test
+    void theFixedCheckoutLosesNothing() throws Exception {
+        fixed = true;
+        check(LOST, EACH_TABLE);
+        String pair = about("buy + add another (same customer)");
+        assertTrue(pair.contains("6: consistent") && !pair.contains("INCONSISTENT") && !pair.contains("ANSWER"), said);
+    }
+
+    private static final String ORDER = SHOP + "  - {name: order, request: POST /order, needs: [start, fill], touches: [basket]}\n";
+    private static final String BASKETS = EACH_TABLE.replaceAll("(?m)^.*name: sold.*\\n", "");
+
+    @Test
+    void whatTheNextPageRepairsIsNoFaultButIsNeverHidden() throws Exception {
+        assertEquals(ConsistencyCheck.NOT_CLEAN, check(ORDER, BASKETS));
+        assertTrue(about("order + order (same customer)").contains(": INCONSISTENT. 6 of 6 runs overlapped."), said);
+        assertFalse(said.contains("ext page"), said);
+
+        check("next_page: /cart\n" + ORDER, BASKETS);
+        String pair = about("order + order (same customer)");
+        assertTrue(pair.contains(". REPAIRED ITSELF ON THE NEXT PAGE in 6 of 6 runs. 6 of 6 runs overlapped.") && pair.contains("6: consistent"), said);
+        assertTrue(pair.contains("repaired itself on the next page in 6 of 6 runs: right after the two actions the data was one that no order gives (\"open baskets\")"), said);
+        assertFalse(pair.contains("INCONSISTENT") || pair.contains("ANSWER"), said);
+        assertTrue(said.contains("\nNext page, opened after every try before the verdict: /cart (opening it alone changes no table).\n"), said);
+    }
+
+    @Test
+    void whatTheNextPageDoesNotRepairStaysWrong() throws Exception {
+        assertEquals(ConsistencyCheck.NOT_CLEAN, check("next_page: /cart\n" + LOST, EACH_TABLE));
+        String pair = about("buy + add another (same customer)");
+        assertTrue(pair.contains(": INCONSISTENT. 6 of 6 runs overlapped.") && !pair.contains("epaired"), said);
+    }
+
+    @Test
+    void anErrorOfTheNextPageIsAnError() throws Exception {
+        assertEquals(ConsistencyCheck.NOT_CLEAN, check("next_page: /fragile\n" + LOST, EACH_TABLE));
+        String pair = about("buy + add another (same customer)");
+        assertTrue(pair.contains(": INCONSISTENT. SERVER ERROR in 6 of 6 runs.") && pair.contains("the next page: status 500: 6"), said);
+    }
+
+    @Test
+    void theNextPageMustBeAnOrdinaryOne() {
+        for (String bad : List.of("/logout", "/accounts/sign-out/", "/basket/1/delete", "/x?do=remove", "http://example.com/", "//example.com/")) {
+            assertThrows(Rules.Unusable.class, () -> Actions.parse("next_page: " + bad + "\n" + ORDER), bad);
+        }
+    }
+
+    private static final String LAST = "shared: [stock]\nactions:\n  - {name: take the last one, request: POST /last, touches: [stock]}\n";
+    private static final String STOCK = "rules:\n  - {name: stock, kind: never_negative, table: stock, value: have}\n";
+
+    /** Each answer is given by one of the orders and the data is right, but no order says yes to both. */
+    @Test
+    void twoAnswersThatDoNotGoTogetherAreCaught() throws Exception {
+        sql("update stock set have = 1 where product_id = 2");
+        assertEquals(ConsistencyCheck.NOT_CLEAN, check(LAST, STOCK), said);
+        String pair = about("take the last one + take the last one (two customers)");
+        assertTrue(pair.contains(": ANSWER THAT NEITHER ORDER GIVES in 6 of 6 runs.") && pair.contains("(each answer is possible, but not both with this data: 6)"), said);
+        fixed = true;
+        sql("update stock set have = 1 where product_id = 2"); // the first check took it
+        assertEquals(ConsistencyCheck.CLEAN, check(LAST, STOCK), said);
+    }
+
+    /** One customer who clicked twice and sees the thank-you page twice has one order, and nothing to complain about. */
+    @Test
+    void theSameForOneCustomerIsNoProblemButIsNamed() throws Exception {
+        sql("update stock set have = 1 where product_id = 2");
+        assertEquals(ConsistencyCheck.CLEAN, check(LAST.replace("shared", "personal"), STOCK), said);
+        String pair = about("take the last one + take the last one (same customer)");
+        assertTrue(pair.contains(": clean. 6 of 6 runs overlapped."), said);
+        assertTrue(pair.contains("not a problem: in 6 of 6 runs the two answers fit no single order, but it is the same customer, the data is right, and each answer is normal by itself"), said);
+    }
+
+    /** An unknown page may hide something, but it is no proven bug: all runs are done. */
+    @Test
+    void anUnknownPageEndsNoTestEarly() throws Exception {
+        check(SHOP + "  - {name: page, request: POST /page, touches: [wishlist]}\n", RULES, 12, place());
+        String page = about("page + page (same customer)");
+        assertTrue(page.contains("LOOK AT THIS") && !page.contains("stopped after") && page.contains(" of 12 runs overlapped"), said);
+    }
+
+    private static final String PARTS = """
+            shared: [part]
+            actions:
+              - {name: restock, request: POST /restock, touches: [part]}
+              - {name: change batch, request: POST /batch, touches: [part]}
+            """;
+    private static final String QUANTITY = "rules:\n  - {name: quantity, kind: never_negative, table: part, value: quantity}\n";
+    private static final String BATCH = "  - {name: batch text, kind: value, table: part, columns: [batch]}\n";
+
+    @Test
+    void aChangedColumnThatNoRuleWatchesIsNeverJustClean() throws Exception {
+        assertEquals(ConsistencyCheck.NOT_CLEAN, check(PARTS, QUANTITY));
+        String pair = about("restock + change batch (two customers)");
+        assertTrue(pair.contains(": NOTHING WRONG IN WHAT WAS WATCHED, 2 columns not watched. 6 of 6 runs overlapped."), said);
+        assertTrue(pair.contains("Not watched, a lost change here would not be seen: part (batch, changed_by)"), said);
+        assertTrue(about("change batch + change batch (two customers)").contains("NOT COVERED: no rule sees anything change") && about("change batch + change batch (two customers)").contains("part (batch)"), said);
+        assertTrue(said.contains("\nChanges every time, so not compared: part (changed_at).\n") && said.contains("\nIgnored by the rules file: none.\n"), said);
+        assertFalse(said.contains(": clean"), said);
+        assertTrue(said.contains("\nFields: 0 important fields not watched. 2 technical fields left out.\n"), said);
+    }
+
+    @Test
+    void aValueRuleFindsTheLostText() throws Exception {
+        assertEquals(ConsistencyCheck.NOT_CLEAN, check(PARTS, QUANTITY + BATCH + "ignore: [part.changed_by]\n"));
+        String pair = about("restock + change batch (two customers)");
+        assertTrue(pair.contains(": INCONSISTENT. 6 of 6 runs overlapped.") && pair.contains("values of \"batch text\" that neither order gives (a lost or an extra change) in 6 of 6 runs"), said);
+        assertTrue(said.contains("\nChanges every time, so not compared: part (changed_at).\n") && said.contains("\nIgnored by the rules file: part (changed_by).\n"), said);
+        assertFalse(said.contains("Not watched") || said.contains("old") || said.contains("new"), "never a value\n" + said);
+    }
+
+    @Test
+    void theFixedAppIsCleanWithTheValueRule() throws Exception {
+        fixed = true;
+        assertEquals(ConsistencyCheck.CLEAN, check(PARTS, QUANTITY + BATCH + "ignore: [part.changed_by]\n"), said);
+        assertTrue(about("restock + change batch (two customers)").contains(": clean. 6 of 6 runs overlapped."), said);
+    }
+
+    @Test
+    void aRuleForOneRowDoesNotWatchTheOthers() throws Exception {
+        check(PARTS, QUANTITY + BATCH.replace("columns", "where: {id: 2}, columns") + "ignore: [part.changed_by]\n");
+        assertTrue(about("restock + change batch (two customers)").contains("1 column not watched") && about("restock + change batch (two customers)").contains("part (batch)"), said);
+        check(PARTS, QUANTITY + BATCH.replace("columns", "where: {id: 1}, columns") + "ignore: [part.changed_by]\n");
+        assertFalse(said.contains("Not watched"), said);
+        assertThrows(Rules.Unusable.class, () -> check(PARTS, QUANTITY + "ignore: [part.nothing]\n"));
+        assertThrows(Rules.Unusable.class, () -> check(PARTS, QUANTITY + "ignore: part\n"));
     }
 
     @Test
@@ -329,9 +579,105 @@ class SameCustomerTest {
     @Test
     void theCheckerKnowsNothingOfPythonOrOfHowTheAppWasStarted() throws Exception {
         Path main = Path.of("src/main/java/com/proofix/agent/consistency");
-        for (String f : List.of("Actions", "Checker", "ConsistencyCheck", "DatabaseReset", "PairRunner", "Person", "PostgresPlace", "PostgresReset", "PrivatePostgres", "Report", "Rules", "SqlitePlace")) {
+        for (String f : List.of("Actions", "Checker", "Columns", "ConsistencyCheck", "ConsistencyTry", "DatabaseReset", "FileReset", "Locked", "PairRunner", "Person", "PlaceWithFiles", "PostgresReads", "Remembered", "Tried", "PostgresPlace", "PostgresReset", "PrivatePostgres", "Report", "Rules", "SqlitePlace")) {
             String code = Files.readString(main.resolve(f + ".java"));
             assertFalse(code.matches("(?is).*(python|flask|django|isolatedcopy|agent\\.polyglot).*"), f);
         }
+    }
+
+    @Test
+    void everyActionIsTriedAloneAndCorrectedThreeTimesAtMost() throws Exception {
+        String shop = SHOP + "  - {name: buy, request: POST /buy, needs: [start, fill]}\n  - {name: pay, request: POST /fails, form: {n: \"%s\"}}\n";
+        for (int left = 3; left > 0; left--) {
+            assertEquals(ConsistencyCheck.NOT_CLEAN, tries(shop.formatted(left), true, new java.util.ArrayList<>()));
+            assertTrue(said.contains("    buy: answered with status 302, changes basket, sale, sale_line, stock; reads not known\n"), said);
+            assertTrue(said.contains("    pay: failed: status 500; " + left + " correction"), said);
+        }
+        tries(shop.formatted(0), true, new java.util.ArrayList<>());
+        assertTrue(said.contains("    pay: COULDN'T RUN: status 500; no corrections are left"), said);
+        tries(shop.formatted(9).replace("/fails", "/page"), true, new java.util.ArrayList<>()); // it would work now, but the tries are used up
+        assertTrue(said.contains("    pay: COULDN'T RUN: it failed 4 times"), said);
+    }
+
+    /** Before the person is asked: what the actions changed and no rule watches, the amounts first. */
+    @Test
+    void theTryNamesWhatNoRuleWatches() throws Exception {
+        String rules = "rules:\n  - {name: batch, kind: value, table: part, columns: [batch]}\n";
+        assertEquals(ConsistencyCheck.CLEAN, tries(PARTS, rules), said);
+        assertTrue(said.contains("\n    looks important: part (quantity)\n    looks technical: part (changed_by)\n    another value every time, so it can't be compared: part (changed_at)\n"
+                + "Fields: 1 important field not watched: quantity. 1 technical field left out.\n"), said);
+        tries(PARTS, rules + "ignore: [part.quantity]\n");
+        assertTrue(said.contains("Fields: 0 important fields not watched. 1 technical field left out. Left out on purpose by the rules file: part.quantity.\n"), said);
+        tries(PARTS, QUANTITY);
+        assertTrue(said.contains("    looks important: none\n"), said);
+    }
+
+    private int tries(String actions, String rules) throws Exception {
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        try {
+            return ConsistencyTry.run(place(), Actions.parse(actions), Rules.parse(rules), Map.of(), q -> true, Remembered.of(dir.resolve("home"), dir), new PrintStream(bytes, true, StandardCharsets.UTF_8));
+        } finally {
+            said = bytes.toString(StandardCharsets.UTF_8);
+        }
+    }
+
+    @Test
+    void whatIsNormalIsAskedOnceAndNeverHiddenSilently() throws Exception {
+        String shop = "shared: [stock]\nactions:\n  - {name: preorder, request: POST /preorder, touches: [stock]}\n";
+        List<String> asked = new java.util.ArrayList<>();
+        tries(shop, false, asked);
+        assertEquals(1, asked.size());
+        assertTrue(said.contains("The rule \"stock\" is broken after \"preorder\" alone, without any overlap: an ordinary bug"), said);
+        check(shop);
+        assertTrue(said.contains("\"stock\" is also broken without any overlap: an ordinary bug"), said);
+        tries(shop, true, asked);
+        assertEquals(2, asked.size(), "a no is not remembered");
+        assertTrue(said.contains("HIDDEN from the problems, because you said this is normal"), said);
+        tries(shop, true, asked);
+        assertEquals(2, asked.size());
+        assertTrue(said.contains("HIDDEN from the problems, because you said this is normal"), said);
+        check(shop);
+        assertTrue(said.contains("\"stock\" is also broken without any overlap: HIDDEN from the problems, because you said this is normal"), said);
+    }
+
+    @Test
+    void aTestThatIsNormalIsNotRunButNamed() throws Exception {
+        check("pairs: [{first: wish, second: wish, customers: 1}]\nnormal: [{first: last, second: last, customers: 2}]\nactions:\n  - {name: last, request: POST /last}\n  - {name: wish, request: POST /wish}\n");
+        assertTrue(said.contains("last + last (two customers): HIDDEN, because you said this is normal"), said);
+        assertTrue(Remembered.of(dir.resolve("home"), dir).normal().stream().anyMatch(x -> x.what().equals("last + last (two customers)")));
+        String shop = "shared: [stock]\nactions:\n  - {name: last, request: POST /last, touches: [stock]}\n";
+        Actions a = Actions.parse(shop);
+        Remembered.of(dir.resolve("home"), dir).normal(Remembered.test(a, a.checks(a.pairs().get(0)).get(0)));
+        check(shop);
+        assertTrue(said.contains("last + last (two customers): HIDDEN, because you said this is normal"), said);
+    }
+
+    @Test
+    void theSameProblemEndsATestEarlyButNoProblemNeedsAllRuns() throws Exception {
+        String shop = "shared: [stock]\nactions:\n  - {name: last, request: POST /last, touches: [stock]}\n";
+        String rules = RULES + "  - {name: left, kind: value, table: stock, columns: [have]}\n";
+        sql("update stock set have = 1 where product_id = 2");
+        check(shop, rules, 25, place());
+        assertTrue(said.contains("stopped after 10 of 25 runs, because the same problem came 3 times or more"), said);
+        assertTrue(said.contains("in 10 of 10 runs") && said.contains("10 of 10 runs overlapped"), said);
+        fixed = true;
+        sql("update stock set have = 1 where product_id = 2");
+        check(shop, rules, 25, place());
+        assertFalse(said.contains("stopped after"), said);
+        assertTrue(said.contains(" of 25 runs overlapped"), said);
+    }
+
+    @Test
+    void filesOfTheAppGoBackToo() throws Exception {
+        String shop = "shared: [stock]\npairs: [{first: count, second: wish, customers: 2}]\nactions:\n  - {name: count, request: POST /count}\n  - {name: wish, request: POST /wish}\n";
+        Path copy = Files.createDirectories(dir.resolve("copy"));
+        check(shop, RULES, 6, place());
+        assertTrue(said.contains("NOT RELIABLE: the same order gave different results"), said);
+        Files.delete(copy.resolve("count.txt"));
+        check(shop, RULES, 6, new PlaceWithFiles(place(), copy, dir.resolve("beside"), () -> List.of(db)));
+        assertFalse(said.contains("NOT RELIABLE:"), said);
+        assertTrue(said.contains("count + wish (two customers): "), said);
+        assertTrue(said.contains("Put back before every try: the database, and files in: the top folder."), said);
+        assertTrue(said.contains("What the app keeps in its own memory can't be put back."), said);
     }
 }

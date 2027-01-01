@@ -12,6 +12,7 @@ import functools
 import os
 import re
 import sys
+import time
 import _thread
 from urllib.parse import unquote
 
@@ -68,6 +69,13 @@ def refuse(kind, what, words):
     raise Refused("DevBuddy's safe copy: " + words)
 
 
+def reads(action, table, *_):
+    """Only looks: which table a statement reads, once in 50 ms. Everything is allowed."""
+    if action == 20 and table and not table.startswith("sqlite_"):  # SQLITE_READ
+        say("read", int(time.monotonic() * 20), table)
+    return 0
+
+
 def without_attach():
     """ATTACH opens a file that no event tells of, so every connection is made with none allowed."""
     try:
@@ -80,12 +88,19 @@ def without_attach():
 
     @functools.wraps(make)
     def connect(*args, **more):
+        if READS:  # a statement that is kept would be read again without a word
+            if len(args) > 6:
+                args = args[:6] + (0,) + args[7:]
+            else:
+                more["cached_statements"] = 0
         _busy.connects = True
         try:
             made = make(*args, **more)
         finally:
             _busy.connects = False
         made.setlimit(sqlite3.SQLITE_LIMIT_ATTACHED, 0)
+        if READS:
+            made.set_authorizer(reads)
         return made
 
     for module in (_sqlite3, sqlite3, sqlite3.dbapi2):
@@ -292,6 +307,7 @@ def hook(event, args):
 
 
 SAYS = os.environ.get("DEVBUDDY_ISOLATION")
+READS = os.environ.get("DEVBUDDY_ISOLATION_READS")
 PRIVATE = os.environ.get("DEVBUDDY_ISOLATION_POSTGRES")  # the port of the copy's own server
 if SAYS:
     COPY = real(os.environ["DEVBUDDY_ISOLATION_COPY"])

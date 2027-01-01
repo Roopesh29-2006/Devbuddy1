@@ -65,6 +65,12 @@ public final class Git {
         return Path.of(r.out().strip());
     }
 
+    /** Git refuses this folder because another user of the computer owns it. Its advice names the setting in every language. */
+    public boolean ownedByAnother() throws GitException {
+        Result r = run(List.of("rev-parse", "--show-toplevel"));
+        return r.code() != 0 && r.out().contains("safe.directory");
+    }
+
     /** The full commit id of {@code ref}, or null when the repository has no such branch or commit. */
     public String commit(String ref) throws GitException {
         if (!safeRef(ref)) return null;
