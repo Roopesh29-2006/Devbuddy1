@@ -127,12 +127,13 @@ public final class PairRunner implements AutoCloseable {
 
     /**
      * What the customers were told, in runs. {@code errors}: a server error or no answer; {@code silent}: of these, only no
-     * answer. {@code strange}: an answer that neither order gives, by {@code kinds}; {@code other}: of these, not a server
-     * error; {@code saved}: of these, the data ended as an order leaves it. {@code differ}: not compared, because the same order
+     * answer. {@code strange}: an answer that neither order gives, by {@code kinds}; {@code look}: of these, a page that isn't a
+     * server error and that neither order shows; {@code other}: of these, two customers whose answers are normal one by one, but not
+     * both. {@code friendly}: the same for one customer, with the right data: not a problem, and not in {@code strange}; {@code saved}: of these, the data ended as an order leaves it. {@code differ}: not compared, because the same order
      * gave different answers without any overlap; then only the status and the address of the answers count.
      */
-    public record Answers(int errors, int silent, int strange, int other, int saved, Map<String, Integer> kinds, boolean differ) {
-        static final Answers NONE = new Answers(0, 0, 0, 0, 0, Map.of(), false);
+    public record Answers(int errors, int silent, int strange, int look, int other, int friendly, int saved, Map<String, Integer> kinds, boolean differ) {
+        static final Answers NONE = new Answers(0, 0, 0, 0, 0, 0, 0, Map.of(), false);
     }
 
     /** Right before the pair: the cookies of both people, or of the one who does both, and the finished requests. */
@@ -409,7 +410,8 @@ public final class PairRunner implements AutoCloseable {
             int errors = 0;
             int silent = 0;
             int strange = 0;
-            int other = 0;
+            int look = 0;
+            int friendly = 0;
             int saved = 0;
             Map<String, Integer> kinds = new TreeMap<>();
 
@@ -420,6 +422,8 @@ public final class PairRunner implements AutoCloseable {
             Map<String, Integer> repaired = new TreeMap<>();
             int apart = 0;
             int outcomesApart = 0;
+            int outcomesFriendly = 0;
+            int outcomesOdd = 0;
             int overlapped = 0;
             int done = 0;
             double most = Math.min(MOST_OFFSET_MS, Math.min(onlyA.said().get(0).ms(), onlyB.said().get(0).ms()) / 2);
@@ -469,23 +473,34 @@ public final class PairRunner implements AutoCloseable {
                 }
                 // one order must give the data and both answers; each may fit another order
                 if (j.bucket() == Bucket.CONSISTENT && !odd && !explained(right, end, s, orders, Said::seen)) {
-                    odd = true;
-                    oddPage = true;
-                    kept = right.both().contains(end);
-                    apart++;
+                    if (m.same()) friendly++; // such as both clicks of a double click, led to the one order
+                    else {
+                        odd = true;
+                        kept = right.both().contains(end);
+                        apart++;
+                    }
                 }
-                if (j.bucket() == Bucket.CONSISTENT && !explained(right, end, s, orders, Said::outcome)) outcomesApart++;
+                if (j.bucket() == Bucket.CONSISTENT && !explained(right, end, s, orders, Said::outcome)) {
+                    boolean usual = true;
+                    for (int x = 0; x < 2; x++) {
+                        String outcome = s[x].outcome();
+                        usual &= orders.get(x).stream().anyMatch(o -> o.outcome().equals(outcome));
+                    }
+                    if (!usual) outcomesOdd++;
+                    else if (m.same()) outcomesFriendly++;
+                    else outcomesApart++;
+                }
                 if (error) errors++;
                 if (error && !talked) silent++;
                 if (odd) strange++;
-                if (oddPage) other++;
+                if (oddPage) look++;
                 if (kept) saved++;
                 buckets.merge(j.bucket(), 1, Integer::sum);
                 for (String r : j.rules()) (j.broken().contains(r) ? broken : impossible).merge(r, 1, Integer::sum);
                 if (!j.together().isEmpty()) together.merge(quoted(j.together()), 1, Integer::sum);
                 if (overlapped < EARLY || notReliable != null) continue;
                 if (Math.max(most(broken, impossible, together), Math.max(buckets.getOrDefault(Bucket.HALF_DONE, 0), Math.max(errors, outcomesApart))) >= SAME) break;
-                if (!differ && Math.max(most(kinds), apart) >= SAME) {
+                if (!differ && apart >= SAME) { // an unknown page is no proof of a bug, so it ends nothing
                     // only the answers: they count when an order still answers the same each time
                     if (ab.seen().equals(alone(from, m, true, true, true).seen()) && ba.seen().equals(alone(from, m, true, true, false).seen())) break;
                     differ = true;
@@ -499,7 +514,8 @@ public final class PairRunner implements AutoCloseable {
             }
             if (apart > 0) kinds.put(APART, apart);
             return new Result(k.name(), k.why(), runs, done, overlapped, buckets, broken, impossible, together, repaired, anyway,
-                    differ ? new Answers(errors, silent, outcomesApart, outcomesApart, 0, outcomesApart == 0 ? Map.of() : Map.of(APART, outcomesApart), true) : new Answers(errors, silent, strange, other, saved, kinds, false), columns.notWatched(), notReliable, null);
+                    differ ? new Answers(errors, silent, outcomesApart + outcomesOdd, outcomesOdd, outcomesApart, outcomesFriendly, 0, few(outcomesApart, outcomesOdd), true)
+                            : new Answers(errors, silent, strange, look, apart, friendly, saved, kinds, false), columns.notWatched(), notReliable, null);
         }
     }
 
@@ -517,6 +533,13 @@ public final class PairRunner implements AutoCloseable {
 
     private static Result notCovered(Check k, String why, Set<String> notWatched) {
         return new Result(k.name(), k.why(), 0, 0, 0, Map.of(), Map.of(), Map.of(), Map.of(), Map.of(), List.of(), Answers.NONE, notWatched, null, why);
+    }
+
+    private static Map<String, Integer> few(int apart, int odd) {
+        Map<String, Integer> out = new TreeMap<>();
+        if (apart > 0) out.put(APART, apart);
+        if (odd > 0) out.put("another status or address", odd);
+        return out;
     }
 
     @SafeVarargs

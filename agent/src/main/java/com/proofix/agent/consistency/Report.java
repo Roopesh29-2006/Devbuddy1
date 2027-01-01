@@ -38,6 +38,7 @@ final class Report {
                     if (a.saved() > 0) s.append("; in ").append(a.saved()).append(" of them the data was saved correctly all the same");
                     s.append('\n');
                 }
+                if (a.friendly() > 0) s.append("    not a problem: in ").append(a.friendly()).append(of).append(" the two answers fit no single order, but it is the same customer, the data is right, and each answer is normal by itself\n");
                 if (a.differ()) s.append("    answers not compared: the same order gave different answers without any overlap\n");
                 for (String rule : r.brokenAnyway()) s.append("    \"").append(rule).append("\" is also broken without any overlap: ").append(normal.contains(hidden(r.pair(), rule)) ? "HIDDEN from the problems, because you said this is normal" : "an ordinary bug").append('\n');
             }
@@ -69,6 +70,7 @@ final class Report {
         else if (r.count(Bucket.INCONSISTENT) > 0) out.add("INCONSISTENT");
         if (r.count(Bucket.HALF_DONE) > 0) out.add("HALF DONE");
         if (a.errors() > 0) out.add((a.silent() == a.errors() ? "NO ANSWER in " : "SERVER ERROR in ") + a.errors() + " of " + r.overlapped() + " runs");
+        if (a.look() > 0) out.add("LOOK AT THIS: a page that neither order gives in " + a.look() + " of " + r.overlapped() + " runs");
         if (a.other() > 0) out.add("ANSWER THAT NEITHER ORDER GIVES in " + a.other() + " of " + r.overlapped() + " runs");
         if (out.isEmpty()) out.add(r.clean() ? "clean"
                 : r.nothingWrong() ? "NOTHING WRONG IN WHAT WAS WATCHED, " + r.notWatched().size() + (r.notWatched().size() == 1 ? " column" : " columns") + " not watched" : "NOT PROVEN SAFE");
@@ -78,12 +80,13 @@ final class Report {
     }
 
     private static int order(Result r) {
-        if (r.notCovered() != null) return 8;
+        if (r.notCovered() != null) return 9;
         if (r.count(Bucket.INCONSISTENT) > 0 && r.notReliable() == null) return 0;
         if (r.count(Bucket.HALF_DONE) > 0) return 1;
         if (r.answers().errors() > 0) return 2;
         if (r.answers().other() > 0) return 3;
-        if (r.notReliable() != null) return 5;
-        return r.clean() ? 7 : r.nothingWrong() ? 6 : 4;
+        if (r.answers().look() > 0) return 4;
+        if (r.notReliable() != null) return 6;
+        return r.clean() ? 8 : r.nothingWrong() ? 7 : 5;
     }
 }

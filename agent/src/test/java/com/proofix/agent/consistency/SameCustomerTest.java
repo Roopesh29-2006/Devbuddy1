@@ -383,7 +383,7 @@ class SameCustomerTest {
                   - {name: page, request: POST /page, touches: [wishlist]}
                 """));
         String page = about("page + page (same customer)");
-        assertTrue(page.contains(": ANSWER THAT NEITHER ORDER GIVES in 6 of 6 runs.") && page.contains("6: consistent"), said);
+        assertTrue(page.contains(": LOOK AT THIS: a page that neither order gives in 6 of 6 runs.") && page.contains("6: consistent"), said);
         assertTrue(page.contains("an answer that neither order gives in 6 of 6 runs (status 200, another page: ") && page.contains("; in 6 of them the data was saved correctly all the same"), said);
     }
 
@@ -488,6 +488,24 @@ class SameCustomerTest {
         fixed = true;
         sql("update stock set have = 1 where product_id = 2"); // the first check took it
         assertEquals(ConsistencyCheck.CLEAN, check(LAST, STOCK), said);
+    }
+
+    /** One customer who clicked twice and sees the thank-you page twice has one order, and nothing to complain about. */
+    @Test
+    void theSameForOneCustomerIsNoProblemButIsNamed() throws Exception {
+        sql("update stock set have = 1 where product_id = 2");
+        assertEquals(ConsistencyCheck.CLEAN, check(LAST.replace("shared", "personal"), STOCK), said);
+        String pair = about("take the last one + take the last one (same customer)");
+        assertTrue(pair.contains(": clean. 6 of 6 runs overlapped."), said);
+        assertTrue(pair.contains("not a problem: in 6 of 6 runs the two answers fit no single order, but it is the same customer, the data is right, and each answer is normal by itself"), said);
+    }
+
+    /** An unknown page may hide something, but it is no proven bug: all runs are done. */
+    @Test
+    void anUnknownPageEndsNoTestEarly() throws Exception {
+        check(SHOP + "  - {name: page, request: POST /page, touches: [wishlist]}\n", RULES, 12, place());
+        String page = about("page + page (same customer)");
+        assertTrue(page.contains("LOOK AT THIS") && !page.contains("stopped after") && page.contains(" of 12 runs overlapped"), said);
     }
 
     private static final String PARTS = """
