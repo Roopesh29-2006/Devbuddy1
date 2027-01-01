@@ -1,6 +1,6 @@
 import { expect, mock, test } from 'claude-code/testing'
 
-import { FIVE_HOURS, duration, limit, pace, readPlan, resets, share } from '../hooks/numbers'
+import { FIVE_HOURS, duration, isMemoryNews, limit, memory, pace, readPlan, resets, share } from '../hooks/numbers'
 import { howMuchWasSent, readPacket, readSavings, short } from '../hooks/packet'
 import { ring } from '../hooks/view'
 import type { Totals } from '../types'
@@ -66,7 +66,7 @@ test('only this project and this chat count as savings', () => {
 const HOUR = 3_600_000
 const T: Totals = {
   packets: 0, used: 0, whole: 0, outputBefore: 0, outputAfter: 0, usd: null,
-  tokens: null, window: 200_000, modelWindow: 200_000, shortensAt: null, fiveHour: null, week: null, at: 0,
+  tokens: null, window: 200_000, modelWindow: 200_000, shortensAt: null, fiveHour: null, week: null, keptUntil: null, sentAgain: 0, at: 0,
 }
 
 test('the bar is the window: used, saved by CTX, and the rest', () => {
@@ -79,6 +79,16 @@ test('the bar is the window: used, saved by CTX, and the rest', () => {
   expect(share({ ...T, tokens: 1_000, window: 1_000_000, used: 10, whole: 20 })).toMatchObject({ usedWidth: 1, savedWidth: 1 })
   // A packet that is larger than its files is no saving.
   expect(share({ ...T, tokens: 1, used: 90, whole: 20 }).saved).toBe(0)
+})
+
+test('the memory of a large chat is news only when it is about to end, or over', () => {
+  const t = { ...T, keptUntil: HOUR, sentAgain: 240_000 }
+  expect(memory(t, 0)).toEqual({ isOver: false, left: '1h', again: '240k' })
+  expect([0, 44, 45, 59, 60, 600].map(m => isMemoryNews(t, m * 60_000))).toEqual([false, false, true, true, true, true])
+  expect(memory(t, HOUR)?.isOver).toBe(true)
+  // A small chat, or an older Claude Code that does not tell.
+  expect(isMemoryNews({ ...t, sentAgain: 30_000 }, HOUR)).toBe(false)
+  expect(isMemoryNews({ ...t, keptUntil: null }, HOUR)).toBe(false)
 })
 
 test('numbers and times are short', () => {
@@ -226,6 +236,30 @@ test('the card follows the chat, and its details unfold in it', async ($, on) =>
     expect(await texts(band)).not.toContain('Claude opened')
     await band.unmount()
   }
+
+  // Claude's memory of a large chat: silent at first, then the last minutes, then what the next message sends again.
+  const late = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  const kept = { isWarm: true, ttl: '1h', expiresAt: 4 * HOUR + 20_000, recacheTokens: 240_000 }
+  Object.assign(usage, { promptCache: kept })
+  await $.session.measure({ context: usage.context, rateLimits: [], changed: ['promptCache'] })
+  expect(await texts(late)).not.toContain('in memory')
+  await clock.advance(50 * 60_000)
+  expect(await texts(late)).toContain('"10m"')
+  // Below 250k tokens, /compact costs more than it brings.
+  expect(await texts(late)).not.toContain('/compact first')
+  Object.assign(kept, { recacheTokens: 300_000 })
+  await $.session.measure({ context: usage.context, rateLimits: [], changed: ['promptCache'] })
+  expect(await texts(late)).toContain('/compact first')
+  Object.assign(kept, { recacheTokens: 240_000 })
+  Object.assign(kept, { isWarm: false })
+  Reflect.deleteProperty(kept, 'expiresAt')
+  await clock.advance(30 * 60_000)
+  expect(await texts(late)).toContain('"240k"')
+  expect(await texts(late)).toContain('sent again next')
+  Reflect.deleteProperty(usage, 'promptCache')
+  await $.session.measure({ context: usage.context, rateLimits: [], changed: ['promptCache'] })
+  expect(await texts(late)).not.toContain('sent again next')
+  await late.unmount()
 })
 
 test('a survey keeps the place above the prompt', async ($, on) => {

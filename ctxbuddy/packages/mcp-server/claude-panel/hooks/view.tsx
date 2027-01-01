@@ -1,7 +1,7 @@
 import type { ElementTable, RenderElement, RenderSurface } from 'claude-code'
 
 import type { Limit, Opened, Packet, Totals } from '../types'
-import { FIVE_HOURS, WEEK, pace, resets, share, tokens } from './numbers'
+import { FIVE_HOURS, WEEK, WORTH_COMPACT, isMemoryNews, memory, pace, resets, share, tokens } from './numbers'
 import { percentSaved, short } from './packet'
 
 export type Look = {
@@ -182,6 +182,32 @@ export function leftTile(look: Look, t: Totals): RenderElement {
   )
 }
 
+/** Shown shortly before Claude forgets a large chat, and after that, until the next message. */
+export function memoryTile(look: Look, t: Totals): RenderElement | false {
+  const m = memory(t, look.now)
+  if (m === null || !isMemoryNews(t, look.now)) return false
+  const { Box, Text } = look.ui
+  const details = m.isOver
+    ? card(look, 'This chat was idle too long', [['Next message sends again', m.again]], ['Something new? A new chat is cheaper.', 'The same topic? Go on: it costs this only once.'])
+    : card(look, 'Claude still has this chat in memory', [['For', m.left], ['Sent again after that', m.again]], [
+        'A message before then costs much less.',
+        ...(t.sentAgain >= WORTH_COMPACT ? ['Going away for longer? /compact first, and the next message sends much less.'] : []),
+      ])
+  return tile(
+    look,
+    'memory',
+    <Box alignItems="center" gap={look.surface === 'terminal' ? 1 : 0.6}>
+      <Text size="footnote" weight="semibold" tabular color="warning">
+        {m.isOver ? m.again : m.left}
+      </Text>
+      <Text size="caption" dimColor hover={{ scope: 'memory', dimColor: false }}>
+        {m.isOver ? 'sent again next' : 'left in memory'}
+      </Text>
+    </Box>,
+    details,
+  )
+}
+
 /** A ring that moves from the last value to the new one. */
 export function ring(l: Limit, size: number): string {
   const color = limitColor(l.used)
@@ -291,12 +317,14 @@ export function details(look: Look, t: Totals, list: readonly Packet[], files: r
   }
   const saving = (label: string, before: number, after: number) =>
     line(label, `${short(after)} instead of ${short(before)}, ${percentSaved(before, after)}% less`)
+  const m = memory(t, look.now)
   const more = (all: number) => all > MOST && line(`and ${all - MOST} more`, '')
 
   return (
     <Box flexDirection="column" width="100%" paddingX={look.surface === 'terminal' ? 0 : 0.75}>
       {limitLine('fiveHour')}
       {limitLine('week')}
+      {m && line(m.isOver ? 'Idle too long: Claude no longer has this chat in memory' : `Claude keeps this chat in memory for ${m.left}`, m.isOver ? `the next message sends ${m.again} again` : `after that a message sends ${m.again} again`, m.isOver)}
       {t.usd !== null && line('Cost of this chat at API prices', `about $${t.usd.toFixed(2)}, not a bill`)}
       {t.packets > 0 && saving('Code from CTX, whole chat', t.whole, t.used)}
       {t.outputBefore > 0 && saving('Command output, whole chat', t.outputBefore, t.outputAfter)}

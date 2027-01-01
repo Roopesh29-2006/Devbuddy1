@@ -1,12 +1,12 @@
-import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseEvidencePacket, type EvidencePacket } from "@ctx-compile/contract";
 import type { ContextCompiler, LoopedCall } from "@ctx-compile/compiler";
 import type { AppConfig } from "./appConfig.js";
-import { appEnv, stopTree } from "./appRun.js";
+import { appEnv } from "./appRun.js";
 import { ensurePerfDir } from "./devbuddy.js";
+import { answers, startSession } from "./safebuddy/appSession.js";
 import { readJsonLines } from "./store.js";
 
 export interface TraceStep {
@@ -40,16 +40,6 @@ export function traceable(cfg: AppConfig): "node" | "python" | null {
   return fs.existsSync(path.join(cfg.appDir, "package.json")) ? "node" : null;
 }
 
-async function answers(url: string, init: RequestInit = {}, timeoutMs = 2000): Promise<Response | null> {
-  try {
-    const res = await fetch(url, { ...init, signal: AbortSignal.timeout(timeoutMs) });
-    await res.arrayBuffer();
-    return res;
-  } catch {
-    return null;
-  }
-}
-
 /** Starts the app once more with the trace hook and sends a few requests to each GET page. */
 export async function tracePages(
   cfg: AppConfig,
@@ -60,9 +50,6 @@ export async function tracePages(
   const traces = new Map<string, PageTrace>();
   const paths = pages.filter((p) => p.startsWith("GET ")).map((p) => p.slice(4));
   if (paths.length === 0 || !cfg.command) return traces;
-  const health = cfg.baseUrl + cfg.healthPath;
-  if (await answers(health)) throw new Error(`port ${cfg.port} is in use, so the traced run was skipped`);
-
   const dir = ensurePerfDir(repoPath, "traces");
   const out = path.join(dir, `${runId}.jsonl`);
   const env = appEnv(cfg);
@@ -70,25 +57,14 @@ export async function tracePages(
     traceable(cfg) === "python"
       ? { PYTHONPATH: [PYTHON_HOOK_DIR, env.PYTHONPATH].filter(Boolean).join(path.delimiter), PYTHONDONTWRITEBYTECODE: "1" }
       : { NODE_OPTIONS: `${env.NODE_OPTIONS ?? ""} --import=${pathToFileURL(NODE_HOOK).href}`.trim() };
-  const child = spawn(cfg.command, {
+  const stop = await startSession({
+    command: cfg.command,
     cwd: cfg.appDir,
-    env: {
-      ...env,
-      ...hook,
-      CTX_TRACE_FILE: out,
-      CTX_TRACE_ROOT: cfg.appDir,
-    },
-    shell: true,
-    stdio: "ignore",
-    windowsHide: true,
-    detached: process.platform !== "win32",
+    env: { ...env, ...hook, CTX_TRACE_FILE: out, CTX_TRACE_ROOT: cfg.appDir },
+    health: cfg.baseUrl + cfg.healthPath,
+    readyTimeoutSeconds: cfg.readyTimeoutSeconds,
   });
   try {
-    const until = Date.now() + cfg.readyTimeoutSeconds * 1000;
-    while (!(await answers(health))) {
-      if (child.exitCode !== null || Date.now() > until) throw new Error("the app did not start for the traced run");
-      await new Promise((r) => setTimeout(r, 200));
-    }
     for (const [i, page] of paths.entries()) {
       await answers(cfg.baseUrl + page, {}, 30_000); // warm up
       for (let n = 0; n < REQUESTS; n++) {
@@ -96,7 +72,7 @@ export async function tracePages(
       }
     }
   } finally {
-    await stopTree(child);
+    await stop();
   }
   const lines = await readJsonLines<PageTrace & { id: string; note?: string }>(out);
   const reason = lines.find((l) => l.note)?.note;

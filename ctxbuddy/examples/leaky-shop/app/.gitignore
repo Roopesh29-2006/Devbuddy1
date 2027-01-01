@@ -1,0 +1,4 @@
+node_modules/
+*.db
+.perf/
+.ctx-compile/

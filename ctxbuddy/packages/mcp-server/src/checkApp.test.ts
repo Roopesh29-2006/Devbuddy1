@@ -236,6 +236,35 @@ test("Claude's file tools can't write the mode, the files of a check or what is 
   assert.match(automatic()!, /hook did not run/, "none of these calls is a note of the mode");
 });
 
+test("the hook never shortens a check_app result, not even one it has seen before, and shortens others", async () => {
+  const line = (i: number) => `    test ${i}: NOT TESTED, a field that no rule watches, and words to make it long enough`;
+  const long = Array.from({ length: 200 }, (_, i) => line(i)).join("\n");
+  const json = JSON.stringify(Array.from({ length: 60 }, (_, i) => ({ id: i, name: `row ${i}`, empty: null })), null, 2);
+  const after = (tool_name: string, text: string) =>
+    handleHook({ hook_event_name: "PostToolUse", cwd: app, session_id: "check-app", tool_name, tool_input: { jobId: "x" }, tool_response: [{ type: "text", text }] });
+  for (const tool of ["check_app_begin", "check_app_try", "check_app_run", "check_app_status"]) {
+    for (const name of [`mcp__ctx-compile__${tool}`, `mcp__plugin_devbuddy__${tool}`]) {
+      for (const text of [long, long, json]) assert.equal(await after(name, text), null, name);
+    }
+  }
+  assert.ok(await after("mcp__db__list", json), "another connector is still shortened");
+  await after("mcp__db__rows", long);
+  assert.ok(await after("mcp__db__again", long), "what the chat already shows is still left out");
+  assert.equal(await after("mcp__ctx-compile__check_app_status", long), null, "also when another tool showed the same lines");
+});
+
+test("the blocks come before everything else the hook does", async () => {
+  const deny = async (tool_input: Record<string, unknown>, tool_name = "Bash") =>
+    (await handleHook({ hook_event_name: "PreToolUse", tool_name, cwd: app, session_id: "s", permission_mode: "default", tool_input }))?.hookSpecificOutput.permissionDecision;
+  const start = "java -jar devbuddy-agent.jar consistency check --repo .";
+  for (const shell of ["Bash", "PowerShell"]) {
+    assert.equal(await deny({ command: start }, shell), "deny");
+    assert.equal(await deny({ command: start, run_in_background: true }, shell), "deny", "in the background too");
+    assert.equal(await deny({ command: `npm test && ${start}` }, shell), "deny", "also behind a command that is shortened");
+  }
+  assert.equal(await deny({ command: "npm test" }), undefined);
+});
+
 test("setup --check-app adds only what is needed, keeps the rest, and leaves git clean", async () => {
   fs.mkdirSync(path.join(app, ".claude"), { recursive: true });
   fs.writeFileSync(path.join(app, ".claude", "settings.local.json"), '{"permissions":{"allow":["Read"],"deny":["Read(x)"]}}');
@@ -251,5 +280,7 @@ test("setup --check-app adds only what is needed, keeps the rest, and leaves git
   assert.ok(!fs.existsSync(path.join(app, "CLAUDE.md")));
   await runSetup(app, { statusLine: false, panel: false, home });
   assert.equal(read().hooks.PreToolUse.length, 1);
+  for (const t of ["Bash", "PowerShell", "Read", "Grep", "Glob", "mcp__db__list"]) assert.match(t, new RegExp(`^(?:${read().hooks.PostToolUse[0].matcher})$`));
+  assert.equal(read().hooks.SessionStart[0].matcher, "compact|clear");
   assert.match(read().hooks.PreToolUse[0].matcher, /check_app/, "the ordinary setup doesn't switch it off");
 });

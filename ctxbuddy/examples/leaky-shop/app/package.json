@@ -1,0 +1,12 @@
+{
+  "name": "leaky-shop",
+  "private": true,
+  "description": "Practice shop with security holes planted on purpose. Never put it on the internet.",
+  "scripts": {
+    "start": "node server.js",
+    "seed": "node seed.js",
+    "test": "node --test"
+  },
+  "dependencies": { "express": "^5.1.0", "lodash": "^4.18.1" },
+  "engines": { "node": ">=22.13" }
+}

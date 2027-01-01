@@ -161,6 +161,7 @@ async function handleSetupCommand(argv: string[]): Promise<void> {
     for (const n of c.notes ?? []) console.log(`    check: ${n}`);
   }
   console.log("Open a new Claude Code chat in this folder and approve the ctx-compile server when asked.");
+  console.log(`After your first chats: ctx-compile slim "${path.resolve(repo)}" shows which connectors and plugins it never uses.`);
 }
 
 /** `ctx-compile start-app` / `test-app`: run by DevBuddy in each copy of the project. */
@@ -223,6 +224,116 @@ async function handleReportCommand(argv: string[]): Promise<void> {
   console.log(json ? JSON.stringify(await readReport(repo, days, { by })) : await formatReport(repo, days, undefined, by));
 }
 
+/** `ctx-compile audit`: what real chats spent their tokens on, and what CTXbuddy would have saved. */
+async function handleAuditCommand(argv: string[]): Promise<void> {
+  let repo = process.cwd();
+  let days = 30;
+  let json = false;
+  for (let i = 0; i < argv.length; i++) {
+    if (argv[i] === "--days" && Number(argv[i + 1]) > 0) days = Number(argv[++i]);
+    else if (argv[i] === "--json") json = true;
+    else if (!argv[i].startsWith("-")) repo = argv[i];
+    else throw new Error(`audit: unexpected argument ${argv[i]}`);
+  }
+  const { audit, formatAudit, totals } = await import("./audit.js");
+  const data = await audit(repo, days);
+  console.log(json ? JSON.stringify({ ...data, total: totals(data.chats) }) : formatAudit(data));
+}
+
+/** `ctx-compile prove`: the same task with and without CTXbuddy, by the user's own Claude. */
+async function handleProveCommand(argv: string[]): Promise<void> {
+  const value: Record<string, string> = {};
+  const flags = new Set<string>();
+  let repo = process.cwd();
+  for (let i = 0; i < argv.length; i++) {
+    const name = /^--(task|check|commit|ref|runs|model|max-usd|claude)$/.exec(argv[i])?.[1];
+    if (name && argv[i + 1]) value[name] = argv[++i];
+    else if (/^--(?:yes|slim|json)$/.test(argv[i])) flags.add(argv[i]);
+    else if (!argv[i].startsWith("-")) repo = path.resolve(argv[i]);
+    else throw new Error(`prove: unexpected argument ${argv[i]}`);
+  }
+  const { formatProof, fromCommit, prove } = await import("./prove.js");
+  const runs = Math.min(20, Math.max(1, Math.floor(Number(value.runs ?? 3)) || 3));
+  const from = value.commit ? await fromCommit(repo, value.commit) : null;
+  const task = value.task ?? from?.task;
+  if (!task || !value.check) {
+    throw new Error('prove: give a task and a check, for example --task "Add a --json flag to report" --check "npm test", or --commit <a commit with tests> --check "npm test"');
+  }
+  let off: import("./startup.js").StartupPart[] = [];
+  if (flags.has("--slim")) {
+    const { audit } = await import("./audit.js");
+    off = (await audit(repo, 30)).parts.filter((p) => p.advice === "off");
+  }
+  const plan = [
+    `Task: ${task.split("\n")[0]}`,
+    `Check: ${value.check}${from ? ` (with ${from.hidden?.files.length} test file(s) from ${value.commit}, which Claude does not see)` : ""}`,
+    `${runs} run(s) without and ${runs} with CTXbuddy${off.length ? `, and there ${off.length} unused connector(s) and plugin(s) switched off` : ""}, each in a fresh copy in the temp folder. Your project is not changed.`,
+    "In these copies Claude may run commands without asking. The runs use your own Claude plan or credit.",
+  ].join("\n");
+  console.error(plan);
+  if (!flags.has("--yes")) {
+    console.error("\nNothing was started. Add --yes to start.");
+    return;
+  }
+  const proof = await prove(repo, {
+    task,
+    check: value.check,
+    hidden: from?.hidden,
+    ref: value.ref ?? from?.ref ?? "HEAD",
+    runs,
+    claude: value.claude ?? "claude",
+    model: value.model,
+    maxUsd: Number(value["max-usd"]) || undefined,
+    off,
+    onStep: (text) => console.error(text),
+  });
+  console.log(flags.has("--json") ? JSON.stringify(proof, null, 2) : `\n${formatProof(proof)}`);
+  if (proof.verdict === "WORSE RESULT" || proof.verdict === "COSTS MORE") process.exitCode = 1;
+}
+
+/** `ctx-compile slim`: switch off, in one project, the connectors and plugins it never uses. */
+async function handleSlimCommand(argv: string[]): Promise<void> {
+  let repo = process.cwd();
+  let days = 30;
+  let keep: string[] = [];
+  const flags = new Set<string>();
+  for (let i = 0; i < argv.length; i++) {
+    if (argv[i] === "--days" && Number(argv[i + 1]) > 0) days = Number(argv[++i]);
+    else if (argv[i] === "--keep" && argv[i + 1]) keep = argv[++i].split(",").map((k) => k.trim().toLowerCase());
+    else if (/^--(?:apply|undo|more)$/.test(argv[i])) flags.add(argv[i]);
+    else if (!argv[i].startsWith("-")) repo = argv[i];
+    else throw new Error(`slim: unexpected argument ${argv[i]}`);
+  }
+  const root = path.resolve(repo);
+  const { switchBackOn, switchedOff, switchOff } = await import("./startup.js");
+  if (flags.has("--undo")) {
+    console.log((await switchBackOn(root)) ? `Everything is on again in ${root}. Open a new chat.` : "Nothing was switched off here.");
+    return;
+  }
+  const { audit, formatParts } = await import("./audit.js");
+  const data = await audit(root, days);
+  const earlier = await switchedOff(root);
+  if (earlier) {
+    const now = data.newestStarted > earlier.at ? data.newestFirst : 0;
+    const n = (v: number) => v.toLocaleString("en-US");
+    console.log(
+      now
+        ? `Measured: the first request of a chat was ${n(earlier.first)} tokens before and is ${n(now)} now, ${((100 * (earlier.first - now)) / earlier.first).toFixed(1)}% less (exact, from Claude Code's log).\n`
+        : "Already switched off here. Open a new chat, send one message, and run this again to see the measured difference.\n"
+    );
+  }
+  console.log(formatParts(data));
+  const chosen = data.parts.filter((p) => (p.advice === "off" || (flags.has("--more") && p.advice === "off-too")) && !keep.includes(p.name.toLowerCase()));
+  if (chosen.length === 0) return;
+  if (!flags.has("--apply")) {
+    console.log(`\nNothing was changed. To switch ${chosen.length} off in this project only: ctx-compile slim "${root}"${flags.has("--more") ? " --more" : ""} --apply   (--keep "Gmail,Vercel" leaves some on)`);
+    return;
+  }
+  const os = await import("node:os");
+  await switchOff(root, chosen, os.homedir(), data.newestFirst);
+  console.log(`\nSwitched off in this project only: ${chosen.map((p) => p.name).join(", ")}.\nOpen a new chat to see it. Take it back with: ctx-compile slim "${root}" --undo`);
+}
+
 /** `ctx-compile approve`: the person's go-ahead for diagnose / prove_fix load runs (written to .perf/approval.json). */
 async function handleApproveCommand(argv: string[]): Promise<void> {
   let repo = process.cwd();
@@ -250,6 +361,12 @@ async function main(): Promise<void> {
 
   if (argv[0] === "approve") {
     await handleApproveCommand(argv.slice(1));
+    return;
+  }
+
+  if (argv[0] === "safebuddy") {
+    const { safebuddyCommand } = await import("./safebuddy/command.js");
+    process.exitCode = await safebuddyCommand(argv.slice(1));
     return;
   }
 
@@ -284,6 +401,21 @@ async function main(): Promise<void> {
     return;
   }
 
+  if (argv[0] === "audit") {
+    await handleAuditCommand(argv.slice(1));
+    return;
+  }
+
+  if (argv[0] === "prove") {
+    await handleProveCommand(argv.slice(1));
+    return;
+  }
+
+  if (argv[0] === "slim") {
+    await handleSlimCommand(argv.slice(1));
+    return;
+  }
+
   if (argv[0] === "statusline") {
     const { runStatusLine } = await import("./statusline.js");
     await runStatusLine(argv.slice(1));
@@ -314,11 +446,18 @@ async function main(): Promise<void> {
         "  ctx-compile doctor [project folder]",
         "  ctx-compile dashboard [project folder] [--no-open]",
         "  ctx-compile report [--repo <path>] [--days 7] [--by day|week|month|window] [--json]",
+        "  ctx-compile audit [project folder] [--days 30] [--json]",
+        '  ctx-compile prove [project folder] (--task "<task>" | --commit <commit with tests>) --check "<command>" [--runs 3] [--slim] [--yes]',
+        "  ctx-compile slim [project folder] [--more] [--keep <names>] [--apply | --undo]",
         "  ctx-compile run -- <test, build or lint command>",
         "  ctx-compile statusline [--show model,context,...]   (called by Claude Code)",
         "  ctx-compile filters [trust|untrust] [project folder]",
         "  <command> 2>&1 | ctx-compile filters try -- <command>",
         "  ctx-compile init [--target antigravity|claude|cursor|all] [--dry-run] [--config-path <path>]",
+        "  ctx-compile safebuddy [map|approve|code] [project folder] [--ref <branch>] [--hours 8]",
+        "  ctx-compile safebuddy site <website address>",
+        "  ctx-compile safebuddy sarif [project folder] [--out <file>]",
+        '  ctx-compile safebuddy accept <hole id> --because "<reason>" [project folder]',
         '  ctx-compile approve [--repo <path>] --endpoint "<METHOD> <path>|*" [--endpoint ...] [--hours 8]',
       ].join("\n")
     );

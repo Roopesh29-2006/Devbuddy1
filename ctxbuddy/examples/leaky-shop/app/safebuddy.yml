@@ -1,0 +1,35 @@
+# What SafeBuddy needs to attack a copy of this shop. Test users and test data only.
+app: devbuddy.yml
+database:
+  file: shop.db
+setup: npm run --silent seed
+env:
+  DATA_KEY: made-up-for-the-test-copy
+  WEBHOOK_SECRET: made-up-for-the-test-copy-too
+users:
+  a: { name: asha, password: asha-test-pass }
+  b: { name: bilal, password: bilal-test-pass }
+  admin: { name: root, password: root-test-pass }
+login:
+  request: POST /api/login
+  body: { name: "{name}", password: "{password}" }
+make:
+  - request: POST /api/orders
+    body: { note: "{marker}" }
+# The payment provider's messages. SafeBuddy signs invented ones with the secret above.
+webhooks:
+  - request: POST /api/webhooks/payment
+    secret: WEBHOOK_SECRET
+    sign: { header: X-Shop-Signature, before: "sha256=" }
+    body: { id: "evt_{marker}", orderId: "{item}", amountCents: 900 }
+    shows: GET /api/orders
+  - request: POST /api/webhooks/refund
+    secret: WEBHOOK_SECRET
+    sign: { header: X-Shop-Signature, before: "sha256=" }
+    body: { id: "evt_{marker}", orderId: "{item}", amountCents: 100 }
+    shows: GET /api/orders
+bodies:
+  POST /api/checkout: { productId: 1, quantity: 2 }
+  POST /api/checkout/express: { productId: 2, quantity: 1 }
+  POST /api/account/donations: { amountCents: 700 }
+  POST /api/admin/products: { name: "{marker}", priceCents: 500 }

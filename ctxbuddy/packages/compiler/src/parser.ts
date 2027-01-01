@@ -5,6 +5,7 @@ import { bodyNode, findDeclarations, findImports, GRAMMAR_FILES, HASH_COMMENTS, 
 import { countTokens } from "./tokenizer.js";
 import { planFileRename, type FileRename } from "./rename.js";
 import { normalizeRoutePath } from "./routePath.js";
+import { readGuards, type FileGuards } from "./guards.js";
 import { loopedCalls, type LoopedCall } from "./pages.js";
 import type {
   RouterMount,
@@ -84,13 +85,26 @@ export class AstParser {
 
   /** Calls that wait for something inside a loop; see `loopedCalls`. */
   async loopedCalls(source: string, language: SupportedLanguage): Promise<LoopedCall[]> {
+    return this.readTree(source, language, loopedCalls);
+  }
+
+  /** Who a file lets reach its pages; see `readGuards`. */
+  async guards(source: string, language: SupportedLanguage): Promise<FileGuards> {
+    return this.readTree(source, language, readGuards);
+  }
+
+  private async readTree<T>(
+    source: string,
+    language: SupportedLanguage,
+    read: (root: SyntaxNode, language: SupportedLanguage) => T
+  ): Promise<T> {
     const lang = await this.getLanguage(language);
     if (!this.parser) throw new Error("AstParser failed to initialize");
     this.parser.setLanguage(lang);
     const tree = this.parser.parse(source);
-    const calls = loopedCalls(tree.rootNode, language);
+    const result = read(tree.rootNode, language);
     tree.delete();
-    return calls;
+    return result;
   }
 
   async parseFile(
@@ -435,6 +449,29 @@ function extractRouterPrefixes(
   return prefixes;
 }
 
+/** The rest of a call's arguments, from `from` to its closing bracket, split at the top-level commas. */
+function splitArguments(source: string, from: number): string[] {
+  const args: string[] = [];
+  let depth = 0;
+  let start = from;
+  let quote = "";
+  for (let i = from; i < Math.min(source.length, from + 2000); i++) {
+    const c = source[i];
+    if (quote) {
+      if (c === "\\") i++;
+      else if (c === quote) quote = "";
+    } else if (c === '"' || c === "'" || c === "`") quote = c;
+    else if ("([{".includes(c)) depth++;
+    else if (depth > 0 && ")]}".includes(c)) depth--;
+    else if (depth === 0 && (c === "," || c === ")")) {
+      args.push(source.slice(start, i).trim());
+      if (c === ")") return args;
+      start = i + 1;
+    }
+  }
+  return args;
+}
+
 function extractRouterMounts(
   source: string,
   language: SupportedLanguage
@@ -442,12 +479,12 @@ function extractRouterMounts(
   const mounts: RouterMount[] = [];
   const seen = new Set<string>();
 
-  const pushMount = (targetName: string, rawPrefix: string) => {
+  const pushMount = (targetName: string, rawPrefix: string, spec?: string) => {
     const prefix = normalizeRoutePath(rawPrefix);
     const key = `${targetName}::${prefix}`;
     if (seen.has(key)) return;
     seen.add(key);
-    mounts.push({ targetName, prefix });
+    mounts.push({ targetName, prefix, ...(spec ? { spec } : {}) });
   };
 
   if (language === "python") {
@@ -467,18 +504,14 @@ function extractRouterMounts(
       pushMount(m[1], m[2]);
     }
   } else {
-    // Express: app.use("/api/client", clientRouter) or router.use("/api/client", authMiddleware, clientRouter)
-    const useRe =
-      /\b(?:app|router)\.(?:use|route)\(\s*["'](\/[^"']*)["']\s*,\s*([^)\n;]+)\)/g;
+    // Express: app.use("/api/client", clientRouter), app.use("/api", requireRole("admin"), require("./admin"))
+    const useRe = /\b(?:app|api|server|\w*[rR]outer)\.(?:use|route)\(\s*["'](\/[^"']*)["']\s*,/g;
     let m: RegExpExecArray | null;
     while ((m = useRe.exec(source)) !== null) {
-      const prefix = m[1];
-      const argsPart = m[2];
-      for (const rawArg of argsPart.split(",")) {
-        const candidate = rawArg.trim();
-        if (/^[a-zA-Z_$][a-zA-Z0-9_$.]*$/.test(candidate)) {
-          pushMount(candidate, prefix);
-        }
+      for (const candidate of splitArguments(source, m.index + m[0].length)) {
+        const required = /^require\(\s*["']([^"']+)["']\s*\)(?:\.\w+)*$/.exec(candidate)?.[1];
+        if (required) pushMount(required, m[1], required);
+        else if (/^[a-zA-Z_$][a-zA-Z0-9_$.]*$/.test(candidate)) pushMount(candidate, m[1]);
       }
     }
   }

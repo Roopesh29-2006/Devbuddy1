@@ -1,6 +1,79 @@
-# CTXbuddy next to rtk and ccusage
+# CTXbuddy next to rtk, ccusage, and Claude Code alone
 
-Measured on 2026-12-22 on one Windows 11 PC (Node 22.16.0), with rtk 1.4.0 and ccusage 20.1.4 from their official releases.
+The parts about single commands and ccusage were measured on 2026-12-22 on one Windows 11 PC (Node 22.16.0), with rtk 1.4.0 and ccusage 20.1.4 from their official releases.
+
+## Whole chats: where the tokens go
+
+Measured on 2026-12-27 with `ctx-compile audit` on every Claude Code chat of the last 30 days in six projects of one person: 34 chats and helper agents, 3,328 requests, 870 million tokens sent. An agent sends its whole chat again with every request, so these are shares of everything that was sent.
+
+| Project | Requests | Start-up text | Skills and tools loaded on the way | Results of commands and files | Talk, code written, thinking |
+|---|---:|---:|---:|---:|---:|
+| A, short chat | 27 | 87% | 2% | 4% | 6% |
+| B, short chats | 44 | 86% | 3% | 3% | 8% |
+| C | 176 | 39% | 1% | 12% | 47% |
+| D | 161 | 39% | 2% | 19% | 40% |
+| E, one long chat | 804 | 39% | 0% | 15% | 46% |
+| F, very long chats | 2,116 | 35% | 16% | 14% | 36% |
+
+**A tool that only shortens command output can touch at most the fourth column: 3 to 19% of what is sent.** The start-up text is the biggest part that nobody looks at. This person has 13 connectors and 8 plugins; Vercel's 330 tools were there twice.
+
+What CTXbuddy would have taken out of the same chats, had Claude made the same steps:
+
+| Project | Connectors and plugins never used (`slim`) | Claude's own extras never used (`slim --more`) | Noise in output | Text already shown | Together |
+|---|---:|---:|---:|---:|---:|
+| A | 31.1% | 32.2% | 0.0% | 0.0% | 63% |
+| B | 27.5% | 20.1% | 0.3% | 0.0% | 48% |
+| C | 14.1% | 11.7% | 0.1% | 0.0% | 26% |
+| D | 13.1% | 11.5% | 0.5% | 0.0% | 25% |
+| E | 13.3% | 12.7% | 0.6% | 0.1% | 27% |
+| F | 6.7% | 7.8% | 0.7% | 0.1% | 15% |
+
+- The size of each request is exact, from Claude Code's log. How it splits up is counted with cl100k_base and scaled to the exact size of each chat's first request. That factor was 1.23 to 1.30 in all six projects.
+- This is a replay: it assumes that Claude would have made the same steps. In money the share is smaller, because repeated text is cheaper: 8 to 51% at API list prices.
+- **Shortening output and leaving out repeats bring little in real chats: under 1%.** Percentages for single commands, like the ones below, say nothing about a whole chat.
+- **Breaks cost too.** Claude keeps a chat in its memory for an hour after each message in these chats. After 32 of the 35 breaks longer than that in chats above 50,000 tokens, the next message sent the chat again at the full price: 7.4 million tokens. `audit` puts such messages, two changes of model included, at about 12% of what all six projects cost at API list prices, far more than all noise in output. The line above the message box now shows this before it happens, and how much the next message would send. We have not measured what that saves: it depends on what the person does.
+- **Tried and left out: shortening long chats earlier.** Claude Code shortened these chats at about 370,000 tokens, to about 155,000. A replay of projects E and F with an earlier limit (same steps, Opus list prices) sends fewer tokens, but fewer tokens are not always less money, and Claude would forget details far more often:
+
+  | Shorten at | Tokens | Money | Times in project F (38 with today's limit) |
+  |---|---:|---:|---:|
+  | 300,000 | −13% | −2% | 58 |
+  | 250,000 | −21% | +2% | 93 |
+  | 200,000 | −27% | +29% | 212 |
+
+- One person's chats are not everyone's. Someone without connectors saves far less with `slim`. Run `audit` on your own.
+
+### Checked with the real Claude Code
+
+A program on this computer stood in for the API and saved the requests that Claude Code 2.1.358 sent.
+
+**Start-up text.** With stand-ins for the connectors, plugins and skills of project A (same names, tool names and texts), the first request had 45,231 tokens before `slim`, 14,646 after it (68% less), and 9,803 after `slim --more`. `slim` had predicted 31,989 fewer; it was 30,585. The Claude desktop app adds about 40,000 tokens of its own that were not part of this test.
+
+**Connectors that an app adds itself.** The desktop app adds its connectors through Claude Code's programming interface and not through a file. `node benchmarks/connectors.mjs` does the same, with two made-up connectors of 40 tools each, one of them switched off with `slim`:
+
+| The app passes the connector on as | Tool names of the unused one | Its instructions | Tool names of the used one |
+|---|---|---|---|
+| a program of its own | 40 before, 0 after | stay | 40 before, 40 after |
+| a web address | 40 before, 0 after | gone | 40 before, 40 after |
+
+So the tool names go in both cases. In the first case the connector's instructions stay; in the six projects above they are 14 to 23% of what `slim` would take out, so 77 to 86% of its saving would remain. We do not know which way the desktop app uses, and have not yet seen a real chat of it after `slim`: run `slim` again after your next chat, and it shows the measured size.
+
+**A whole task.** `node benchmarks/requests.mjs` gives Claude Code the same 15 steps in this repository each time, without any connector:
+
+| Tokens | Claude Code alone | CTXbuddy | CTXbuddy and `slim --more` | rtk 1.4.0 |
+|---|---:|---:|---:|---:|
+| First request | 14,907 | 15,448 (+3.6%) | 12,048 (−19.2%) | 14,896 (−0.1%) |
+| Results of the 15 steps | 14,140 | 12,606 (−10.8%) | 12,608 (−10.8%) | 14,063 (−0.5%) |
+| All 16 requests | 395,508 | 387,635 (−2.0%) | **333,317 (−15.7%)** | 395,141 (−0.1%) |
+
+- Repeated runs gave the same shares within 0.2 percentage points. `--keep <folder>` saves what was sent, to look at it yourself.
+- **CTXbuddy itself adds about 540 tokens to every request**: its rules, helper agents and tool names. In a very small task it costs more than it saves. `prove` said so in our own test: COSTS MORE, 4%, for a one-line fix.
+- We chose the steps: mostly reading code, with one test run. rtk is made for noisy commands, and the table below has a list of those. The steps are the same for all, so this does not show what a compiled packet changes in Claude's choice of steps; the A/B test further down does.
+
+### Cursor and Claude Code themselves
+
+Not measured by us; from their own pages. Both already load the full description of a connector's tools only when needed. [Cursor](https://cursor.com/blog/dynamic-context-discovery) reports 46.9% fewer tokens for runs that used such tools, varying a lot with the number of servers, and [Claude Code](https://code.claude.com/docs/en/agent-sdk/tool-search) does the same with its tool search. The numbers above are **after** that: Claude Code's tool search was on in all of these chats. What stays are the names, the instructions and the skills of everything connected.
+
+`slim` is not the only tool for this. Claude Code's `/context` and `/mcp` show sizes and switch servers by hand, and [token-optimizer](https://alexgreensh.github.io/token-optimizer/features/manage-tab/) has an audit and switches as well; we have not run it. What we add is the link from use to advice for each project, the measured size afterwards, and `prove`, which tests the whole on your own code with your own check.
 
 ## Command output: rtk
 

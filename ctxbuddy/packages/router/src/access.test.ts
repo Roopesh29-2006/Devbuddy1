@@ -67,7 +67,7 @@ describe("Who may use the server", () => {
     const routes: [string, string][] = [
       ["POST", "/api/compile"], ["POST", "/api/expand"], ["POST", "/api/compare"], ["GET", "/api/config"], ["POST", "/api/config"],
       ["GET", "/api/workspaces"], ["POST", "/api/workspaces/ws_default/keys"], ["GET", "/api/telemetry"], ["GET", "/api/watch"],
-      ["GET", "/api/perf/evidence"], ["GET", "/api/savings"], ["POST", "/api/devbuddy/start"], ["POST", "/v1/chat/completions"],
+      ["GET", "/api/perf/evidence"], ["GET", "/api/savings"], ["GET", "/api/audit"], ["GET", "/api/security"], ["POST", "/api/devbuddy/start"], ["POST", "/v1/chat/completions"],
     ];
     for (const origin of [EVIL, "null", "http://localhost.evil.example", "https://evil.example/http://localhost"]) {
       for (const [method, url] of routes) {
@@ -98,9 +98,10 @@ describe("Who may use the server", () => {
     assert.equal(ok.headers["access-control-allow-origin"], "https://dashboard.example.com");
   });
 
-  it("keeps DevBuddy's start and the chat savings for this computer, even with the token", async () => {
+  it("keeps DevBuddy's start, the chat savings and the security holes for this computer, even with the token", async () => {
     const h = { Host: HOSTED, "X-Ctx-Admin-Token": TOKEN };
     assert.equal((await ask(port, "GET", "/api/savings", h)).status, 403);
+    assert.equal((await ask(port, "GET", "/api/security", h)).status, 403);
     assert.equal((await ask(port, "POST", "/api/devbuddy/start", h)).status, 403);
   });
 

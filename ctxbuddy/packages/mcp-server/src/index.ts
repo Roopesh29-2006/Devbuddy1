@@ -10,6 +10,7 @@ import {
 import { registerCodeTools } from "./codeTools.js";
 import { registerPerfTools } from "./perfTools.js";
 import { registerCheckAppTools } from "./checkApp.js";
+import { registerSecurityTools } from "./safebuddy/tools.js";
 
 const compiler = new ContextCompiler({ diskCache: true });
 
@@ -243,7 +244,7 @@ server.tool(
 );
 
 registerCodeTools(server, compiler);
-registerPerfTools(server, undefined, undefined, compiler);
+registerSecurityTools(server, registerPerfTools(server, undefined, undefined, compiler), compiler);
 registerCheckAppTools(server);
 
 server.registerPrompt(

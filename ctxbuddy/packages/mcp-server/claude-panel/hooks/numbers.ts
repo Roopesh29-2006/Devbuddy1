@@ -70,6 +70,26 @@ export function resets(l: Limit, now: number): string {
   return l.resetsAt > now ? `resets in ${duration(l.resetsAt - now)}` : 'has reset, new number after the next answer'
 }
 
+/** A small chat is sent again for little. */
+const LARGE_CHAT = 50_000
+/** From here on, `/compact` before a break costs less than sending the whole chat again after it (Opus list prices). */
+export const WORTH_COMPACT = 250_000
+/** Before that there is nothing to hurry about. */
+const SOON = 15 * MINUTE
+
+/**
+ * Claude keeps a chat in memory for an hour after each message (five minutes with some accounts).
+ * Until then a message costs little, and after it the whole chat is sent again at the full price.
+ */
+export function memory(t: Totals, now: number): { isOver: boolean; left: string; again: string } | null {
+  if (t.keptUntil === null || t.sentAgain < LARGE_CHAT) return null
+  const left = t.keptUntil - now
+  return { isOver: left <= 0, left: duration(left), again: short(t.sentAgain) }
+}
+
+/** Only what a person can still act on: the last minutes, and what the next message costs after them. */
+export const isMemoryNews = (t: Totals, now: number): boolean => t.keptUntil !== null && memory(t, now) !== null && t.keptUntil - now <= SOON
+
 /** Whether the limit lasts until its reset when work goes on as fast as so far. */
 export function pace(l: Limit, length: number, measured: number, now: number): { text: string; isShort: boolean } | null {
   if (l.resetsAt === null || l.resetsAt <= now) return null

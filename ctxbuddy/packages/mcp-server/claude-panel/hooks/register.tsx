@@ -4,7 +4,7 @@ import type { EngineInterface, Register } from 'claude-code'
 import type { Totals } from '../types'
 import { limit, readPlan } from './numbers'
 import { howMuchWasSent, readPacket, readSavings } from './packet'
-import { bar, details, leftTile, limitTile, savedTile, usedTile } from './view'
+import { bar, details, leftTile, limitTile, memoryTile, savedTile, usedTile } from './view'
 
 const NOTHING: Totals = {
   packets: 0,
@@ -19,11 +19,13 @@ const NOTHING: Totals = {
   shortensAt: null,
   fiveHour: null,
   week: null,
+  keptUntil: null,
+  sentAgain: 0,
   at: 0,
 }
 const packets = atom({ plugin: 'ctx-panel', key: 'packets' } as const, [], { shape: 'packets-1' })
 const opened = atom({ plugin: 'ctx-panel', key: 'opened' } as const, [], { shape: 'opened-1' })
-const totals = atom({ plugin: 'ctx-panel', key: 'totals' } as const, NOTHING, { shape: 'totals-4' })
+const totals = atom({ plugin: 'ctx-panel', key: 'totals' } as const, NOTHING, { shape: 'totals-5' })
 const now = atom({ plugin: 'ctx-panel', key: 'now' } as const, 0)
 const isOpen = atom({ plugin: 'ctx-panel', key: 'isOpen' } as const, false)
 
@@ -86,6 +88,9 @@ async function count($: EngineInterface, cwd: string, isFull = true): Promise<vo
     modelWindow: usage.context.window,
     fiveHour: limit(t.fiveHour, plan ? plan.fiveHour : window('five_hour')),
     week: limit(t.week, plan ? plan.week : window('seven_day')),
+    // Without an end time nothing is in memory: after a break that is the time it had, which is over.
+    keptUntil: usage.promptCache?.expiresAt ?? (usage.promptCache ? t.keptUntil : null),
+    sentAgain: usage.promptCache?.recacheTokens ?? usage.context.tokens ?? 0,
     at,
   }))
   await update($, now, () => at)
@@ -195,6 +200,7 @@ export const register: Register = on => {
         {usedTile(look, t)}
         {savedTile(look, t, list[list.length - 1])}
         {leftTile(look, t)}
+        {memoryTile(look, t)}
         <Box alignItems="center" flexShrink={0} columnGap={isTerminal ? 2 : 0.25}>
           {(t.fiveHour || t.week) && (
             <Box paddingLeft={isTerminal ? 0 : 0.6}>

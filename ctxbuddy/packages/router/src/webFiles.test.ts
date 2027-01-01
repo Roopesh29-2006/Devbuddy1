@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import http from "node:http";
 import os from "node:os";
@@ -7,13 +8,13 @@ import { it } from "node:test";
 import { createRouterServer } from "./server.js";
 
 /** `fetch` does not allow a Host header of our own. */
-function get(port: number, pathname: string, headers: Record<string, string> = {}): Promise<{ status: number; body: string }> {
+function get(port: number, pathname: string, headers: Record<string, string> = {}): Promise<{ status: number; body: string; headers: http.IncomingHttpHeaders }> {
   return new Promise((resolve, reject) => {
     http
       .get({ host: "127.0.0.1", port, path: pathname, headers }, (res) => {
         let body = "";
         res.on("data", (d) => (body += d));
-        res.on("end", () => resolve({ status: res.statusCode ?? 0, body }));
+        res.on("end", () => resolve({ status: res.statusCode ?? 0, body, headers: res.headers }));
       })
       .on("error", reject);
   });
@@ -32,7 +33,13 @@ it("serves the dashboard, keeps files outside its folder private, and gives savi
   const handle = createRouterServer({ webDir: web, config: { defaultRepoPath: dir } });
   const { port } = await handle.start(0, "127.0.0.1");
   try {
-    assert.match((await get(port, "/")).body, /__CTX_API__=location\.origin/);
+    const page = await get(port, "/");
+    const script = /<script>(.*?)<\/script>/.exec(page.body)?.[1] ?? "";
+    assert.match(script, /__CTX_API__=location\.origin/);
+    const policy = String(page.headers["content-security-policy"]);
+    assert.ok(policy.includes(`'sha256-${createHash("sha256").update(script).digest("base64")}'`), "the page's own script may run");
+    assert.match(policy, /script-src 'self' 'sha256-[^;]*; .*frame-ancestors 'none'/);
+    for (const p of ["/", "/app.js", "/health", "/nothing"]) assert.equal((await get(port, p)).headers["x-content-type-options"], "nosniff", p);
     assert.equal((await get(port, "/app.js")).body, "1");
     assert.equal((await get(port, "/..%2Fsecret.json")).status, 404);
     assert.equal((await get(port, "/%")).status, 404);
