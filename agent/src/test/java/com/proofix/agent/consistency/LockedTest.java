@@ -84,6 +84,22 @@ class LockedTest {
         assertTrue(err.toString(StandardCharsets.UTF_8).contains("changed after the yes"), err.toString(StandardCharsets.UTF_8));
     }
 
+    @Test
+    void aQuestionSaysWhatItIs() {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        Approver a = new LineApprover(new BufferedReader(new StringReader("")), new PrintStream(out, true, StandardCharsets.UTF_8), List.of("Rule: stock"), "abc");
+        assertFalse(a.approve(new ConsistencyCheck.Proposal(1, 60, java.time.Duration.ofSeconds(90), null)));
+        assertTrue(out.toString(StandardCharsets.UTF_8).strip().endsWith(",\"about\":{\"kind\":\"tests\",\"seconds\":90}}"), out.toString(StandardCharsets.UTF_8));
+    }
+
+    /** The program that shows the page makes the same checksum from what it showed. */
+    @Test
+    void theChecksumIsMadeOfExactlyTheseParts() throws Exception {
+        String a = Files.readString(actions).replace("\r\n", "\n");
+        String r = Files.readString(rules).replace("\r\n", "\n");
+        assertEquals(PostgresReset.sha("check 1\n60\n3:run\n" + a.length() + ":" + a + "\n" + r.length() + ":" + r + "\n-\n"), Locked.read(actions, rules, null, "run", 60).checksum());
+    }
+
     private static boolean ask(String typed, ByteArrayOutputStream out) {
         Approver a = new LineApprover(new BufferedReader(new StringReader(typed)), new PrintStream(out, true, StandardCharsets.UTF_8), List.of("Rule: stock"), "abc");
         return a.approve(() -> "Go on? [y/n] ");

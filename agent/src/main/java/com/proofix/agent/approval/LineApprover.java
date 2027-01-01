@@ -40,6 +40,7 @@ public final class LineApprover implements Approver {
         q.put("yes", ask.yes());
         q.put("covers", covers);
         q.put("checksum", checksum);
+        if (!ask.about().isEmpty()) q.put("about", new java.util.TreeMap<>(ask.about()));
         try {
             out.println(MARK + new ObjectMapper().writeValueAsString(q));
             out.flush();

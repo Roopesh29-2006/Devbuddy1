@@ -21,6 +21,11 @@ final class ConsistencyTry {
     /** Only the person knows. */
     record IsNormal(String rule, String action) implements Approver.Ask {
         @Override
+        public Map<String, Object> about() {
+            return Map.of("kind", "normal");
+        }
+
+        @Override
         public String question() {
             return "The rule \"" + rule + "\" is broken after one customer does \"" + action + "\" alone, with nobody else there. Is this normal in your app? "
                     + "If you say yes, DevBuddy doesn't count it as a problem, and every report still names it. [y/n] ";
@@ -62,6 +67,10 @@ final class ConsistencyTry {
             ideas.removeIf(i -> skipped.contains(i.check().name()));
             out.print(Tried.text(all, left, normal, ideas, skipped));
             if (all.stream().anyMatch(Tried.Alone::worked)) out.print(Tried.blind(all, rules.ignored()));
+            for (Tried.Idea i : ideas.subList(0, Math.min(Tried.BEST, ideas.size()))) { // for the question before the tests
+                double ms = runner.estimateMs(i.check(), PairRunner.RUNS);
+                if (ms > 0) out.print("Takes at most about " + Math.max(1, Math.round(ms / 1000)) + " s: " + i.check().name() + "\n");
+            }
             return all.stream().allMatch(Tried.Alone::worked) ? ConsistencyCheck.CLEAN : ConsistencyCheck.NOT_CLEAN;
         } finally {
             place.close();

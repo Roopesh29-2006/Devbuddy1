@@ -30,6 +30,18 @@ class RememberedTest {
     }
 
     @Test
+    void whatThePersonCallsNormalOnThePageIsKept() throws Exception {
+        Actions a = Actions.parse("pairs: [{first: one, second: one, customers: 2}]\nactions:\n  - {name: one, request: POST /one}\n");
+        Path home = dir.resolve("home");
+        Path app = Files.createDirectories(dir.resolve("app"));
+        java.io.PrintStream to = new java.io.PrintStream(java.io.OutputStream.nullOutputStream());
+        assertThrows(Rules.Unusable.class, () -> ConsistencyCommand.normal(home, app, a, "one + one (same customer)", to), "not a test of this file");
+        assertTrue(again().normal().isEmpty());
+        assertEquals(ConsistencyCheck.CLEAN, ConsistencyCommand.normal(home, app, a, "one + one (two customers)", to));
+        assertTrue(again().isNormal(Remembered.test(a, a.exact().get(0))));
+    }
+
+    @Test
     void threeCorrectionsAndThenNoMore() throws Exception {
         again().at("c1");
         for (int i = 0; i < 4; i++) {

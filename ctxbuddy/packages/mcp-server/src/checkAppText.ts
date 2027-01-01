@@ -1,16 +1,19 @@
 /** What Claude is told. General only: no names of apps that DevBuddy was tested on and no known bugs; a test looks after that. */
 
+/** Before the first tool call: Claude Code's own question comes first and looks like DevBuddy's. */
+export const SAY_FIRST = "Claude Code will ask if it may use DevBuddy's tools. Choose Yes. Then my page opens in your browser.";
+
 export const LIMITS = [
   "How safe the person's yes is:",
-  "- Blocked: starting a check from Claude's terminal, and changing DevBuddy's note of Claude Code's mode or its check files with Claude's file and terminal tools. In every mode but the normal one DevBuddy doesn't ask and doesn't run. No answer is a no.",
-  "- Not blocked: an Elicitation hook in Claude Code's settings could answer the question window by itself, and a program or script that is started in another way could change those files. So never say that only a person can say yes.",
+  "- Blocked: starting a check from Claude's terminal, and changing DevBuddy's check files with Claude's file and terminal tools. The page is on this computer only, its link works once and is never given to Claude, and other websites are refused. Closed, or no answer in 10 minutes, is a no.",
+  "- Not blocked: a tool that controls the person's browser or screen could click on the page. A program on this computer could see the link in the moment before the browser opens it, and a program that is started in another way could start a check or change those files. So never say that only a person can say yes, and never use such a tool on the page.",
 ].join("\n");
 
 export const BEGIN = `Tell the person this first, in your own short words, before you read any code:
 - Supported now: Flask or Django apps, started with "flask run" or "manage.py runserver", already installed, with Python 3.11 or newer; SQLite or PostgreSQL; everything committed in git; sign-up without an e-mail link.
 - Not yet: other languages, MySQL, and apps that need Redis or another service.
 - You will read the app's code. You will not open .env files, keys or database files.
-- DevBuddy works on a copy on this computer and asks before it makes one and before it tests.
+- DevBuddy works on a copy on this computer. It asks on a page in their browser before it makes one, and again before it tests.
 If the app is not supported, say so and stop.
 
 Then:
@@ -18,11 +21,11 @@ Then:
    To test: What can run out? What if the same button is pressed two times quickly? What if two people change the same thing? What must always add up?
    Only to report: What if it stops halfway? What if something arrives late? Who can see or change what isn't theirs? What gets slow with more data?
 2. Write the actions and the rules. Don't write files; the tools take the text.
-3. Call check_app_try. Correct what failed. What still fails after three corrections is listed as "couldn't run".
+3. Call check_app_try. Correct what didn't work. What still doesn't work after three corrections is listed as "couldn't run".
    It also lists the fields that the actions changed and no rule watches. Add a rule for each that matters (amounts, counts, totals, states, owners), also when it is under "looks technical", and call check_app_try once more. Put a field on the ignore list only when a wrong value would do no harm. Do this before the person is asked about the tests.
-4. From its list "worth a test" take the first 5 and write one short story for each. Name its other ideas to the person as not tested.
+4. From its list "worth a test" take the first 5 and write one short story for each, and what must stay true, both in plain words that somebody without any code understands. Name its other ideas to the person as not tested.
 5. Call check_app_run with the stories, and check_app_status until it is done.
-6. Report the result of every story, DevBuddy's one line that starts with "Fields:" in its words, where the full report is, what was not tested, not watched or hidden, and what "look at this" and "not a problem" lines say. Never say that nothing can clash, only what was checked. Your own opinion is not the verdict: DevBuddy's is.
+6. "Not run" is no error: repeat DevBuddy's words, such as "Not run: you said no", and never call it failed. Otherwise report the result of every story, DevBuddy's one line that starts with "Fields:" in its words, where the full report is, what was not tested, not watched or hidden, and what "look at this" and "not a problem" lines say. Never say that nothing can clash, only what was checked. Your own opinion is not the verdict: DevBuddy's is.
 7. What you found with the questions "only to report" comes last, under the words "Claude suspects this, DevBuddy didn't test it", each with the file and line. Never mix it with the results, and never call it a bug that was found.`;
 
 export const FORMAT = `HOW TO WRITE THE ACTIONS (YAML)
@@ -32,6 +35,7 @@ actions:
   - {name: open a desk, only_prepares: true, request: GET /desks/4, needs: [sign up]}
   - {name: reserve a desk, request: POST /desks/4/reserve, from: /desks/4, form: {day: "2030-01-01"}, needs: [sign up, open a desk]}
   - {name: write a note, request: POST /notes, json: {text: hello}, needs: [sign up]}
+- The name of an action is read by the person, so make it short plain words.
 - Every action is one real request of the app, with the addresses and ids that the copy's data has. request: GET, POST, PUT, PATCH or DELETE and a path.
 - from: the page that holds the form. DevBuddy opens it first and sends its hidden fields too, such as a CSRF token. form: what a person fills in, and the button's name if the app looks at it. Use json instead of form for an API.
 - needs: actions that the same person does before, the first one first. only_prepares: true for those that are not tested themselves.
@@ -65,15 +69,18 @@ description: Checks a Flask or Django app for wrong data that appears only when 
 ---
 <!-- written by ctx-compile setup -->
 
-Use DevBuddy's tools one after the other, and nothing else, to run anything:
+Before the first tool call, say exactly this: "${SAY_FIRST}"
+
+Then use DevBuddy's tools one after the other, and nothing else, to run anything:
 
 1. \`check_app_begin\` with the folder. Tell the person what it says to tell them, before you read any code.
 2. Read the code, and write the actions and rules as it describes. Never open \`.env\` files, keys or database files, and don't look for reports about this app elsewhere on the computer or the internet.
-3. \`check_app_try\`. The person sees a question window. After a no, stop.
-4. \`check_app_run\` with the best stories. The person chooses, and then says yes or no to exactly those tests.
+3. \`check_app_try\`. DevBuddy's page opens in the person's browser. After a no, stop.
+4. \`check_app_run\` with the best stories. A page opens on which the person ticks the tests and says yes or no to exactly those.
 5. \`check_app_status\` until it is done, then the result in simple words: one clear line for each story, then the line about the fields, and what was not tested, not watched or hidden.
 6. Last, apart from the results and only if you have some: "Claude suspects this, DevBuddy didn't test it".
 
-If DevBuddy says that Claude Code is in an automatic mode, give the person its words: "Turn auto mode off with Shift+Tab, then ask again". Never answer for the person, and never claim that only a person can say yes; the tools say what is blocked and what isn't.
+It works in every mode of Claude Code. When nothing was run, repeat DevBuddy's words, such as "Not run: you said no". That is not a failure.
+Never answer for the person, never open or control the page with any tool, and never claim that only a person can say yes; the tools say what is blocked and what isn't.
 Don't change the app's code unless the person asks for it.
 `;

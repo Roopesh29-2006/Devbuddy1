@@ -608,6 +608,7 @@ class SameCustomerTest {
                 + "Fields: 1 important field not watched: quantity. 1 technical field left out.\n"), said);
         tries(PARTS, rules + "ignore: [part.quantity]\n");
         assertTrue(said.contains("Fields: 0 important fields not watched. 1 technical field left out. Left out on purpose by the rules file: part.quantity.\n"), said);
+        assertTrue(java.util.regex.Pattern.compile("(?m)^Takes at most about [1-9]\\d* s: restock \\+ restock \\(two customers\\)$").matcher(said).find(), said);
         tries(PARTS, QUANTITY);
         assertTrue(said.contains("    looks important: none\n"), said);
     }

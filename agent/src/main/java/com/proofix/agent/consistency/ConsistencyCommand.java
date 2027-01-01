@@ -29,7 +29,7 @@ import java.util.Map;
 public final class ConsistencyCommand {
     private ConsistencyCommand() {}
 
-    public static final String USAGE = "usage: devbuddy consistency check|try --actions <file> --rules <file> [--repo <path>] [--start \"<command>\"] [--postgres <file>] [--quick] [--agreed <checksum>]";
+    public static final String USAGE = "usage: devbuddy consistency check|try|normal --actions <file> --rules <file> [--repo <path>] [--start \"<command>\"] [--postgres <file>] [--quick] [--agreed <checksum>] [--test \"<name>\"]";
     static final int CLEAN = ConsistencyCheck.CLEAN;
     static final int STOPPED = ConsistencyCheck.STOPPED;
     static final int WRONG_USE = 2;
@@ -39,12 +39,12 @@ public final class ConsistencyCommand {
         Map<String, String> given = new LinkedHashMap<>();
         boolean quick = false;
         boolean lines = false; // the program that started DevBuddy shows the questions to the person
-        if (args.length < 2 || !List.of("check", "try").contains(args[1])) return usage(err, "only \"check\" and \"try\" are known");
+        if (args.length < 2 || !List.of("check", "try", "normal").contains(args[1])) return usage(err, "only \"check\", \"try\" and \"normal\" are known");
         boolean once = args[1].equals("try"); // every action once and alone, to see whether it works
         for (int i = 2; i < args.length; i++) {
             if (args[i].equals("--quick")) quick = true;
             else if (args[i].equals("--ask-lines")) lines = true;
-            else if (List.of("--actions", "--rules", "--repo", "--start", "--postgres", "--agreed").contains(args[i]) && i + 1 < args.length) given.put(args[i], args[++i]);
+            else if (List.of("--actions", "--rules", "--repo", "--start", "--postgres", "--agreed", "--test").contains(args[i]) && i + 1 < args.length) given.put(args[i], args[++i]);
             else return usage(err, "unexpected or incomplete argument " + args[i]);
         }
         if (!given.containsKey("--actions") || !given.containsKey("--rules")) return usage(err, "--actions and --rules are needed");
@@ -54,6 +54,7 @@ public final class ConsistencyCommand {
                     given.getOrDefault("--start", ""), quick ? PairRunner.QUICK_RUNS : PairRunner.RUNS);
             if (given.containsKey("--agreed")) lock.is(given.get("--agreed"));
             Path repo = cwd.resolve(given.getOrDefault("--repo", ".")).normalize();
+            if (args[1].equals("normal")) return normal(service.paths().root(), repo, lock.actions(), given.getOrDefault("--test", ""), out);
             Approver person = new ConsoleApprover(answers, out);
             if (!lines) return check(service, repo, lock, once, answers, out, person, person);
             if (lock.actions().login() != null) throw new Rules.Unusable("a password can't be typed here, so let the test customers sign up in the copy instead of \"login\"");
@@ -72,6 +73,17 @@ public final class ConsistencyCommand {
             Thread.currentThread().interrupt();
             return STOPPED;
         }
+    }
+
+    /** Keeps that the person called the result of a test normal. Every later report still names it. */
+    static int normal(Path home, Path repo, Actions actions, String test, PrintStream out) throws Rules.Unusable, IOException {
+        for (Pair p : actions.pairs()) for (Actions.Check k : actions.checks(p)) {
+            if (!k.name().equals(test)) continue;
+            Remembered.of(home, repo).normal(Remembered.test(actions, k));
+            out.println("Remembered as normal: " + test);
+            return CLEAN;
+        }
+        throw new Rules.Unusable("--test must name a test of the actions file");
     }
 
     private static int usage(PrintStream err, String why) {

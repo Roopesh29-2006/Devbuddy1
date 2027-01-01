@@ -185,15 +185,17 @@ function isOurs(group: HookGroup): boolean {
   );
 }
 
-/** For "check my app": the hook also sees Claude Code's mode, and keeps Claude's file tools off DevBuddy's question. */
-const CHECK_HOOKS = "Bash|PowerShell|Write|Edit|MultiEdit|NotebookEdit|mcp__.+__check_app.*";
+/** For "check my app": the hook also keeps Claude's file tools off DevBuddy's check files. */
+const CHECK_HOOKS = "Bash|PowerShell|Write|Edit|MultiEdit|NotebookEdit";
 
 /** What Claude Code itself can keep Claude from reading. Its file tools obey in every mode; not every terminal command does. */
 export const SECRETS = [".env", ".env.local", ".env.*.local", ".env.production", ".env.development", "*.pem", "*.key", "*.p12", "id_rsa", "*.sqlite", "*.sqlite3", "*.db"].map(
   (f) => `Read(**/${f})`
 );
 
-const asksPerson = (settings: Record<string, unknown>): boolean => JSON.stringify(settings.hooks ?? {}).includes("__check_app");
+/** Switched on before, also by an earlier version. */
+const checksApp = (settings: Record<string, unknown>): boolean =>
+  ((settings.hooks as Record<string, HookGroup[]> | undefined)?.PreToolUse ?? []).some((g) => isOurs(g) && /NotebookEdit|__check_app/.test(g.matcher ?? ""));
 
 function mergeHooks(settings: Record<string, unknown>, hookPath: string, checkApp: boolean): Record<string, unknown> {
   const hooks = { ...((settings.hooks as Record<string, HookGroup[]>) ?? {}) };
@@ -282,7 +284,7 @@ export async function runSetup(
     next: (old) => {
       const before = parseObject(local, old);
       let settings = before;
-      if (options.hooks !== false) settings = mergeHooks(settings, mcpServer.replace(/index\.js$/, "hook.js"), asksPerson(before)); // once on, it stays
+      if (options.hooks !== false) settings = mergeHooks(settings, mcpServer.replace(/index\.js$/, "hook.js"), checksApp(before)); // once on, it stays
       settings = mergeStatusLine(settings, withStatusLine ? mcpServer.replace(/index\.js$/, "cli.js") : null);
       // Not even a new layout for a file without a change.
       if (isDeepStrictEqual(settings, before)) return old ?? undefined;

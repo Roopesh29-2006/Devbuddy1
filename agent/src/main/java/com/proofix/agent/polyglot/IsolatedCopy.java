@@ -65,6 +65,11 @@ public final class IsolatedCopy implements AutoCloseable {
     /** The question before anything is made. */
     public record Proposal(String commit, List<String> files, List<String> commands) implements Approver.Ask {
         @Override
+        public Map<String, Object> about() {
+            return Map.of("kind", "copy", "commit", commit, "files", files, "postgres", !commands.isEmpty());
+        }
+
+        @Override
         public String question() {
             return "Make a temporary copy of your current code (" + commit + ") and start it? "
                     + (files.isEmpty() ? "" : "These local files are not in git, so DevBuddy copies them too: " + String.join(", ", files) + ". ")
