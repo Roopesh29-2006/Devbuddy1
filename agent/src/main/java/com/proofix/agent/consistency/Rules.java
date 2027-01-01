@@ -97,6 +97,18 @@ public final class Rules {
         this.ignored = List.copyOf(ignored);
     }
 
+    /** Only these rules, with the columns to ignore that are in {@code columns}; null when no rule is left. */
+    Rules only(Set<String> names, Set<String> columns) {
+        List<Rule> left = all.stream().filter(r -> names.contains(r.name())).toList();
+        return left.isEmpty() ? null : new Rules(left, ignored.stream().filter(columns::contains).toList(), harms);
+    }
+
+    /** The tables that this rule is about, in small letters. */
+    Set<String> tables(String name) {
+        Rule r = all.stream().filter(x -> x.name().equals(name)).findFirst().orElseThrow();
+        return low(r.partsTable() == null ? List.of(r.table()) : List.of(r.table(), r.partsTable()));
+    }
+
     /** "table.column", as the file says. */
     public List<String> ignored() {
         return ignored;
@@ -233,6 +245,31 @@ public final class Rules {
         Set<String> low = low(tables.stream().map(t -> t.replace("\"", "")).toList());
         return all.stream().filter(r -> low.contains(r.table().toLowerCase(Locale.ROOT)) || r.partsTable() != null && low.contains(r.partsTable().toLowerCase(Locale.ROOT)))
                 .map(r -> harms.get(r.name())).min(java.util.Comparator.naturalOrder()).orElse(Harm.OTHER);
+    }
+
+    /** True when a rule about one of these tables says this harm. */
+    boolean harm(Set<String> tables, Harm harm) {
+        Set<String> low = low(tables.stream().map(t -> t.replace("\"", "")).toList());
+        return all.stream().anyMatch(r -> harms.get(r.name()) == harm && low.contains(r.table().toLowerCase(Locale.ROOT)));
+    }
+
+    /** True when one of these tables has something that can run out: a rule says that it never goes below zero. */
+    boolean runsOut(Set<String> tables) {
+        Set<String> low = low(tables.stream().map(t -> t.replace("\"", "")).toList());
+        return all.stream().anyMatch(r -> r.kind() == Kind.NEVER_NEGATIVE && low.contains(r.table().toLowerCase(Locale.ROOT)));
+    }
+
+    /** True when a rule about one of these tables binds rows or numbers together, so that two different actions can break it. */
+    boolean relates(Set<String> tables) {
+        Set<String> low = low(tables.stream().map(t -> t.replace("\"", "")).toList());
+        return all.stream().filter(r -> Set.of(Kind.NEVER_NEGATIVE, Kind.SUM, Kind.BASKET).contains(r.kind()))
+                .anyMatch(r -> low.contains(r.table().toLowerCase(Locale.ROOT)) || r.partsTable() != null && low.contains(r.partsTable().toLowerCase(Locale.ROOT)));
+    }
+
+    /** The rules that say that no two rows have the same value, about one of these tables. */
+    List<Rule> unique(Set<String> tables) {
+        Set<String> low = low(tables.stream().map(t -> t.replace("\"", "")).toList());
+        return all.stream().filter(r -> r.kind() == Kind.UNIQUE && low.contains(r.table().toLowerCase(Locale.ROOT))).toList();
     }
 
     /** A checksum of the rule as the file has it. */

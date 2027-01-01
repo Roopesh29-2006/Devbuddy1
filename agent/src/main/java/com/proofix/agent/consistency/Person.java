@@ -50,17 +50,19 @@ final class Person {
 
     private final URI base;
     private final String refused;
+    private final java.util.function.Consumer<String> hide;
     private final int number;
     private final HttpClient http = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).connectTimeout(Duration.ofSeconds(5))
             .followRedirects(HttpClient.Redirect.NEVER).proxy(HttpClient.Builder.NO_PROXY).build();
     private Map<String, String> cookies = new LinkedHashMap<>();
 
     Person(String baseUrl, int number) throws AngioException {
-        this(baseUrl, number, LOCKED);
+        this(baseUrl, number, LOCKED, s -> { });
     }
 
-    /** {@code refused}: what an answer says when the database refused the overlap. */
-    Person(String baseUrl, int number, String refused) throws AngioException {
+    /** {@code refused}: what an answer says when the database refused the overlap. {@code hide} hears every token before it is sent. */
+    Person(String baseUrl, int number, String refused, java.util.function.Consumer<String> hide) throws AngioException {
+        this.hide = hide;
         this.refused = refused;
         this.base = LoopbackGuard.check(baseUrl);
         this.number = number;
@@ -77,10 +79,12 @@ final class Person {
     /** The request of {@code a} for this person, with the hidden fields its page has now. Sent only by {@link #send}. */
     HttpRequest prepare(Action a) throws InterruptedException, IOException {
         Map<String, String> fields = new LinkedHashMap<>();
-        if (a.from() != null) fields.putAll(hidden(page(fill(a.from())), a));
+        String html = a.from() == null ? "" : page(fill(a.from()));
+        if (a.from() != null) fields.putAll(hidden(html, a));
         if (a.form() != null) a.form().forEach((k, v) -> fields.put(k, fill(v)));
         HttpRequest.Builder b = HttpRequest.newBuilder(base.resolve(fill(a.path()))).timeout(LIMIT);
         if (a.from() != null) b.header("Referer", base.resolve(fill(a.from())).toString());
+        if (a.token() != null) b.header(a.token().header(), token(html, a.token().named()));
         HttpRequest.BodyPublisher body = HttpRequest.BodyPublishers.noBody();
         if (a.json() != null) {
             b.header("Content-Type", "application/json");
@@ -165,6 +169,28 @@ final class Person {
             path = next.getRawPath() + (next.getRawQuery() == null ? "" : "?" + next.getRawQuery());
         }
         throw new IOException("the page sends visitors round in a circle");
+    }
+
+    /** A value that the app gave this person: in a cookie, a hidden field, a meta tag or a script of the page. [SEC] It is never named in a message. */
+    private String token(String html, String named) throws IOException {
+        Document doc = Jsoup.parse(html);
+        String value = cookies().get(named);
+        if (value == null) value = doc.select("input[name]").stream().filter(e -> e.attr("name").equals(named)).map(e -> e.attr("value")).findFirst().orElse(null);
+        if (value == null) value = doc.select("meta[name]").stream().filter(e -> e.attr("name").equals(named)).map(e -> e.attr("content")).findFirst().orElse(null);
+        if (value == null) {
+            var script = java.util.regex.Pattern.compile("(?<![\\w.-])" + java.util.regex.Pattern.quote(named) + "[\"']?\\s*[:=]\\s*[\"']([^\"'\\s]+)[\"']").matcher(html);
+            if (script.find()) value = script.group(1);
+        }
+        if (value == null || !value.matches("[\\x21-\\x7e]{1,2000}")) throw new NoToken("the page has no value named " + named + ", which the request needs");
+        hide.accept(value);
+        return value;
+    }
+
+    /** The message is safe to show. */
+    static final class NoToken extends IOException {
+        NoToken(String why) {
+            super(why);
+        }
     }
 
     /** The hidden fields of the form that sends to the action's address, or of the only form. */

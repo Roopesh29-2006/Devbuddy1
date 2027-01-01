@@ -48,8 +48,23 @@ final class ConsistencyCheck {
         }
     }
 
-    /** {@code first}, {@code second}: the cookies of the people who were logged in before; empty for none. {@code remembered}: what the person called normal. */
+    /** Takes a finished check for a later one after a fix. */
+    interface Keep {
+        void keep(Before done) throws java.io.IOException;
+    }
+
+    /** What the tests and every action alone gave. */
+    interface Ended {
+        void ended(List<Before.Test> tests, Map<String, Before.Did> alone) throws java.io.IOException, Unusable;
+    }
+
     static int run(PairRunner.Place place, Actions actions, Rules rules, int runs, Map<String, String> first, Map<String, String> second, Approver approver, Remembered remembered, PrintStream out)
+            throws AngioException, ResetFailed, Unusable, InterruptedException, java.io.IOException {
+        return run(place, actions, rules, runs, first, second, approver, remembered, null, out);
+    }
+
+    /** {@code first}, {@code second}: the cookies of the people who were logged in before; empty for none. {@code remembered}: what the person called normal. {@code ended}: gets the results for later, or null. */
+    static int run(PairRunner.Place place, Actions actions, Rules rules, int runs, Map<String, String> first, Map<String, String> second, Approver approver, Remembered remembered, Ended ended, PrintStream out)
             throws AngioException, ResetFailed, Unusable, InterruptedException, java.io.IOException {
         try (PairRunner runner = new PairRunner(place, actions, rules, first, second, System.nanoTime())) {
             List<Check> checks = new ArrayList<>();
@@ -74,11 +89,21 @@ final class ConsistencyCheck {
                 remembered.normal(Remembered.test(actions, k));
                 skipped.add(k.name() + ": HIDDEN, because you said this is normal");
             }
+            Map<String, Before.Did> alone = new java.util.TreeMap<>();
+            if (ended != null) for (Check k : checks) for (Action a : List.of(k.pair().a(), k.pair().b())) { // what a later check compares with
+                if (alone.containsKey(a.name())) continue;
+                Tried.Alone x = runner.once(a);
+                place.check();
+                if (x.worked()) alone.put(a.name(), new Before.Did(runner.rows(a), x.broke()));
+            }
+            List<Before.Test> tests = new ArrayList<>();
             List<Result> all = new ArrayList<>();
             Set<String> normal = new TreeSet<>();
             for (Check k : checks) {
+                long began = System.nanoTime();
                 Result r = runner.run(k, runs);
                 all.add(r);
+                tests.add(Before.Test.of(k, r, (System.nanoTime() - began) / 1_000_000, runner.inOrder(k)));
                 for (String rule : r.brokenAnyway()) {
                     if (!rules.names().contains(rule)) continue;
                     for (Action a : List.of(k.pair().a(), k.pair().b())) if (remembered.isNormal(Remembered.rule(actions, rules, rule, a))) normal.add(Report.hidden(k.name(), rule));
@@ -91,7 +116,13 @@ final class ConsistencyCheck {
             Set<String> not = new TreeSet<>();
             all.forEach(r -> not.addAll(r.notWatched()));
             if (!all.isEmpty()) out.print("Fields: " + Columns.line(not, runner.important(), rules.ignored()) + "\n");
+            for (Map.Entry<String, Set<String>> x : runner.savedTwice().entrySet()) {
+                Action a = actions.all().stream().filter(y -> y.name().equals(x.getKey())).findFirst().orElseThrow();
+                out.print(remembered.isNormal(Remembered.twice(actions, a)) ? "Pressed two times: \"" + a.name() + "\" is saved two times. You said that this is right\n"
+                        : "Pressed two times: \"" + a.name() + "\" is saved two times (" + String.join(", ", x.getValue()) + "), also without any overlap. A question for the person, not a bug\n");
+            }
             for (String note : place.notes()) out.println(note + ".");
+            if (ended != null) ended.ended(tests, alone);
             return !all.isEmpty() && all.stream().allMatch(Result::clean) ? CLEAN : NOT_CLEAN;
         } finally {
             place.close();

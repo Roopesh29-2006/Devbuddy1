@@ -24,7 +24,7 @@ const MAX_HINT_SYMBOLS = 6;
 /** DevBuddy's tools for "check my app". */
 const CHECK_TOOL = /^mcp__.+__check_app/;
 /** `devbuddy consistency check`, also with the jar: "y" could be piped into it. What is normal, only the page says. */
-const STARTS_CHECK = /\bconsistency["'`]*\s+["'`]*(?:check|try|normal)\b|\bremembered\.json|[\\/]checks[\\/]check-(?:try|run)-/i;
+const STARTS_CHECK = /\bconsistency["'`]*\s+["'`]*(?:check|try|normal|again)\b|\bremembered\.json|[\\/]checks[\\/](?:check-(?:try|run|again)-|stories-|[0-9a-f]{16}\b)/i;
 const WRITES_FILE = /^(?:Write|Edit|MultiEdit|NotebookEdit)$/;
 /** The path in front of a match; the code after it keeps its backslashes. */
 const MATCHED_PATH = /^(?:[A-Za-z]:)?[^:\n]+(?=[:-]\d+[:-])/gm;

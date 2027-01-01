@@ -13,7 +13,15 @@ export interface Question {
   covers: string[];
   /** Of the start command and the files that DevBuddy read. */
   checksum: string;
-  about?: { kind?: string; commit?: string; files?: string[]; postgres?: boolean; seconds?: number };
+  about?: { kind?: string; commit?: string; files?: string[]; postgres?: boolean; seconds?: number; before?: Earlier };
+}
+
+/** The check that is done again after a fix. `before`: what each test gave, in DevBuddy's words. */
+export interface Earlier {
+  date: string;
+  commit: string;
+  seconds: number;
+  tests: { name: string; before: string; runs: number }[];
 }
 
 /** Claude must not write the files of a check, or what the person called normal. */
@@ -28,7 +36,7 @@ export function keptFile(file: string): boolean {
     return path.join(fs.realpathSync.native(dir), rest).replace(/[\\/]+$/, "").toLowerCase();
   };
   const it = at(file);
-  return it.startsWith(at(path.join(storeDir(), "checks")) + path.sep) || /[\\/]checks[\\/][0-9a-f]{16}[\\/]remembered\.(json|part)$/.test(it);
+  return it.startsWith(at(path.join(storeDir(), "checks")) + path.sep) || /[\\/]checks[\\/][0-9a-f]{16}[\\/](?:remembered|last)\.(json|part)$/.test(it);
 }
 
 /** Passes DevBuddy's questions to `ask` and the answers back; anything that goes wrong is a no. Other lines go to `line`. */

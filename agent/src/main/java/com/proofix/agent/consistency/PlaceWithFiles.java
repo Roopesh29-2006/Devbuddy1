@@ -19,6 +19,7 @@ final class PlaceWithFiles implements PairRunner.Place {
 
     private final PairRunner.Place place;
     private final Path root;
+    private final java.util.function.Consumer<String> hide;
     private final Path saved;
     private final SqlitePlace.Ask<List<Path>> databases;
     private final Deque<FileReset> open = new ArrayDeque<>();
@@ -28,10 +29,21 @@ final class PlaceWithFiles implements PairRunner.Place {
 
     /** {@code root}: the folder of the copy; {@code saved}: a folder outside it that goes with the copy; {@code databases}: SQLite files, which {@code place} puts back. */
     PlaceWithFiles(PairRunner.Place place, Path root, Path saved, SqlitePlace.Ask<List<Path>> databases) {
+        this(place, root, saved, databases, s -> { });
+    }
+
+    /** {@code hide}: keeps a secret out of what the app prints. */
+    PlaceWithFiles(PairRunner.Place place, Path root, Path saved, SqlitePlace.Ask<List<Path>> databases, java.util.function.Consumer<String> hide) {
+        this.hide = hide;
         this.place = place;
         this.root = root;
         this.saved = saved;
         this.databases = databases;
+    }
+
+    @Override
+    public void hide(String secret) {
+        hide.accept(secret);
     }
 
     @Override

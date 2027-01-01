@@ -97,14 +97,18 @@ final class SqlitePlace implements PairRunner.Place {
                 }
                 for (String t : names) {
                     StringBuilder rows = new StringBuilder();
+                    int count = 0;
                     try (ResultSet r = s.executeQuery("SELECT * FROM \"" + t.replace("\"", "\"\"") + "\"")) {
                         int columns = r.getMetaData().getColumnCount();
-                        while (r.next()) for (int i = 1; i <= columns; i++) {
-                            byte[] b = r.getBytes(i);
-                            rows.append(b == null ? "-" : b.length + ":" + java.util.HexFormat.of().formatHex(b)).append(',');
+                        while (r.next()) {
+                            count++;
+                            for (int i = 1; i <= columns; i++) {
+                                byte[] b = r.getBytes(i);
+                                rows.append(b == null ? "-" : b.length + ":" + java.util.HexFormat.of().formatHex(b)).append(',');
+                            }
                         }
                     }
-                    out.merge(t, PostgresReset.sha(rows.toString()), String::concat);
+                    out.merge(t, count + " " + PostgresReset.sha(rows.toString()), (x, y) -> x + y);
                 }
             } catch (SQLException e) {
                 throw new ResetFailed("the copy's database could not be read (" + e.getClass().getSimpleName() + ")");
