@@ -163,6 +163,7 @@ public final class PairRunner implements AutoCloseable {
     /** The rows that value rules saw before the pair. */
     private Map<String, Set<String>> known = Map.of();
     private final Set<String> everyTime = new java.util.TreeSet<>();
+    private final Set<String> important = new java.util.TreeSet<>();
     private final Set<String> sideTables = new java.util.TreeSet<>();
     private final Set<String> pageChanges = new java.util.TreeSet<>();
     private final Map<String, Integer> watched = new TreeMap<>();
@@ -304,9 +305,25 @@ public final class PairRunner implements AutoCloseable {
             place.tables().forEach((t, sum) -> {
                 if (!sum.equals(before.get(t))) writes.add(t);
             });
+            // the same again: what is another value each time can't be compared
+            var after = changed(before);
+            from.reset();
+            one.cookies(m.one());
+            Thread.sleep(SECOND_MS); // a time in whole seconds must be able to be another one
+            Said again = one.send(m.a());
+            var after2 = changed(before);
+            Set<String> names = new java.util.TreeSet<>(after.keySet());
+            names.addAll(after2.keySet());
+            from.reset();
+            Columns.Changed columns = Columns.compare(place.columns(rules, names), List.of(new Columns.Twice(after, after2, s.outcome().equals(again.outcome()))), rules.ignored());
             List<String> broke = state.entrySet().stream().filter(e -> e.getValue().broken() > none.get(e.getKey()).broken()).map(Map.Entry::getKey).toList();
-            return new Tried.Alone(a, s.status(), null, writes, read, broke);
+            return new Tried.Alone(a, s.status(), null, writes, read, broke, columns);
         }
+    }
+
+    /** Columns that no rule watches in some pair, and that look like an amount, a count, a state or an owner. */
+    Set<String> important() {
+        return important;
     }
 
     /** Columns that got another value each time the same was done alone, so far. */
@@ -394,6 +411,7 @@ public final class PairRunner implements AutoCloseable {
             from.reset();
             Columns.Changed columns = Columns.compare(place.columns(rules, names), after, rules.ignored());
             everyTime.addAll(columns.everyTime());
+            important.addAll(columns.important());
             sideTables.addAll(columns.sideTables());
             if (Stream.of(onlyA, onlyB).allMatch(x -> x.first().equals(none.first()) && x.state().equals(none.state()))) {
                 return notCovered(k, "no rule sees anything change when these actions are done, or they didn't do anything", columns.notWatched());

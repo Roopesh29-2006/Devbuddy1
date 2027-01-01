@@ -21,9 +21,13 @@ final class Tried {
 
     /**
      * One action. {@code failed}: why it didn't work, or null. {@code writes}: tables; {@code reads}: tables, or null when that
-     * can't be seen. {@code broke}: rules that are broken after it, and were not before.
+     * can't be seen. {@code broke}: rules that are broken after it, and were not before. {@code columns}: what it changes and no rule watches.
      */
-    record Alone(Action action, int status, String failed, Set<String> writes, Set<String> reads, List<String> broke) {
+    record Alone(Action action, int status, String failed, Set<String> writes, Set<String> reads, List<String> broke, Columns.Changed columns) {
+        Alone(Action action, int status, String failed, Set<String> writes, Set<String> reads, List<String> broke) {
+            this(action, status, failed, writes, reads, broke, Columns.Changed.NOTHING);
+        }
+
         boolean worked() {
             return failed == null;
         }
@@ -95,6 +99,22 @@ final class Tried {
         if (ideas.size() > BEST) s.append("Other ideas, NOT TESTED:\n");
         for (int i = BEST; i < ideas.size(); i++) s.append("    ").append(line(ideas.get(i))).append('\n');
         return s.toString();
+    }
+
+    /** What the actions changed and no rule watches. */
+    static String blind(List<Alone> all, List<String> ignored) {
+        Set<String> not = new TreeSet<>();
+        Set<String> important = new TreeSet<>();
+        Set<String> every = new TreeSet<>();
+        for (Alone a : all) {
+            not.addAll(a.columns().notWatched());
+            important.addAll(a.columns().important());
+            every.addAll(a.columns().everyTime());
+        }
+        Set<String> technical = new TreeSet<>(not);
+        technical.removeAll(important);
+        return "Changed by these actions, but watched by no rule:\n    looks important: " + Columns.grouped(important) + "\n    looks technical: " + Columns.grouped(technical)
+                + "\n    another value every time, so it can't be compared: " + Columns.grouped(every) + "\nFields: " + Columns.line(not, important, ignored) + "\n";
     }
 
     private static String line(Idea i) {

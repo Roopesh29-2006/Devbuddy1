@@ -76,6 +76,10 @@ class RememberedTest {
         String two = "actions:\n  - {name: buy, request: POST /buy}\n  - {name: add, request: POST /add}\n  - {name: go, request: POST /go, only_prepares: true}\n";
         Actions a = Actions.parse("pairs:\n  - {first: buy, second: add, customers: 1}\n  - {first: buy, second: add, customers: 2}\n  - {first: add, second: add, customers: 2}\n" + two);
         assertEquals(List.of("buy + add (same customer)", "buy + add (two customers)", "add + add (two customers)"), a.pairs().stream().flatMap(p -> a.checks(p).stream()).map(Actions.Check::name).toList());
+        Actions n = Actions.parse("pairs: [{first: buy, second: add, customers: 1}]\nnormal: [{first: add, second: add, customers: 2}]\n" + two);
+        assertEquals(List.of("add + add (two customers)"), n.normal().stream().map(Actions.Check::name).toList());
+        assertThrows(Rules.Unusable.class, () -> Actions.parse("normal: [{first: add, second: add, customers: 2}]\n" + two), "nothing is run");
+        assertThrows(Rules.Unusable.class, () -> Actions.parse("pairs: [{first: add, second: add, customers: 2}]\nnormal: [{first: add, second: add, customers: 2}]\n" + two), "both");
         for (String bad : List.of("[]", "[{first: buy, second: add}]", "[{first: buy, second: add, customers: 3}]", "[{first: buy, second: no, customers: 1}]", "[{first: buy, second: go, customers: 1}]",
                 "[{first: buy, second: add, customers: 1}, {first: buy, second: add, customers: 1}]")) {
             assertThrows(Rules.Unusable.class, () -> Actions.parse("pairs: " + bad + "\n" + two), bad);

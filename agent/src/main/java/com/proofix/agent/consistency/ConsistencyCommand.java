@@ -57,11 +57,15 @@ public final class ConsistencyCommand {
             Approver person = new ConsoleApprover(answers, out);
             if (!lines) return check(service, repo, lock, once, answers, out, person, person);
             if (lock.actions().login() != null) throw new Rules.Unusable("a password can't be typed here, so let the test customers sign up in the copy instead of \"login\"");
-            List<String> copy = new ArrayList<>(lock.shown().stream().filter(s -> s.startsWith("Command run") || s.startsWith("Start command")).toList());
+            List<String> copy = new ArrayList<>(lock.shown().stream().filter(s -> s.startsWith("Command run") || s.startsWith("Variables set") || s.startsWith("Start command")).toList());
             if (once) for (Actions.Action a : lock.actions().all()) copy.add("Done once in the copy: " + a.name());
             return check(service, repo, lock, once, answers, out,
                     new LineApprover(answers, out, copy, lock.checksum()), new LineApprover(answers, out, lock.shown(), lock.checksum()));
-        } catch (Rules.Unusable | IsolatedCopy.Refused | ResetFailed | AngioException | IOException e) {
+        } catch (IsolatedCopy.Refused e) {
+            if (!lines) err.println("consistency: " + e.getMessage());
+            else err.println("consistency: " + e.safe() + (e.safe().equals(e.getMessage()) ? "" : ". The app's own words are not shown here, because they may hold data"));
+            return STOPPED;
+        } catch (Rules.Unusable | ResetFailed | AngioException | IOException e) {
             err.println("consistency: " + (e instanceof IOException ? "the app's folder could not be read" : e.getMessage()));
             return STOPPED;
         } catch (InterruptedException e) {

@@ -48,10 +48,12 @@ record Locked(Actions actions, Rules rules, PostgresSetup postgres, String start
             for (Check k : checks) out.add("Test: " + k.name() + ", up to " + runs + " runs");
             if (checks.isEmpty()) out.add("Test only if both change the same data: " + p.name());
         }
+        for (Check k : actions.normal()) out.add("Not run, because you call it normal: " + k.name());
         for (String r : rules.names()) out.add("Rule: " + r);
         for (String i : rules.ignored()) out.add("Not compared, by the rules file: " + i);
         if (actions.nextPage() != null) out.add("Page opened after every try: " + actions.nextPage());
         if (postgres != null) for (String c : postgres.commands()) out.add("Command run in the copy: " + c);
+        if (postgres != null) out.add("Variables set for the copy: " + String.join(", ", new java.util.TreeSet<>(postgres.env().keySet())));
         out.add("Start command: " + (start.isBlank() ? "the one DevBuddy finds" : start));
         return out;
     }

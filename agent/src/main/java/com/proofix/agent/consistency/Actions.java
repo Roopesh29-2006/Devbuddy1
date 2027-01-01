@@ -23,6 +23,8 @@ import java.util.regex.Pattern;
  * next_page: /profile                           optional: an ordinary page that is opened after every try, before the verdict
  * pairs:                                        optional: exactly these are checked, and no others
  *   - {first: buy, second: buy, customers: 1}   1: one customer does both; 2: two customers
+ * normal:                                       optional: pairs that the person called normal; not run, but named
+ *   - {first: buy, second: look, customers: 2}
  * actions:
  *   - name: buy
  *     touches: [basket, stock]                  what it changes, from the two lists; left out: not known
@@ -35,7 +37,7 @@ import java.util.regex.Pattern;
  * </pre>
  * Never a password or a cookie of a real account: this file is not secret.
  */
-public record Actions(Login login, List<Action> all, Set<String> personal, String nextPage, List<Check> exact) {
+public record Actions(Login login, List<Action> all, Set<String> personal, String nextPage, List<Check> exact, List<Check> normal) {
 
     public record Login(String page, String members) {}
 
@@ -76,7 +78,7 @@ public record Actions(Login login, List<Action> all, Set<String> personal, Strin
 
     public static Actions parse(String text) throws Unusable {
         if (!(Rules.yaml(text) instanceof Map<?, ?> top) || !(top.get("actions") instanceof List<?> list) || list.isEmpty()) throw new Unusable("the actions file needs a list named \"actions\"");
-        for (Object k : top.keySet()) if (!Set.of("login", "actions", "personal", "shared", "next_page", "pairs").contains(String.valueOf(k))) throw new Unusable("the actions file: unknown word \"" + k + "\"");
+        for (Object k : top.keySet()) if (!Set.of("login", "actions", "personal", "shared", "next_page", "pairs", "normal").contains(String.valueOf(k))) throw new Unusable("the actions file: unknown word \"" + k + "\"");
         Login login = null;
         if (top.get("login") != null) {
             if (!(top.get("login") instanceof Map<?, ?> l) || !l.keySet().equals(Set.of("page", "members"))) throw new Unusable("login needs a page and a members page, and nothing else");
@@ -118,7 +120,8 @@ public record Actions(Login login, List<Action> all, Set<String> personal, Strin
         Set<String> before = new java.util.HashSet<>();
         for (Action a : out) before.add(a.name());
         for (Action a : out) for (String n : a.needs()) if (!before.contains(n) || n.equals(a.name())) throw new Unusable("the action \"" + a.name() + "\" needs \"" + n + "\", which is not another action");
-        Actions all = new Actions(login, List.copyOf(out), personal, next, exact(top.get("pairs"), out));
+        Actions all = new Actions(login, List.copyOf(out), personal, next, exact(top.get("pairs"), out), exact(top.get("normal"), out));
+        for (Check k : all.normal()) if (all.exact().isEmpty() || all.exact().contains(k)) throw new Unusable("a pair can't be normal and be run too, and something must be run");
         for (Action a : out) all.first(a, new ArrayList<>());
         if (all.pairs().isEmpty()) throw new Unusable("every action only prepares, so there is nothing to check");
         return all;

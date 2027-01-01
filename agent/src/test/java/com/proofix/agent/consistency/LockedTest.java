@@ -65,7 +65,7 @@ class LockedTest {
     @Test
     void everythingThatIsLockedIsShown() throws Exception {
         assertEquals(List.of("Test: buy + buy (two customers), up to 60 runs", "Rule: stock", "Not compared, by the rules file: stock.changed", "Page opened after every try: /home",
-                "Command run in the copy: python manage.py migrate", "Start command: run"), lock("run", 60).shown());
+                "Command run in the copy: python manage.py migrate", "Variables set for the copy: DB", "Start command: run"), lock("run", 60).shown());
     }
 
     @Test

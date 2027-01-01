@@ -36,6 +36,7 @@ import java.util.TreeSet;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.regex.Pattern;
 import java.util.function.Consumer;
 import java.util.stream.Stream;
 
@@ -76,8 +77,21 @@ public final class IsolatedCopy implements AutoCloseable {
 
     /** Why there is no safe copy, in words for the person. */
     public static final class Refused extends Exception {
+        private final String safe;
+
         Refused(String why) {
-            super(why);
+            this(why, "");
+        }
+
+        /** {@code detail}: words of the app itself, which may hold its data: for the person only. */
+        Refused(String why, String detail) {
+            super(why + detail);
+            this.safe = why;
+        }
+
+        /** Without the app's own words, for everyone else than the person. */
+        public String safe() {
+            return safe;
         }
     }
 
@@ -129,6 +143,15 @@ public final class IsolatedCopy implements AutoCloseable {
         this.said = checks.resolve("said");
     }
 
+    private static final Pattern SETUP = Pattern.compile("(\\.mcp\\.json|CLAUDE\\.md|devbuddy\\.yml|\\.claude/.*|\\.perf/.*)");
+
+    /** A file that sets up Claude Code or DevBuddy, in the app's folder or at the top of the repository: no code of the app. */
+    static boolean setup(String changed, String inRepo) {
+        if (changed.contains(" -> ")) return false; // renamed: one of the two may be the app's
+        String name = changed.replaceAll("^\"|\"$", "");
+        return SETUP.matcher(name).matches() || !inRepo.isEmpty() && name.startsWith(inRepo + "/") && SETUP.matcher(name.substring(inRepo.length() + 1)).matches();
+    }
+
     /** Asks, makes the copy, starts it and {@linkplain #check checks} it. */
     public static IsolatedCopy open(PolyglotRepoService service, RepoAnalysis app, Request q, Approver approver, Consumer<String> say,
                                     Map<String, String> env) throws Refused {
@@ -140,8 +163,12 @@ public final class IsolatedCopy implements AutoCloseable {
             Path data = service.paths().root();
             Git git = new Git(folder, data.resolve("worktrees").resolve(".no-hooks"), env);
             Path top = git.toplevel();
-            if (top == null) throw new Refused(Copies.NOT_A_REPO);
-            List<String> changed = Copies.changed(git, top);
+            if (top == null) {
+                throw new Refused(git.ownedByAnother() ? "git refuses this folder, because another user of this computer owns it. If you trust it, run this yourself: git config --global --add safe.directory \""
+                        + folder.toString().replace('\\', '/') + "\"" : Copies.NOT_A_REPO);
+            }
+            String inRepo = top.toRealPath().relativize(folder.toRealPath()).toString().replace('\\', '/');
+            List<String> changed = Copies.changed(git, top).stream().filter(name -> !setup(name, inRepo)).toList();
             if (!changed.isEmpty()) {
                 throw new Refused("Your folder has uncommitted changes; commit or stash them first, so the copy is exactly your code. Changed: "
                         + String.join(", ", changed.subList(0, Math.min(3, changed.size()))) + (changed.size() > 3 ? " and " + (changed.size() - 3) + " more" : ""));
@@ -254,8 +281,8 @@ public final class IsolatedCopy implements AutoCloseable {
             if (seen.watched().isEmpty()) throw new Refused(NOT_WATCHED);
             if (!ended || p.exitValue() != 0) {
                 String last = new String(Files.readAllBytes(log), StandardCharsets.UTF_8).strip().lines().reduce((x, y) -> y).orElse("no output");
-                throw new Refused("the command \"" + String.join(" ", words) + "\" " + (ended ? "failed" : "took longer than " + COMMAND_MINUTES + " minutes") + ": "
-                        + server.clean(last.substring(0, Math.min(300, last.length()))) + more(seen));
+                throw new Refused("the command \"" + String.join(" ", words) + "\" " + (ended ? "failed" : "took longer than " + COMMAND_MINUTES + " minutes") + more(seen), ": "
+                        + server.clean(last.substring(0, Math.min(300, last.length()))));
             }
         }
         try {
@@ -347,9 +374,9 @@ public final class IsolatedCopy implements AutoCloseable {
             AppStarter.Started s = AppStarter.start(service, there, line, url, health, false, this::line, null, env, false);
             if (s.failure() != null) {
                 Seen seen = seen();
-                throw new Refused(seen.old() != null ? "The app uses Python " + seen.old() + "; keeping a copy away from real data needs Python 3.11 or newer"
-                        : outside(seen) != null ? outside(seen) : "the copy did not start (" + s.failure().lines().findFirst().orElse("").strip()
-                        + "). A copy has only what is in git, .env files and SQLite databases" + more(seen));
+                if (seen.old() != null) throw new Refused("The app uses Python " + seen.old() + "; keeping a copy away from real data needs Python 3.11 or newer");
+                if (outside(seen) != null) throw new Refused(outside(seen));
+                throw new Refused("the copy did not start. A copy has only what is in git, .env files and SQLite databases" + more(seen), " (" + s.failure().lines().findFirst().orElse("").strip() + ")");
             }
             baseUrl = LoopbackGuard.check(url).toString();
             running = s.analysis();

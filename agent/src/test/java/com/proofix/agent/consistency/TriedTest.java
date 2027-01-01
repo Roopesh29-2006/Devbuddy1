@@ -73,6 +73,16 @@ class TriedTest {
     }
 
     @Test
+    void amountsStatesAndOwnersAreNamedFirst() {
+        for (String x : List.of("quantity", "total_incl_tax", "status", "orderState", "owner_id", "user_id")) assertTrue(Columns.important(x, false), x);
+        for (String x : List.of("num_seats", "taken")) assertTrue(Columns.important(x, true) && !Columns.important(x, false), x);
+        for (String x : List.of("id", "country_id", "sort", "version")) assertFalse(Columns.important(x, true), x);
+        for (String x : List.of("first_name", "notes", "statement", "hash")) assertFalse(Columns.important(x, false), x);
+        assertEquals("2 important fields not watched: quantity, status. 1 technical field left out.", Columns.line(Set.of("a.quantity", "b.status", "b.hash"), new java.util.TreeSet<>(Set.of("a.quantity", "b.status")), List.of()));
+        assertEquals("2 important fields not watched: a.n, b.n.", Columns.line(Set.of("a.n", "b.n"), new java.util.TreeSet<>(Set.of("a.n", "b.n")), List.of()));
+    }
+
+    @Test
     void noClashIsNeverCalledImpossible() throws Exception {
         Actions a = actions("a", "b", "c");
         List<Alone> all = new ArrayList<>(List.of(did(a, "a", Set.of(), Set.of("note")), did(a, "b", Set.of(), null)));

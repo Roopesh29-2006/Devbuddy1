@@ -62,7 +62,7 @@ test("the hook tells the mode, once; every mode but the normal one is automatic"
   assert.match(automatic()!, /hook did not run/, "a note counts once");
   for (const mode of ["auto", "acceptEdits", "dontAsk", "bypassPermissions", "plan", undefined]) {
     await hook(mode);
-    assert.match(automatic()!, /decides without asking/, String(mode));
+    assert.match(automatic()!, /Turn auto mode off with Shift\+Tab, then ask again/, String(mode));
   }
   noteMode("default", Date.now() - 16 * 60_000);
   assert.match(automatic()!, /too old/);

@@ -61,6 +61,7 @@ final class ConsistencyTry {
             List<String> skipped = ideas.stream().filter(i -> remembered.isNormal(Remembered.test(actions, i.check()))).map(i -> i.check().name()).toList();
             ideas.removeIf(i -> skipped.contains(i.check().name()));
             out.print(Tried.text(all, left, normal, ideas, skipped));
+            if (all.stream().anyMatch(Tried.Alone::worked)) out.print(Tried.blind(all, rules.ignored()));
             return all.stream().allMatch(Tried.Alone::worked) ? ConsistencyCheck.CLEAN : ConsistencyCheck.NOT_CLEAN;
         } finally {
             place.close();

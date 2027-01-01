@@ -20,7 +20,8 @@ const MAX_HINT_SYMBOLS = 6;
 /** DevBuddy's tools that need a person's yes. */
 const CHECK_TOOL = /^mcp__.+__check_app/;
 /** `devbuddy consistency check`, also with the jar: "y" could be piped into it. The mode note is the hook's alone. */
-const STARTS_CHECK = /\bconsistency["']?\s+["']?(?:check|try)\b|claude-mode\.json/i;
+const STARTS_CHECK = /\bconsistency["'`]*\s+["'`]*(?:check|try)\b|claude-mode\.json|\bremembered\.json|[\\/]checks[\\/]check-(?:try|run)-/i;
+const WRITES_FILE = /^(?:Write|Edit|MultiEdit|NotebookEdit)$/;
 
 /** The user names a tool, or pastes a command: there is nothing left to route. */
 const DIRECT_ORDER = new RegExp(
@@ -77,6 +78,10 @@ async function promptHint(prompt: string, cwd: string): Promise<string | null> {
   ].join("\n");
 }
 
+const deny = (why: string): HookOutput => ({
+  hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: why },
+});
+
 export async function handleHook(input: HookInput): Promise<HookOutput> {
   const event = input.hook_event_name;
   const cwd = input.cwd ?? process.cwd();
@@ -95,19 +100,21 @@ export async function handleHook(input: HookInput): Promise<HookOutput> {
     return null;
   }
 
+  if (event === "PreToolUse" && WRITES_FILE.test(input.tool_name ?? "")) {
+    const file = input.tool_input?.file_path ?? input.tool_input?.notebook_path;
+    if (typeof file !== "string") return null;
+    const { keptFile } = await import("./askPerson.js");
+    return keptFile(path.resolve(cwd, file)) ? deny("This file belongs to DevBuddy's question to the person, so Claude can't change it.") : null;
+  }
+
   const command = input.tool_input?.command;
   if (typeof command !== "string") return null;
 
   if (event === "PreToolUse") {
     if (STARTS_CHECK.test(command)) {
-      return {
-        hookSpecificOutput: {
-          hookEventName: event,
-          permissionDecision: "deny",
-          permissionDecisionReason:
-            "A check of the app needs a person's yes in the question window, so it can't be started from here. Use DevBuddy's check_app tools, or let the person run this command in their own terminal.",
-        },
-      };
+      return deny(
+        "A check of the app needs a yes in the question window, so it can't be started, and its files can't be changed, from here. Use DevBuddy's check_app tools, or let the person run this command in their own terminal."
+      );
     }
     if (input.tool_input?.run_in_background) return null;
     const [{ ownFilters }, { wrapCommand }] = await Promise.all([import("./filters.js"), import("./wrapScript.js")]);

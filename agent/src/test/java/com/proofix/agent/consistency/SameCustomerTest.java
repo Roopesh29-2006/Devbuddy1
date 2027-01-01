@@ -526,6 +526,7 @@ class SameCustomerTest {
         assertTrue(about("change batch + change batch (two customers)").contains("NOT COVERED: no rule sees anything change") && about("change batch + change batch (two customers)").contains("part (batch)"), said);
         assertTrue(said.contains("\nChanges every time, so not compared: part (changed_at).\n") && said.contains("\nIgnored by the rules file: none.\n"), said);
         assertFalse(said.contains(": clean"), said);
+        assertTrue(said.contains("\nFields: 0 important fields not watched. 2 technical fields left out.\n"), said);
     }
 
     @Test
@@ -598,6 +599,28 @@ class SameCustomerTest {
         assertTrue(said.contains("    pay: COULDN'T RUN: it failed 4 times"), said);
     }
 
+    /** Before the person is asked: what the actions changed and no rule watches, the amounts first. */
+    @Test
+    void theTryNamesWhatNoRuleWatches() throws Exception {
+        String rules = "rules:\n  - {name: batch, kind: value, table: part, columns: [batch]}\n";
+        assertEquals(ConsistencyCheck.CLEAN, tries(PARTS, rules), said);
+        assertTrue(said.contains("\n    looks important: part (quantity)\n    looks technical: part (changed_by)\n    another value every time, so it can't be compared: part (changed_at)\n"
+                + "Fields: 1 important field not watched: quantity. 1 technical field left out.\n"), said);
+        tries(PARTS, rules + "ignore: [part.quantity]\n");
+        assertTrue(said.contains("Fields: 0 important fields not watched. 1 technical field left out. Left out on purpose by the rules file: part.quantity.\n"), said);
+        tries(PARTS, QUANTITY);
+        assertTrue(said.contains("    looks important: none\n"), said);
+    }
+
+    private int tries(String actions, String rules) throws Exception {
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        try {
+            return ConsistencyTry.run(place(), Actions.parse(actions), Rules.parse(rules), Map.of(), q -> true, Remembered.of(dir.resolve("home"), dir), new PrintStream(bytes, true, StandardCharsets.UTF_8));
+        } finally {
+            said = bytes.toString(StandardCharsets.UTF_8);
+        }
+    }
+
     @Test
     void whatIsNormalIsAskedOnceAndNeverHiddenSilently() throws Exception {
         String shop = "shared: [stock]\nactions:\n  - {name: preorder, request: POST /preorder, touches: [stock]}\n";
@@ -619,6 +642,9 @@ class SameCustomerTest {
 
     @Test
     void aTestThatIsNormalIsNotRunButNamed() throws Exception {
+        check("pairs: [{first: wish, second: wish, customers: 1}]\nnormal: [{first: last, second: last, customers: 2}]\nactions:\n  - {name: last, request: POST /last}\n  - {name: wish, request: POST /wish}\n");
+        assertTrue(said.contains("last + last (two customers): HIDDEN, because you said this is normal"), said);
+        assertTrue(Remembered.of(dir.resolve("home"), dir).normal().stream().anyMatch(x -> x.what().equals("last + last (two customers)")));
         String shop = "shared: [stock]\nactions:\n  - {name: last, request: POST /last, touches: [stock]}\n";
         Actions a = Actions.parse(shop);
         Remembered.of(dir.resolve("home"), dir).normal(Remembered.test(a, a.checks(a.pairs().get(0)).get(0)));

@@ -9,6 +9,7 @@ import {
 } from "./packetCap.js";
 import { registerCodeTools } from "./codeTools.js";
 import { registerPerfTools } from "./perfTools.js";
+import { registerCheckAppTools } from "./checkApp.js";
 
 const compiler = new ContextCompiler({ diskCache: true });
 
@@ -243,6 +244,7 @@ server.tool(
 
 registerCodeTools(server, compiler);
 registerPerfTools(server, undefined, undefined, compiler);
+registerCheckAppTools(server);
 
 server.registerPrompt(
   "compile_for_task",
