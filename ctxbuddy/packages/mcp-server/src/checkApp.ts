@@ -18,6 +18,8 @@ import { storeDir } from "./store.js";
  */
 
 const MAX_STORIES = 5;
+/** More actions than this come in groups on the page. */
+const LONG = 10;
 /** As DevBuddy counts them for a full check. */
 const RUNS = 60;
 /** When DevBuddy gave no time for a test. */
@@ -71,6 +73,10 @@ interface CheckJob {
   stories: { story: Story; chosen: boolean; normal?: boolean }[];
   /** What Claude suspects and DevBuddy can't test, with the reason. */
   suspects: Suspect[];
+  /** Offered after the results; each needs a yes of its own. */
+  next: Story[];
+  /** The check of those, when the person wanted it. */
+  then?: CheckJob;
   /** What the person answered on the page of the results. */
   answers: string[];
   /** The question about the copy, as it was shown. */
@@ -128,17 +134,38 @@ function copyLines(q: Question): string[] {
 
 const DONE_ONCE = "Done once in the copy: ";
 
+/** Why it stopped, in one line for the person. DevBuddy's last words say it. */
+export function stoppedBecause(lines: string[]): string {
+  const last = (what: RegExp) => [...lines].reverse().find((l) => what.test(l));
+  const said = last(/^consistency: /)?.slice("consistency: ".length) ?? last(/^(?:DevBuddy (?:could|stopped)|The files could not|The copy tried)/);
+  return said ? said.replace(/\s+/g, " ").trim().replace(/^[a-z]/, (c) => c.toUpperCase()) : "DevBuddy ended without saying why.";
+}
+
+interface Listed {
+  name: string;
+  request: string;
+  group: string;
+}
+const listed = (actions: string): Listed[] =>
+  ((parse(actions) as { actions?: Record<string, unknown>[] } | null)?.actions ?? []).map((a) => ({ name: String(a.name), request: String(a.request), group: a.group === undefined || a.group === null ? "" : String(a.group).trim() }));
+
 /** The real request behind each name, because the names are Claude's. */
 function requests(files: Files): string[] {
-  const all = (parse(files.actions) as { actions?: { name?: unknown; request?: unknown }[] }).actions ?? [];
-  return all.map((a) => `"${String(a.name)}" is the request ${String(a.request)}`);
+  return listed(files.actions).map((a) => `"${a.name}" is the request ${a.request}`);
 }
 
 function copyPage(q: Question, files: Files): Shown {
+  const names = q.covers.filter((c) => c.startsWith(DONE_ONCE)).map((c) => c.slice(DONE_ONCE.length));
+  const long = names.length > LONG;
+  const of = new Map(listed(files.actions).map((a) => [a.name.trim(), a.group || "Other"]));
+  const groups = new Map<string, string[]>();
+  for (const n of long ? names : []) groups.set(of.get(n.trim()) ?? "Other", [...(groups.get(of.get(n.trim()) ?? "Other") ?? []), n]);
+  const covers = [...requests(files), ...copyLines(q), ...q.covers.filter((c) => !c.startsWith(DONE_ONCE))];
   return {
     title: "May I copy your app and try these actions once?",
-    lines: [COPY, ...q.covers.filter((c) => c.startsWith(DONE_ONCE)).map((c) => `\u2022 ${c.slice(DONE_ONCE.length)}`)],
-    covers: { title: "Your yes covers this and nothing else:", lines: [...requests(files), ...copyLines(q), ...q.covers.filter((c) => !c.startsWith(DONE_ONCE))] },
+    lines: [COPY, ...(long ? [`These are ${names.length} actions. Click on a part to see them.`] : names.map((n) => `\u2022 ${n}`))],
+    ...(long ? { groups: [...groups].map(([title, lines]) => ({ title: `${title} (${lines.length})`, lines })) } : {}),
+    covers: { title: long ? "Your yes covers this and nothing else: click to see all of it" : "Your yes covers this and nothing else:", lines: covers, closed: long },
     yes: "Yes",
     no: "No",
   };
@@ -211,7 +238,7 @@ export class CheckJobs {
 
   private job(kind: CheckJob["kind"], repoPath: string, files: Files, start: string, stories: CheckJob["stories"]): CheckJob {
     const id = `check-${kind}-${new Date().toISOString().replace(/[-:]/g, "").replace(/\..*$/, "")}-${randomBytes(2).toString("hex")}`;
-    const job: CheckJob = { id, kind, repoPath, dir: path.join(storeDir(), "checks", id), files, start, state: "asking", lines: [], stories, suspects: [], answers: [], seconds: 0 };
+    const job: CheckJob = { id, kind, repoPath, dir: path.join(storeDir(), "checks", id), files, start, state: "asking", lines: [], stories, suspects: [], next: [], answers: [], seconds: 0 };
     fs.mkdirSync(job.dir, { recursive: true });
     this.jobs.set(id, job);
     return job;
@@ -240,23 +267,46 @@ export class CheckJobs {
     }).then(() => {
       job.seconds = (Date.now() - from) / 1000;
       if (job.state === "done") page?.show({ title: "The actions were tried", lines: ["Claude now writes the tests. Another page opens with them. You can close this one."] });
-      else if (job.state === "stopped") page?.show({ title: "DevBuddy stopped", lines: ["The actions could not be tried. Claude tells you why. You can close this page."] });
+      else if (job.state === "stopped") page?.show({ title: "DevBuddy stopped", lines: [`Why: ${stoppedBecause(job.lines)}`, "You can close this page."] });
     });
     return job;
   }
 
   /** The tests: first the page, and only after the yes anything else. */
-  run(jar: string, tried: CheckJob, stories: Story[], suspects: Suspect[] = []): CheckJob {
+  run(jar: string, tried: CheckJob, stories: Story[], suspects: Suspect[] = [], next: Story[] = [], title = "What should I test in your app?", atEnd: () => void = () => undefined): CheckJob {
     const job = this.job("run", tried.repoPath, tried.files, tried.start, stories.map((story) => ({ story, chosen: false })));
     job.suspects = suspects;
-    void this.tests(jar, job, tried).catch(() => {
-      if (!ended(job)) job.state = "stopped";
-      job.lines.push("DevBuddy stopped because of a problem of its own.");
-    });
+    job.next = next;
+    const shown: { page?: PersonPage } = {};
+    void this.tests(jar, job, tried, title, shown)
+      .catch(() => {
+        job.lines.push("DevBuddy stopped because of a problem of its own.");
+        if (!ended(job)) job.state = "stopped";
+        shown.page?.show(this.results(job));
+      })
+      .finally(atEnd);
     return job;
   }
 
-  private async tests(jar: string, job: CheckJob, tried: CheckJob): Promise<void> {
+  /** The person asked for the next tests on the page of the results: a new page, a new yes, a new copy. */
+  private more(jar: string, job: CheckJob, tried: CheckJob, page: PersonPage): { text: string; again: boolean } {
+    const offer = this.offer(job);
+    if (!offer || this.busy()) return { text: "Another check is running. Try again when it has ended.", again: true };
+    job.then = this.run(jar, tried, job.next, [], [], "What should I test next in your app?", () => {
+      const then = job.then!;
+      const text = then.state === "done" ? "The results of the next tests are on their own page." : then.state === "not run" ? `${then.notRun!} ${offer.text}` : `The next tests stopped. ${stoppedBecause(then.lines)}`;
+      page.offer({ text, button: then.state === "done" ? "" : offer.button });
+    });
+    return { text: "Another page opens with the next tests. Nothing runs before you say yes there.", again: false };
+  }
+
+  private offer(job: CheckJob): After["more"] {
+    const n = job.next.length;
+    if (job.state !== "done" || n === 0) return undefined;
+    return { text: n === 1 ? "One more good test is left. I ask you again before it runs." : `${n} more good tests are left. I ask you again before they run.`, button: n === 1 ? "Test the next one" : `Test the next ${n}` };
+  }
+
+  private async tests(jar: string, job: CheckJob, tried: CheckJob, title: string, shown: { page?: PersonPage }): Promise<void> {
     const stories = job.stories.map((s) => s.story);
     const times = new Map(tried.lines.flatMap((l) => {
       const m = /^Takes at most about (\d+) s: (.+)$/.exec(l);
@@ -267,7 +317,7 @@ export class CheckJobs {
     const setup = setupLines(tried.files, tried.copy!);
     const page = await PersonPage.ask(
       {
-        title: "What should I test in your app?",
+        title,
         lines: [],
         choices: stories.map((s) => ({ title: s.story, detail: `Must stay true: ${s.stays_true}` })),
         after: [`This takes at most about ${minutes(testing + tried.seconds)}, less with fewer tests.`, COPY],
@@ -281,6 +331,7 @@ export class CheckJobs {
       this.open,
       this.times
     );
+    shown.page = page;
     const said = await page.answer();
     if (!said.yes) {
       job.notRun = reason(said);
@@ -342,6 +393,7 @@ export class CheckJobs {
       this.save(job);
       return yes ? "You said that this is right. I won't ask again." : "You said that this is not right. Claude gets to know it.";
     };
+    page.onMore = () => this.more(jar, job, tried, page);
     page.show(this.results(job));
   }
 
@@ -379,7 +431,7 @@ export class CheckJobs {
         for (const f of made) fs.rmSync(f);
         job.lines.push("The files could not be added, so nothing was added. Is one of them there already?");
         this.end(job, "stopped");
-        page.show({ title: "Nothing was added", lines: ["The files could not be written. Claude tells you why."] });
+        page.show({ title: "Nothing was added", lines: [`Why: ${stoppedBecause(job.lines)}`] });
         return;
       }
       const names = files.map((f) => f.path).join(", ");
@@ -396,10 +448,11 @@ export class CheckJobs {
 
   private results(job: CheckJob): After {
     if (job.state === "not run") return { title: job.notRun!.split(/[:.] ?/)[0], lines: [job.notRun!] };
-    if (job.state === "stopped") return { title: "DevBuddy stopped", lines: ["There is no result. Claude tells you why."] };
+    if (job.state === "stopped") return { title: "DevBuddy stopped", lines: ["There is no result.", `Why: ${stoppedBecause(job.lines)}`] };
     const rows: Row[] = job.stories.map(({ story, chosen }) => (chosen ? { title: story.story, ...result(job.lines, testName(story)) } : { title: story.story, text: "Not tested: you didn't tick it.", problem: false }));
     return {
       title: "The results",
+      more: this.offer(job),
       lines: [],
       rows: [...rows, ...twice(job).map((a) => ({ title: a, text: "", problem: false, question: "Pressing this twice saves it twice. Is that right in your app?" }))],
       foot: [...(fields(job) ? [fields(job)!] : []), "No problem found means that none of these tries went wrong, not that none ever can.", "The app itself was not changed.", ...job.suspects.map(suspect)],
@@ -493,6 +546,7 @@ function view(job: CheckJob): string {
   if (job.state === "stopped" && job.lines.some((l) => l.includes("database outside itself"))) {
     out.push("The app's database is outside its folder, so a copy would use the real one. Offer the person a small test setup, and show it with check_app_setup: it adds new files only, and only after their yes.");
   }
+  if (job.state === "done" && job.next.length && !job.then) out.push(`The page of the results offers the person the next ${job.next.length}: ${job.next.map(testName).join("; ")}. They are NOT TESTED. Tell the person about the button. If they use it, call check_app_status with this jobId for the results; never start them yourself.`);
   if (ended(job)) out.push(`Full report, with every field that was not watched: ${path.join(job.dir, "report.txt")}`, LIMITS);
   else out.push("Call check_app_status with this jobId until it is done. Don't answer for the person, and don't look for the page.");
   return out.join("\n");
@@ -561,6 +615,13 @@ export function registerCheckAppTools(mcp: McpServer, jobs = new CheckJobs(), ja
       const why = changed(path.resolve(repoPath));
       if (why) return text(why, true);
       if (jobs.busy()) return running();
+      let all: Listed[] = [];
+      try {
+        all = listed(actions);
+      } catch {
+        // DevBuddy itself says what is wrong with the text
+      }
+      if (all.length > LONG && all.some((a) => !a.group)) return text(`There are ${all.length} actions. Give each one a group, one or two plain words for its part of the app, such as group: Notes, so that the person's page stays short.`, true);
       const job = jobs.try(jar, path.resolve(repoPath), { actions: actions.replace(/^---\s*\n/, ""), rules, ...(postgres === undefined ? {} : { postgres }) }, start ?? "");
       await attend(job, waitMs);
       return text(view(job));
@@ -594,23 +655,25 @@ export function registerCheckAppTools(mcp: McpServer, jobs = new CheckJobs(), ja
     }
   );
 
+  const story = z.object({
+    story: z.string().min(5).max(200).describe("One short plain sentence about two things that happen at the same moment, for a person who knows no code"),
+    stays_true: z.string().min(5).max(200).describe('What must stay true, in the same plain words, like "one desk belongs to one person"'),
+    first: z.string().describe("Name of an action"),
+    second: z.string().describe("Name of an action; the same one is allowed"),
+    customers: z.union([z.literal(1), z.literal(2)]).describe("1: one customer does both; 2: two customers"),
+  });
+
   mcp.tool(
     "check_app_run",
     `Third step: shows the person up to ${MAX_STORIES} short stories on a page in their browser, and after their yes tests exactly the ticked ones in a new safe copy. Code decides what is wrong, no AI. Report its result as it is, with everything that was not tested, not watched or hidden.`,
     {
       tryId: z.string().describe("The jobId of the finished check_app_try"),
-      stories: z
-        .array(
-          z.object({
-            story: z.string().min(5).max(200).describe("One short plain sentence about two things that happen at the same moment, for a person who knows no code"),
-            stays_true: z.string().min(5).max(200).describe('What must stay true, in the same plain words, like "one desk belongs to one person"'),
-            first: z.string().describe("Name of an action"),
-            second: z.string().describe("Name of an action; the same one is allowed"),
-            customers: z.union([z.literal(1), z.literal(2)]).describe("1: one customer does both; 2: two customers"),
-          })
-        )
-        .min(1)
-        .max(MAX_STORIES),
+      stories: z.array(story).min(1).max(MAX_STORIES),
+      next: z
+        .array(story)
+        .max(MAX_STORIES)
+        .optional()
+        .describe('The stories for the numbers 6 and up of the try, under "Next". The page of the results offers them to the person, who says yes or no to them on a page of their own'),
       not_tested: z
         .array(
           z.object({
@@ -621,12 +684,15 @@ export function registerCheckAppTools(mcp: McpServer, jobs = new CheckJobs(), ja
         .max(20)
         .describe("Everything you suspect that has no action and rule. What DevBuddy can test doesn't belong here: write the action and the rule instead. Empty when there is nothing"),
     },
-    async ({ tryId, stories, not_tested }) => {
+    async ({ tryId, stories, next, not_tested }) => {
       const jar = jarFinder();
       if (!jar) return text(NO_JAR, true);
       const tried = jobs.get(tryId);
       if (!tried || tried.kind !== "try" || tried.state !== "done" || !tried.copy) return text("Finish check_app_try first, in this session.", true);
-      const clean = stories.map((s) => ({ ...s, story: s.story.replace(/\s+/g, " ").trim(), stays_true: s.stays_true.replace(/\s+/g, " ").trim() }));
+      const tidy = (all: Story[]) => all.map((s) => ({ ...s, story: s.story.replace(/\s+/g, " ").trim(), stays_true: s.stays_true.replace(/\s+/g, " ").trim() }));
+      const now = tidy(stories);
+      const later = tidy(next ?? []);
+      const clean = [...now, ...later];
       if (new Set(clean.map(testName)).size < clean.length) return text("Two stories are the same test.", true);
       const names = new Set(((parse(tried.files.actions) as { actions?: { name?: unknown }[] }).actions ?? []).map((a) => String(a.name)));
       const unknown = clean.flatMap((s) => [s.first, s.second]).find((n) => !names.has(n));
@@ -635,6 +701,15 @@ export function registerCheckAppTools(mcp: McpServer, jobs = new CheckJobs(), ja
       const copies = tried.lines.slice(tried.lines.findIndex((l) => l.startsWith("The same stories in another way")) >>> 0);
       const copy = clean.find((s) => [testName(s), testName({ ...s, first: s.second, second: s.first })].some((n) => copies.some((l) => l.startsWith(`    ${n}: `))));
       if (copy) return text(`"${copy.story}" is the same story as one on the list, in another way. Take the numbered ones from the list "worth a test": each brings another part of the app.`, true);
+      const numbered = tried.lines.flatMap((l) => {
+        const m = /^ {4}(\d+)\. (.+ \((?:same customer|two customers)\)): /.exec(l);
+        return m ? [{ n: Number(m[1]), name: m[2] }] : [];
+      });
+      const two = numbered.filter((x) => x.n <= MAX_STORIES && x.name.endsWith("(two customers)"));
+      if (two.length && now.every((s) => s.customers === 1)) return text(`All your stories are about one customer. At least one must be about two different people: take ${two.map((x) => `"${x.name}"`).join(" or ")} from the list.`, true);
+      const left = numbered.filter((x) => x.n > MAX_STORIES);
+      const without = left.filter((x) => !clean.some((s) => testName(s) === x.name));
+      if (without.length) return text(`Write a story for each of these too, in "next": ${without.map((x) => `"${x.name}"`).join(", ")}. The person is offered them after the results.`, true);
       if (jobs.tries(tried.repoPath) < 2) {
         const first = [
           ...(/^[1-9]\d* important/.test(fields(tried) ?? "") ? [`${fields(tried)} Add rules for the important ones, or put those that don't matter on the ignore list of the rules.`] : []),
@@ -643,7 +718,7 @@ export function registerCheckAppTools(mcp: McpServer, jobs = new CheckJobs(), ja
         if (first.length) return text(`Not yet. ${first.join(" ")} Then call check_app_try again. What is still open after that is shown to the person.`, true);
       }
       const line = (s: string) => s.replace(/\s+/g, " ").trim().replace(/([^.!?])$/, "$1.");
-      const job = jobs.run(jar, tried, clean, (not_tested ?? []).map((s) => ({ suspicion: line(s.suspicion), why: line(s.why) })));
+      const job = jobs.run(jar, tried, now, (not_tested ?? []).map((s) => ({ suspicion: line(s.suspicion), why: line(s.why) })), later);
       await attend(job, waitMs);
       return text(view(job));
     }
@@ -654,10 +729,11 @@ export function registerCheckAppTools(mcp: McpServer, jobs = new CheckJobs(), ja
     "Progress and result of check_app_try or check_app_run. Waits up to 45 seconds, so call it again instead of sleeping.",
     { jobId: z.string() },
     async ({ jobId }) => {
-      const job = jobs.get(jobId);
-      if (!job) return text("No such check in this session.", true);
+      const first = jobs.get(jobId);
+      if (!first) return text("No such check in this session.", true);
+      const job = first.then ?? first;
       await attend(job, waitMs);
-      return text(view(job));
+      return text(job === first ? view(job) : `The person asked for the next tests on the page of ${first.id}:\n${view(job)}`);
     }
   );
   return jobs;

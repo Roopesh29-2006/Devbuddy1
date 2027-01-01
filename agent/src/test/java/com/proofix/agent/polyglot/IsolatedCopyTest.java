@@ -55,6 +55,10 @@ class IsolatedCopyTest {
             def buy():
                 rows("update item set stock = stock - 1")
                 return "ok"
+            @app.get("/print/<path:what>")
+            def say(what):
+                print("the app says", what, flush=True)
+                return "ok"
             def tries(what, port):
                 if what == "network": socket.create_connection(("127.0.0.1", port), 2)
                 if what == "remote": socket.socket().connect(("192.0.2.1", 80))
@@ -188,6 +192,34 @@ class IsolatedCopyTest {
         }
         assertEquals(before, folder());
         nothingLeft();
+    }
+
+    /** The app prints it before DevBuddy has read it, then again, written in other ways, and after a new start. */
+    @Test
+    void whatTheAppGaveACustomerIsNotInTheLogOfWhatItPrints() throws Exception {
+        repo("'app.db'");
+        String token = "CANARY/tok3n+Zq8Wv5Lm";
+        try (PolyglotRepoService service = new PolyglotRepoService(dir.resolve("data"))) {
+            try (IsolatedCopy copy = open(service)) {
+                send(copy, "GET", "/print/early-" + token);
+                copy.hide(token);
+                copy.hide("ok"); // too short for a secret
+                send(copy, "GET", "/print/later-" + token);
+                send(copy, "GET", "/print/escaped-" + java.net.URLEncoder.encode(java.net.URLEncoder.encode(token, java.nio.charset.StandardCharsets.UTF_8), java.nio.charset.StandardCharsets.UTF_8));
+                copy.restart();
+                send(copy, "GET", "/print/again-" + token);
+            }
+        }
+        String logs = "";
+        try (Stream<Path> all = Files.walk(dir.resolve("data"))) {
+            for (Path f : all.filter(Files::isRegularFile).toList()) {
+                String text = new String(Files.readAllBytes(f), java.nio.charset.StandardCharsets.ISO_8859_1);
+                assertFalse(text.contains("tok3n"), f + "\n" + text);
+                if (f.getFileName().toString().endsWith(".log")) logs += text;
+            }
+        }
+        for (String x : List.of("early-***", "later-***", "escaped-***", "again-***")) assertTrue(logs.contains("the app says " + x), x + " in\n" + logs);
+        assertTrue(said.stream().noneMatch(s -> s.contains("could not clean")), said.toString());
     }
 
     @Test

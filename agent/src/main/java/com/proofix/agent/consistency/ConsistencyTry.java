@@ -75,7 +75,9 @@ final class ConsistencyTry {
             for (String s : silent) out.print("\"" + s + "\" comes first for others, and alone " + Tried.SILENT + "\n");
             out.print(Tried.missing(all, rules));
             if (all.stream().anyMatch(Tried.Alone::worked)) out.print(Tried.blind(all, rules.ignored()));
-            for (Tried.Idea i : Tried.best(ideas)) { // for the question before the tests
+            List<Tried.Idea> offered = new ArrayList<>(Tried.best(ideas));
+            offered.addAll(Tried.next(ideas, Tried.best(ideas)));
+            for (Tried.Idea i : offered) { // for the question before the tests
                 double ms = runner.estimateMs(i.check(), PairRunner.RUNS);
                 if (ms > 0) out.print("Takes at most about " + Math.max(1, Math.round(ms / 1000)) + " s: " + i.check().name() + "\n");
             }

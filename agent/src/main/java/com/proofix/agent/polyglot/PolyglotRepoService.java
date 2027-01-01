@@ -249,6 +249,7 @@ public final class PolyglotRepoService implements AutoCloseable {
     /** The container of a running app that was started with Docker, else null. */
     private DockerApp managedContainer;
     private volatile AppLog appLog;
+    private volatile Path appLogFile;
     private volatile Thread appLogThread;
 
     private Path notes() {
@@ -343,6 +344,7 @@ public final class PolyglotRepoService implements AutoCloseable {
                 Path logsDir = workspaceRoot.resolve("logs");
                 Files.createDirectories(logsDir);
                 logFile = logsDir.resolve("app-" + id + ".log");
+                appLogFile = logFile;
 
                 boolean inFolder = request.repoPath() != null && Files.isDirectory(request.repoPath());
                 ProcessBuilder pb = new ProcessBuilder(inFolder ? CommandWords.resolveIn(request.startCommand(), request.repoPath())
@@ -751,6 +753,29 @@ public final class PolyglotRepoService implements AutoCloseable {
     public void goLog() {
         AppLog log = appLog;
         if (log != null) log.go();
+    }
+
+    /** After {@link #awaitLogEnd}: cleans every line that the last started app has saved. False when that wasn't possible. */
+    public boolean cleanSavedLog(java.util.function.UnaryOperator<String> by) {
+        Path log = appLogFile;
+        if (log == null || !Files.exists(log)) return true;
+        Path clean = log.resolveSibling(log.getFileName() + ".clean");
+        try (BufferedReader in = Files.newBufferedReader(log, StandardCharsets.UTF_8); BufferedWriter out = Files.newBufferedWriter(clean, StandardCharsets.UTF_8)) {
+            for (String line; (line = in.readLine()) != null; ) {
+                out.write(by.apply(line));
+                out.newLine();
+            }
+        } catch (IOException e) {
+            LocalFiles.delete(List.of(clean));
+            return false;
+        }
+        try {
+            Files.move(clean, log, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            return true;
+        } catch (IOException e) {
+            LocalFiles.delete(List.of(clean));
+            return false;
+        }
     }
 
     /** After a stop: until the app's last lines are written. */

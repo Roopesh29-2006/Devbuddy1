@@ -28,12 +28,14 @@ export interface Shown {
   lines?: string[];
   /** Each with a box that is ticked. */
   choices?: { title: string; detail: string }[];
+  /** Long lists, closed: a click on the title opens one. */
+  groups?: { title: string; lines: string[] }[];
   /** Whole files, shown as they are. */
   files?: { name: string; text: string }[];
   /** Between the boxes and the buttons. */
   after?: string[];
   /** Small, below: what a yes covers, all of it. */
-  covers?: { title: string; lines: string[] };
+  covers?: { title: string; lines: string[]; closed?: boolean };
   yes: string;
   no: string;
   /** What a closed page is called; else "Not run". */
@@ -50,7 +52,10 @@ export interface Row {
   question?: string;
 }
 
-export type After = { title: string; lines: string[]; rows?: Row[]; foot?: string[] };
+export type After = { title: string; lines: string[]; rows?: Row[]; foot?: string[]; more?: { text: string; button: string } };
+
+/** A list that is closed; the browser opens it with a click, without a script. */
+const fold = (title: string, lines: string[]): string => `<details><summary>${plain(title)}</summary><ul>${lines.map((l) => `<li>${plain(l)}</li>`).join("")}</ul></details>`;
 
 /** Tells the browser to open the link; the answer is why it couldn't, or null. Never the link itself. */
 export type OpenLink = (link: string) => Promise<string | null>;
@@ -88,7 +93,7 @@ const STYLE = `:root{color-scheme:light dark}body{font:17px/1.5 system-ui,sans-s
 h1{font-size:1.6rem;line-height:1.25}label,.row{display:block;border:1px solid #8886;border-radius:.6rem;padding:.9rem 1rem;margin:.7rem 0}
 label{cursor:pointer}label input{width:1.2rem;height:1.2rem;margin-right:.6rem;vertical-align:-.15rem}b{font-weight:600}.d{display:block;margin:.3rem 0 0 1.95rem}
 .row .d{margin-left:0}button{font:inherit;font-weight:600;padding:.6rem 1.3rem;border-radius:.6rem;border:1px solid #8888;margin:.4rem .6rem .4rem 0;cursor:pointer}
-button.yes{background:#1a6b3c;border-color:#1a6b3c;color:#fff}pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:.85rem;border:1px solid #8886;border-radius:.6rem;padding:.9rem 1rem}.small{font-size:.88rem;opacity:.85;margin-top:2rem}.small li,li{overflow-wrap:anywhere}.p{color:#b3261e}
+button.yes{background:#1a6b3c;border-color:#1a6b3c;color:#fff}pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:.85rem;border:1px solid #8886;border-radius:.6rem;padding:.9rem 1rem}.small{font-size:.88rem;opacity:.85;margin-top:2rem}.small li,li{overflow-wrap:anywhere}.p{color:#b3261e}details{border:1px solid #8886;border-radius:.6rem;padding:.6rem 1rem;margin:.5rem 0}summary{cursor:pointer;font-weight:600}
 @media(prefers-color-scheme:dark){.p{color:#ffb4ab}}`;
 
 /** Reloads when there is something new, and tells the server that the page is still open. */
@@ -114,6 +119,9 @@ export class PersonPage {
   onNormal?: (row: number) => Promise<string | null>;
   /** The same for the answer to the question of a row. */
   onQuestion?: (row: number, yes: boolean) => Promise<string | null>;
+
+  /** The person wants what the page offers last; the answer is what the page says then, and `again`: the button stays. */
+  onMore?: () => { text: string; again: boolean };
 
   private constructor(private readonly shown: Shown, private readonly closedMs: number) {
     this.server = http.createServer((q, r) => {
@@ -148,6 +156,11 @@ export class PersonPage {
   show(after: After): void {
     this.after = after;
     for (const r of this.open) r.write("event: new\ndata: 1\n\n");
+  }
+
+  /** Changes only what the page offers last; the rest stays as the person left it. */
+  offer(more: After["more"]): void {
+    if (this.after) this.show({ ...this.after, more });
   }
 
   close(): void {
@@ -197,11 +210,12 @@ export class PersonPage {
       return this.send(r, 200, this.html(nonce), { "Content-Type": "text/html; charset=utf-8", "Content-Security-Policy": csp, "X-Frame-Options": "DENY" });
     }
     if (q.method === "GET" && what === "events") return this.listen(r);
-    if (q.method !== "POST" || !["answer", "normal", "question"].includes(what)) return this.send(r, 404, "There is nothing here.");
+    if (q.method !== "POST" || !["answer", "normal", "question", "more"].includes(what)) return this.send(r, 404, "There is nothing here.");
     if (q.headers.origin !== this.origin) return no(); // a browser always names it here
     const form = await this.body(q);
     if (!form || !same(form.get("token") ?? "", this.token)) return no();
     if (what === "normal") await this.normal(Number(form.get("row") ?? "x"));
+    else if (what === "more") this.more();
     else if (what === "question") await this.question(Number(form.get("row") ?? "x"), form.get("answer"));
     else {
       // The first answer stays; a second click only sees the page again.
@@ -231,6 +245,13 @@ export class PersonPage {
     const text = await this.onNormal(row).catch(() => null);
     if (text === null) it.normal = false;
     it.text = text ?? `${it.text} (DevBuddy could not keep that this is normal.)`;
+  }
+
+  private more(): void {
+    const it = this.after?.more;
+    if (!it?.button || !this.onMore) return;
+    const { text, again } = this.onMore();
+    this.after!.more = { text, button: again ? it.button : "" };
   }
 
   private async question(row: number, answer: string | null): Promise<void> {
@@ -289,11 +310,13 @@ export class PersonPage {
                   : ""
               }</div>`
           )
-          .join("")}<div class="small">${p(a.foot)}</div>`
-      : `<h1>${plain(s.title)}</h1><form method="post" action="answer" autocomplete="off"><button name="answer" value="" hidden></button>${hidden}${p(s.lines)}${(s.choices ?? [])
+          .join("")}${
+          a.more ? `<div class="row"><span class="d">${plain(a.more.text)}</span>${a.more.button ? `<form method="post" action="more">${hidden}<button>${plain(a.more.button)}</button></form>` : ""}</div>` : ""
+        }<div class="small">${p(a.foot)}</div>`
+      : `<h1>${plain(s.title)}</h1><form method="post" action="answer" autocomplete="off"><button name="answer" value="" hidden></button>${hidden}${p(s.lines)}${(s.groups ?? []).map((g) => fold(g.title, g.lines)).join("")}${(s.choices ?? [])
           .map((c, i) => `<label><input type="checkbox" name="choice" value="${i}" checked><b>${plain(c.title)}</b><span class="d">${plain(c.detail)}</span></label>`)
           .join("")}${(s.files ?? []).map((f) => `<p><b>${plain(f.name)}</b></p><pre>${f.text.split("\n").map((l) => l.split("\t").map(plain).join("\t")).join("\n")}</pre>`).join("")}${p(s.after)}<p><button class="yes" name="answer" value="yes">${plain(s.yes)}</button><button name="answer" value="no">${plain(s.no)}</button></p>${
-          s.covers ? `<div class="small"><p>${plain(s.covers.title)}</p><ul>${s.covers.lines.map((l) => `<li>${plain(l)}</li>`).join("")}</ul></div>` : ""
+          s.covers?.closed ? `<div class="small">${fold(s.covers.title, s.covers.lines)}</div>` : s.covers ? `<div class="small"><p>${plain(s.covers.title)}</p><ul>${s.covers.lines.map((l) => `<li>${plain(l)}</li>`).join("")}</ul></div>` : ""
         }</form>`;
     return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>DevBuddy</title><style nonce="${nonce}">${STYLE}</style></head><body>${body}<p id="gone" class="p"></p><script nonce="${nonce}">${SCRIPT}</script></body></html>`;
   }

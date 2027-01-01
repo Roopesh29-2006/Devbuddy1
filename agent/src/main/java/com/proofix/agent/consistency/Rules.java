@@ -235,6 +235,18 @@ public final class Rules {
                 .map(r -> harms.get(r.name())).min(java.util.Comparator.naturalOrder()).orElse(Harm.OTHER);
     }
 
+    /** True when a rule about one of these tables says this harm. */
+    boolean harm(Set<String> tables, Harm harm) {
+        Set<String> low = low(tables.stream().map(t -> t.replace("\"", "")).toList());
+        return all.stream().anyMatch(r -> harms.get(r.name()) == harm && low.contains(r.table().toLowerCase(Locale.ROOT)));
+    }
+
+    /** True when one of these tables has something that can run out: a rule says that it never goes below zero. */
+    boolean runsOut(Set<String> tables) {
+        Set<String> low = low(tables.stream().map(t -> t.replace("\"", "")).toList());
+        return all.stream().anyMatch(r -> r.kind() == Kind.NEVER_NEGATIVE && low.contains(r.table().toLowerCase(Locale.ROOT)));
+    }
+
     /** True when a rule about one of these tables binds rows or numbers together, so that two different actions can break it. */
     boolean relates(Set<String> tables) {
         Set<String> low = low(tables.stream().map(t -> t.replace("\"", "")).toList());

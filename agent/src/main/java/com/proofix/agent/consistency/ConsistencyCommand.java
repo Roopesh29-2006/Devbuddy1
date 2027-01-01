@@ -162,7 +162,7 @@ public final class ConsistencyCommand {
 
     /** The only place that knows how the app was started. */
     private static PairRunner.Place place(IsolatedCopy copy) throws ResetFailed {
-        return new PlaceWithFiles(database(copy), copy.root(), copy.beside(), () -> databases(copy));
+        return new PlaceWithFiles(database(copy), copy.root(), copy.beside(), () -> databases(copy), copy::hide);
     }
 
     private static List<Path> databases(IsolatedCopy copy) throws ResetFailed {

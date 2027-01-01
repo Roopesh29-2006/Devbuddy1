@@ -50,17 +50,19 @@ final class Person {
 
     private final URI base;
     private final String refused;
+    private final java.util.function.Consumer<String> hide;
     private final int number;
     private final HttpClient http = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).connectTimeout(Duration.ofSeconds(5))
             .followRedirects(HttpClient.Redirect.NEVER).proxy(HttpClient.Builder.NO_PROXY).build();
     private Map<String, String> cookies = new LinkedHashMap<>();
 
     Person(String baseUrl, int number) throws AngioException {
-        this(baseUrl, number, LOCKED);
+        this(baseUrl, number, LOCKED, s -> { });
     }
 
-    /** {@code refused}: what an answer says when the database refused the overlap. */
-    Person(String baseUrl, int number, String refused) throws AngioException {
+    /** {@code refused}: what an answer says when the database refused the overlap. {@code hide} hears every token before it is sent. */
+    Person(String baseUrl, int number, String refused, java.util.function.Consumer<String> hide) throws AngioException {
+        this.hide = hide;
         this.refused = refused;
         this.base = LoopbackGuard.check(baseUrl);
         this.number = number;
@@ -180,6 +182,7 @@ final class Person {
             if (script.find()) value = script.group(1);
         }
         if (value == null || !value.matches("[\\x21-\\x7e]{1,2000}")) throw new NoToken("the page has no value named " + named + ", which the request needs");
+        hide.accept(value);
         return value;
     }
 

@@ -636,6 +636,17 @@ class SameCustomerTest {
         }
     }
 
+    /** Whoever started the app hears the secret, so that the app's own output doesn't keep it. */
+    @Test
+    void aSecretOfThePageIsNamedToWhoeverKeepsTheLog() throws Exception {
+        java.nio.file.Path root = java.nio.file.Files.createDirectory(dir.resolve("copy"));
+        List<String> hidden = new java.util.concurrent.CopyOnWriteArrayList<>();
+        PairRunner.Place place = new PlaceWithFiles(place(), root, dir.resolve("beside"), () -> List.of(db), hidden::add);
+        String shop = "actions:\n  - {name: save, request: POST /guarded, json: {a: 1}, from: /form, token: {header: X-Secret, named: pageSecret}}\n";
+        ConsistencyTry.run(place, Actions.parse(shop), Rules.parse(RULES), Map.of(), q -> true, Remembered.of(dir.resolve("home"), dir), new PrintStream(new ByteArrayOutputStream()));
+        assertEquals(java.util.Set.of("s3cret"), java.util.Set.copyOf(hidden));
+    }
+
     /** Doing it again after the first one has ended saves it again: only the person knows whether that is right. */
     @Test
     void savedTwoTimesIsAQuestionAndNoBug() throws Exception {

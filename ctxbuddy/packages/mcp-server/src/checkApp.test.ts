@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { PassThrough } from "node:stream";
 import { after, test } from "node:test";
-import { changed, checksum, CheckJobs, registerCheckAppTools, result, type SpawnCheck } from "./checkApp.js";
+import { changed, checksum, CheckJobs, registerCheckAppTools, result, stoppedBecause, type SpawnCheck } from "./checkApp.js";
 import { BEGIN, FORMAT, LIMITS, SAY_FIRST, SKILL } from "./checkAppText.js";
 import { handleHook } from "./hookLogic.js";
 import { runCheckAppSetup, runSetup, SECRETS } from "./setup.js";
@@ -161,6 +161,99 @@ test("page 1 says first that it is a copy, and the start command is in the small
   assert.ok(at("May I copy your app") < at("I test a copy. Your app and your data are not changed."));
   assert.ok(at("I test a copy.") < at("\u2022 a"));
   assert.ok(at(">No</button>") < at('<div class="small">') && at('<div class="small">') < at("Start command: x"));
+});
+
+const listedAs = (...names: string[]) => `Worth a test, different parts of the app first (x):\n${names.map((n, i) => `${i === 5 ? "Next, offered to the person after the results, NOT TESTED yet:\n" : ""}    ${i + 1}. ${n}: both change t (stock)\n`).join("")}`;
+const until = async (what: () => boolean) => {
+  for (let i = 0; i < 300 && !what(); i++) await new Promise((r) => setTimeout(r, 10));
+  assert.ok(what(), "it did not come");
+};
+
+test("a useful story about two different people must be among the stories", async () => {
+  const s = setup((html) => (html.includes("What should I test") ? ALL : "answer=yes"), java({ fields: listedAs("a + b (same customer)", "b + b (two customers)") }));
+  const tryId = jobId(await s.call("check_app_try", INPUT));
+  const own = STORIES.map((x) => ({ ...x, customers: 1 }));
+  assert.match(await s.call("check_app_run", { tryId, stories: own }), /At least one must be about two different people: take "b \+ b \(two customers\)" from the list/);
+  assert.equal(s.pages.length, 1);
+  assert.match(await s.call("check_app_run", { tryId, stories: STORIES }), /state: done/);
+  const none = setup((html) => (html.includes("What should I test") ? ALL : "answer=yes"), java({ fields: listedAs("a + b (same customer)") }));
+  assert.match(await none.call("check_app_run", { tryId: jobId(await none.call("check_app_try", INPUT)), stories: own }), /state: done/, "no such story, no refusal");
+});
+
+test("when DevBuddy stops, the page itself says why in one line", async () => {
+  const stops = (when: "try" | "run"): Java => (args, out, answers, end) => {
+    if (args.includes("try") !== (when === "try")) return java()(args, out, answers, end);
+    out.write(question(args, COPY, ["Start command: x", ...(when === "try" ? ["Done once in the copy: a", "Done once in the copy: b"] : [])]));
+    answers.once("data", () => (out.write("Made a temporary copy.\nconsistency: the copy's address\n"), out.write("consistency: the copy could not be started <again>\n"), end(1)));
+  };
+  const first = setup(() => "answer=yes", stops("try"));
+  assert.match(await first.call("check_app_try", INPUT), /state: stopped/);
+  assert.match(await first.see[0](), /DevBuddy stopped<\/h1><p>Why: The copy could not be started &lt;again&gt;<\/p>/);
+  const second = setup((html) => (html.includes("What should I test") ? ALL : "answer=yes"), stops("run"));
+  assert.match(await second.call("check_app_run", { tryId: jobId(await second.call("check_app_try", INPUT)), stories: STORIES }), /state: stopped/);
+  assert.match(await second.see[1](), /There is no result\.<\/p><p>Why: The copy could not be started/);
+  assert.equal(stoppedBecause(["DevBuddy could not start java: x"]), "DevBuddy could not start java: x");
+  assert.equal(stoppedBecause([]), "DevBuddy ended without saying why.");
+  for (const page of [await first.see[0](), await second.see[1]()]) assert.doesNotMatch(page, /Claude tells you why/);
+});
+
+test("more than ten actions come in closed groups with their numbers, and everything that the yes covers is one click away", async () => {
+  const many = (n: number, group: (i: number) => string) => `actions:\n${Array.from({ length: n }, (_, i) => `  - {name: act ${i}, request: POST /p${i}${group(i)}}\n`).join("")}`;
+  const plays = (n: number): Java => (args, out, answers, end) => {
+    out.write(question(args, COPY, ["Start command: x", ...Array.from({ length: n }, (_, i) => `Done once in the copy: act ${i}`)]));
+    answers.once("data", () => end(0));
+  };
+  const long = setup(() => "answer=yes", plays(12));
+  const some = many(12, (i) => (i < 7 ? ", group: Notes" : i < 11 ? ", group: My account" : ""));
+  assert.match(await long.call("check_app_try", { ...INPUT, actions: some }), /There are 12 actions\. Give each one a group/);
+  assert.equal(long.pages.length, 0);
+  await long.call("check_app_try", { ...INPUT, actions: many(12, (i) => (i < 7 ? ", group: Notes" : ", group: My account")) });
+  const page = long.pages[0];
+  const part = (title: string) => page.slice(page.indexOf(`<summary>${title}</summary>`), page.indexOf("</details>", page.indexOf(`<summary>${title}</summary>`)));
+  assert.equal((part("Notes (7)").match(/<li>/g) ?? []).length, 7);
+  assert.equal((part("My account (5)").match(/<li>/g) ?? []).length, 5);
+  const covers = part("Your yes covers this and nothing else: click to see all of it");
+  for (let i = 0; i < 12; i++) assert.ok(covers.includes(`&quot;act ${i}&quot; is the request POST /p${i}<`), `act ${i}`);
+  for (const x of ["Start command: x", "abc1234", "local.cfg"]) assert.ok(covers.includes(x), x);
+  assert.ok(!page.includes("\u2022 act") && page.includes("These are 12 actions."));
+  const short = setup(() => "answer=yes", plays(10));
+  await short.call("check_app_try", { ...INPUT, actions: many(10, () => "") });
+  assert.ok(!short.pages[0].includes("<details>") && short.pages[0].includes("\u2022 act 9"));
+});
+
+test("the next stories are offered after the results, and run only after a new yes", async () => {
+  const actions = `actions:\n${["a", "b", "c", "d"].map((n) => `  - {name: ${n}, request: POST /${n}}\n`).join("")}`;
+  const names = ["a + a (two customers)", "a + b (same customer)", "b + b (two customers)", "a + b (two customers)", "a + a (same customer)", "c + c (same customer)", "c + d (two customers)"];
+  const next = [
+    { story: "One person does c two times", stays_true: "c is saved once", first: "c", second: "c", customers: 1 },
+    { story: "Two people do c and d", stays_true: "c and d fit together", first: "c", second: "d", customers: 2 },
+  ];
+  let answer: string | null = "answer=no";
+  const s = setup((html) => (html.includes("What should I test next") ? answer : html.includes("What should I test") ? ALL : "answer=yes"), java({ fields: listedAs(...names) }));
+  const tryId = jobId(await s.call("check_app_try", { ...INPUT, actions }));
+  assert.match(await s.call("check_app_run", { tryId, stories: STORIES }), /Write a story for each of these too, in "next": "c \+ c \(same customer\)", "c \+ d \(two customers\)"/);
+  const t = await s.call("check_app_run", { tryId, stories: STORIES, next });
+  assert.match(t, /state: done[\s\S]*offers the person the next 2: c \+ c \(same customer\); c \+ d \(two customers\)\. They are NOT TESTED/);
+  const id = jobId(t);
+  assert.match(await s.see[1](), /2 more good tests are left\. I ask you again before they run\.[\s\S]*Test the next 2/);
+  assert.deepEqual([s.pages.length, s.started.length], [2, 2], "nothing starts by itself");
+
+  await s.press[1]("", "more");
+  await s.press[1]("", "more");
+  assert.match(await s.call("check_app_status", { jobId: id }), /The person asked for the next tests[\s\S]*Not run: you said no\./);
+  assert.deepEqual([s.pages.length, s.started.length], [3, 2], "one page, and a no runs nothing");
+  for (const x of [...next.flatMap((n) => [n.story, n.stays_true]), "Test 1: c + c (same customer)", "Run these tests"]) assert.ok(s.pages[2].includes(x), x);
+  assert.ok(!s.pages[2].includes(STORIES[0].story));
+  assert.match(await s.see[1](), /Not run: you said no\. 2 more good tests are left[\s\S]*Test the next 2/, "the person may change their mind");
+
+  answer = "answer=yes&choice=1";
+  await s.press[1]("", "more");
+  await until(() => s.started.length === 3);
+  const then = await s.call("check_app_status", { jobId: id });
+  assert.match(then, /state: done[\s\S]*"One person does c two times".*NOT TESTED, the person didn't tick it/);
+  assert.ok(fs.readFileSync(given(s.started[2], "--actions"), "utf-8").startsWith('pairs: [{"first":"c","second":"d","customers":2}]\n'), "only what was ticked");
+  assert.match(await s.see[1](), /The results of the next tests are on their own page\./);
+  assert.doesNotMatch(await s.see[1](), /Test the next 2/);
 });
 
 test("near-copies are refused as a story, and too few stories come back once", async () => {
@@ -323,7 +416,7 @@ test("git's refusal of another user's folder is named as that, and DevBuddy's ow
 });
 
 test("the texts ask every question of both kinds", () => {
-  for (const q of ["What can run out?", "pressed two times", "two people change the same thing?", "always add up?", "stops halfway?", "arrives late?", "isn't theirs?", "slow with more data?", "Claude suspects this, DevBuddy didn't test it", "needs an action and a rule", "STUCK AT THE START", "adds them only after their yes"]) assert.ok(BEGIN.includes(q), q);
+  for (const q of ["What can run out?", "pressed two times", "two people change the same thing?", "always add up?", "stops halfway?", "arrives late?", "isn't theirs?", "slow with more data?", "Claude suspects this, DevBuddy didn't test it", "needs an action and a rule", "STUCK AT THE START", "adds them only after their yes", "enough for only one of them", "button for the next ones, with a new yes"]) assert.ok(BEGIN.includes(q), q);
 });
 
 test("the texts name no app that was tested and no known bug, and don't promise a person", () => {

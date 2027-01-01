@@ -69,6 +69,9 @@ public final class PairRunner implements AutoCloseable {
         /** Refuses when the copy is no longer kept away from real data. */
         default void check() throws ResetFailed {}
 
+        /** A secret that the app gave a test customer, which a request sends back: what the app prints must not keep it. */
+        default void hide(String secret) {}
+
         /** Ends what this place itself opened; the app goes on. */
         default void close() {}
 
@@ -178,8 +181,8 @@ public final class PairRunner implements AutoCloseable {
         this.rules = rules;
         this.random = new Random(seed);
         String refused = place.refusal() == Answer.CONFLICT ? Person.CONFLICT : Person.LOCKED;
-        this.one = new Person(place.baseUrl(), 1, refused);
-        this.two = new Person(place.baseUrl(), 2, refused);
+        this.one = new Person(place.baseUrl(), 1, refused, place::hide);
+        this.two = new Person(place.baseUrl(), 2, refused, place::hide);
         this.startOne = Map.copyOf(first);
         this.startTwo = Map.copyOf(second);
         place.fits(rules);

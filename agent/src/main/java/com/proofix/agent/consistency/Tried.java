@@ -38,9 +38,10 @@ final class Tried {
     /**
      * A test that is worth it. {@code both}: tables that both change; {@code oneReads}: that one changes and the other only reads.
      * {@code parts}: what the two do, where near-copies of one action are the same; {@code relates}: a rule binds what they share together;
-     * {@code sameNew}: two people add the same new thing, and a rule says that it must be unique.
+     * {@code sameNew}: two people add the same new thing, and a rule says that it must be unique. {@code people}: how much it is about two
+     * different customers: 3 when both take what can run out, 2 for other stock, 1 for the same new thing, 0 for one customer or things of their own.
      */
-    record Idea(Check check, Set<String> both, Set<String> oneReads, Rules.Harm harm, Set<String> parts, boolean relates, boolean sameNew) {
+    record Idea(Check check, Set<String> both, Set<String> oneReads, Rules.Harm harm, Set<String> parts, boolean relates, boolean sameNew, int people) {
         /** The same new thing comes right after money. */
         int rank() {
             return sameNew ? Math.min(harm.ordinal(), Rules.Harm.STOCK.ordinal()) : harm.ordinal();
@@ -66,10 +67,11 @@ final class Tried {
             Rules.Harm harm = rules.harm(tables);
             boolean relates = rules.relates(tables);
             boolean sameNew = a == b && !rules.unique(both).isEmpty() && rules.unique(both).stream().anyMatch(r -> sameFor(a.action(), r.key()));
+            int people = both.isEmpty() ? 0 : rules.runsOut(both) ? 3 : rules.harm(both, Rules.Harm.STOCK) ? 2 : sameNew ? 1 : 0;
             tables.removeAll(both);
             List<Check> how = actions.checks(p);
             if (how.isEmpty()) how = List.of(new Check(p, true, null), new Check(p, false, null)); // the database knows better than the file
-            for (Check k : how) out.add(new Idea(k, both, tables, harm, new TreeSet<>(Set.copyOf(List.of(part(a, by.values()), part(b, by.values())))), relates, sameNew && !k.same()));
+            for (Check k : how) out.add(new Idea(k, both, tables, harm, new TreeSet<>(Set.copyOf(List.of(part(a, by.values()), part(b, by.values())))), relates, sameNew && !k.same(), k.same() ? 0 : people));
         }
         out.sort(Comparator.comparing(Idea::rank).thenComparing(i -> i.both().isEmpty())); // stable: else as in the file
         return out;
@@ -120,10 +122,34 @@ final class Tried {
         return out;
     }
 
-    /** The stories to test: different parts of the app first, and among these the worst harm. */
+    /** The stories to test: different parts of the app first, and among these the worst harm; at least one about two different customers, when there is a useful one. */
     static List<Idea> best(List<Idea> ideas) {
-        List<Idea> left = new ArrayList<>(stories(ideas));
+        List<Idea> out = pick(stories(ideas), List.of());
+        if (out.stream().anyMatch(i -> i.people() > 0)) return out;
+        Set<String> used = new java.util.HashSet<>();
+        out.forEach(i -> used.addAll(i.parts()));
+        ideas.stream().filter(i -> i.people() > 0).min(Comparator.comparingInt((Idea i) -> -i.people()).thenComparing(i -> used.containsAll(i.parts())).thenComparingInt(Idea::rank)).ifPresent(two -> {
+            if (out.size() == BEST) out.remove(BEST - 1); // comes with the next ones
+            out.add(two);
+        });
+        return out;
+    }
+
+    /** Good stories that are left after {@code best}: both change the same, or a rule binds it, and it does harm. */
+    static List<Idea> next(List<Idea> ideas, List<Idea> best) {
+        if (best.size() < BEST) return List.of();
+        return pick(stories(ideas).stream().filter(i -> !shown(i, best) && i.rank() < Rules.Harm.OTHER.ordinal() && (i.relates() || !i.both().isEmpty())).toList(), best);
+    }
+
+    /** True when this story is in the list, also in another way. */
+    private static boolean shown(Idea i, List<Idea> list) {
+        return list.stream().anyMatch(b -> b.parts().equals(i.parts()));
+    }
+
+    private static List<Idea> pick(List<Idea> from, List<Idea> before) {
+        List<Idea> left = new ArrayList<>(from);
         Map<String, Integer> used = new java.util.HashMap<>();
+        before.forEach(i -> i.parts().forEach(p -> used.merge(p, 1, Integer::sum)));
         List<Idea> out = new ArrayList<>();
         while (out.size() < BEST && !left.isEmpty()) {
             Idea next = left.stream().min(Comparator.comparingInt((Idea i) -> again(i, used)).thenComparingInt(Idea::rank)).orElseThrow();
@@ -189,8 +215,13 @@ final class Tried {
         List<Idea> best = best(ideas);
         for (int i = 0; i < best.size(); i++) s.append("    ").append(i + 1).append(". ").append(line(best.get(i))).append('\n');
         if (best.size() < BEST) s.append("Only ").append(best.size()).append(best.size() == 1 ? " story" : " different stories").append(". For more, correct what failed, and write actions for other parts of the app\n");
-        List<Idea> copies = ideas.stream().filter(i -> !best.contains(i) && best.stream().anyMatch(b -> b.parts().equals(i.parts()))).toList();
-        List<Idea> others = stories(ideas).stream().filter(i -> !best.contains(i)).toList();
+        List<Idea> next = next(ideas, best);
+        if (!next.isEmpty()) s.append("Next, offered to the person after the results, NOT TESTED yet:\n");
+        for (int i = 0; i < next.size(); i++) s.append("    ").append(BEST + i + 1).append(". ").append(line(next.get(i))).append('\n');
+        List<Idea> listed = new ArrayList<>(best);
+        listed.addAll(next);
+        List<Idea> copies = ideas.stream().filter(i -> !listed.contains(i) && shown(i, listed)).toList();
+        List<Idea> others = stories(ideas).stream().filter(i -> !shown(i, listed)).toList();
         if (!others.isEmpty()) s.append("Other ideas, one line for each story, NOT TESTED:\n");
         for (Idea i : others) s.append("    ").append(line(i)).append('\n');
         if (!copies.isEmpty()) s.append("The same stories in another way, NOT TESTED:\n");

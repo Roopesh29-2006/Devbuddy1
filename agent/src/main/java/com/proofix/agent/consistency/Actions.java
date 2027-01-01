@@ -70,7 +70,7 @@ public record Actions(Login login, List<Action> all, Set<String> personal, Strin
     /** Pages that change something on purpose when they are only opened. */
     private static final Pattern CHANGES = Pattern.compile("(?i).*[/_.=-](log-?out|sign-?out|log-?off|delete|remove|unsubscribe|cancel|confirm)([/_.?&=-].*|$)");
     private static final Pattern REQUEST = Pattern.compile("(GET|POST|PUT|PATCH|DELETE) (/\\S*)");
-    private static final Set<String> KEYS = Set.of("name", "request", "form", "json", "from", "needs", "only_prepares", "touches", "buys", "token");
+    private static final Set<String> KEYS = Set.of("name", "request", "form", "json", "from", "needs", "only_prepares", "touches", "buys", "token", "group");
 
     public static Actions read(Path file) throws Unusable {
         try {
@@ -117,6 +117,8 @@ public record Actions(Login login, List<Action> all, Set<String> personal, Strin
             List<String> needs = new ArrayList<>();
             if (m.get("needs") instanceof List<?> l) l.forEach(x -> needs.add(String.valueOf(x)));
             else if (m.get("needs") != null) throw new Unusable("the action \"" + name + "\": needs is a list of action names");
+            // only for the person's page: which part of the app it is
+            if (m.get("group") != null && !(m.get("group") instanceof String g && g.strip().matches("\\P{Cntrl}{1,40}"))) throw new Unusable("the action \"" + name + "\": group is one or two words, such as Shopping");
             Set<String> touches = m.get("touches") == null ? null : things(m.get("touches"), "touches of \"" + name + "\"");
             if (touches != null) for (String t : touches) if (!personal.contains(t) && !shared.contains(t)) throw new Unusable("the action \"" + name + "\" touches \"" + t + "\", which is not in the lists personal or shared");
             out.add(new Action(name, request.group(1), path(request.group(2), name), form, json, m.get("from") == null ? null : path(m.get("from"), name), List.copyOf(needs), Boolean.TRUE.equals(m.get("only_prepares")), touches == null ? null : List.copyOf(touches), Boolean.TRUE.equals(m.get("buys")), token(m.get("token"), name)));

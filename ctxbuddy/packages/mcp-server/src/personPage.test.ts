@@ -78,6 +78,28 @@ test("a wrong host, origin, secret, cookie or token is refused, and answers noth
   p.page.close();
 });
 
+test("long lists are closed, and what the page offers last is pressed once and needs the page's own token", async () => {
+  const p = await opened({ ...SHOWN, groups: [{ title: "Notes <2>", lines: ["<b>x</b>"] }], covers: { title: "all", lines: ["one"], closed: true } });
+  assert.ok(p.html.text.includes("<details><summary>Notes &lt;2&gt;</summary><ul><li>&lt;b&gt;x&lt;/b&gt;</li></ul></details>"), p.html.text);
+  assert.ok(p.html.text.includes("<details><summary>all</summary><ul><li>one</li></ul></details>") && !/<details[^>]* open/.test(p.html.text));
+  let pressed = 0;
+  p.page.onMore = () => (pressed++, { text: "it opens", again: false });
+  const press = (token = p.token) => p.post(`token=${token}`, {}, "more");
+  await press();
+  await p.post(`token=${p.token}&answer=yes&choice=0`);
+  p.page.show({ title: "The results", lines: [], more: { text: "2 are left", button: "Test the next 2" } });
+  const now = async () => (await send(p.at, { headers: { cookie: p.cookie } })).text;
+  assert.match(await now(), /2 are left[\s\S]*Test the next 2/);
+  await press("0");
+  assert.equal(pressed, 0);
+  await press();
+  await press();
+  assert.equal(pressed, 1);
+  assert.match(await now(), /it opens/);
+  assert.doesNotMatch(await now(), /Test the next 2/);
+  p.page.close();
+});
+
 test("one answer for each page: the first one stays", async () => {
   const p = await opened();
   await p.post(`token=${p.token}&answer=no`);

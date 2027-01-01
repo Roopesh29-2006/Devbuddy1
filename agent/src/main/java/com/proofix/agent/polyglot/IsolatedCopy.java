@@ -132,6 +132,11 @@ public final class IsolatedCopy implements AutoCloseable {
     private final AtomicLong saves = new AtomicLong();
     /** Logged in to this copy: only what must not reach its log is still known. */
     private final List<TestLogin> accounts = new java.util.concurrent.CopyOnWriteArrayList<>();
+    /** Shorter is no secret, and blanking it would spoil ordinary words. */
+    private static final int SECRET = 6;
+    /** What the copy gave a test customer and a request sends back, and how to find each in a line of the log. */
+    private final java.util.Set<String> hidden = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    private final List<Pattern> tokens = new java.util.concurrent.CopyOnWriteArrayList<>();
     private boolean loggedIn;
     private String commit;
     private boolean reads;
@@ -410,6 +415,7 @@ public final class IsolatedCopy implements AutoCloseable {
     /** Stops the copy and starts it again on the same files and address. */
     public void restart() throws Refused {
         service.stopApp();
+        cleanSavedLog();
         if (!RepoProof.portFree(baseUrl)) throw new Refused("the copy's address is still in use, so it could not be started again");
         try {
             start.go();
@@ -423,11 +429,30 @@ public final class IsolatedCopy implements AutoCloseable {
         }
     }
 
+    /** From now on this value is not in the log of what the copy prints; lines from before are cleaned when the copy stops. */
+    public void hide(String secret) {
+        if (secret.length() < SECRET || !hidden.add(secret)) return;
+        tokens.add(BlankOut.of(List.of(secret)));
+        if (tokens.size() == 1) cleanLog();
+    }
+
+    private String withoutTokens(String line) {
+        for (Pattern p : tokens) line = BlankOut.clean(p, line);
+        return line;
+    }
+
+    /** The app may have printed a value before DevBuddy read it on the page. */
+    private void cleanSavedLog() {
+        if (tokens.isEmpty()) return;
+        service.awaitLogEnd();
+        if (!service.cleanSavedLog(this::withoutTokens)) say.accept("DevBuddy could not clean the log of what the copy printed. It may hold a token of a test customer.");
+    }
+
     private void cleanLog() {
-        if (accounts.isEmpty()) return;
+        if (accounts.isEmpty() && tokens.isEmpty()) return;
         service.cleanLog(l -> {
             for (TestLogin a : accounts) l = a.clean(l);
-            return l;
+            return withoutTokens(l);
         }, () -> { });
         service.goLog();
     }
@@ -619,6 +644,9 @@ public final class IsolatedCopy implements AutoCloseable {
         closed = true;
         service.stopApp();
         if (!accounts.isEmpty()) service.awaitLogEnd();
+        cleanSavedLog();
+        tokens.clear();
+        hidden.clear();
         accounts.forEach(TestLogin::forget);
         if (server != null) {
             server.close();
