@@ -14,6 +14,7 @@ import java.io.File;
 import java.io.PrintStream;
 import java.io.StringReader;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
@@ -111,10 +112,7 @@ class PostgresPairsTest {
         return said.substring(at, m.find(at) ? m.start() : said.length());
     }
 
-    /** Two groups, because every action is also paired with every other one of its group. */
-    @ParameterizedTest
-    @ValueSource(strings = {"careless careful deadlock", "voucher strict first"})
-    void everyPlantedFaultLandsInItsOwnBucket(String group) throws Exception {
+    private static void flaskAndPostgres() {
         boolean there = false;
         try {
             Process p = new ProcessBuilder(PYTHON, "-c", "import flask, psycopg2, sys; sys.exit(sys.version_info < (3, 11))").redirectErrorStream(true)
@@ -124,6 +122,13 @@ class PostgresPairsTest {
             // no Python here
         }
         assumeTrue(there, "Flask with Python 3.11 and psycopg2 are not installed");
+    }
+
+    /** Two groups, because every action is also paired with every other one of its group. */
+    @ParameterizedTest
+    @ValueSource(strings = {"careless careful deadlock", "voucher strict first"})
+    void everyPlantedFaultLandsInItsOwnBucket(String group) throws Exception {
+        flaskAndPostgres();
         TempRepo repo = new TempRepo(dir.resolve("app"));
         repo.write("requirements.txt", "flask\n").write("app.py", APP).write("fill.py", FILL).commit("first");
         List<String> names = List.of(group.split(" "));
@@ -155,6 +160,47 @@ class PostgresPairsTest {
             }
         }
         assertTrue(said.contains("Checked on a private PostgreSQL server") && !said.contains("SQLite lets"), said);
+        assertEquals("", repo.git("status", "--porcelain"));
+    }
+
+    private static String again(PolyglotRepoService service, TempRepo repo) throws Exception {
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        ConsistencyCommand.again(service, repo.dir, false, new BufferedReader(new StringReader("y\ny\n")), new PrintStream(bytes, true, StandardCharsets.UTF_8));
+        return bytes.toString(StandardCharsets.UTF_8);
+    }
+
+    /** Every check has a server of its own, filled by the same commands. */
+    @Test
+    void theLastCheckIsDoneAgainOnANewServer() throws Exception {
+        flaskAndPostgres();
+        TempRepo repo = new TempRepo(dir.resolve("app"));
+        repo.write("requirements.txt", "flask\n").write("app.py", APP).write("fill.py", FILL).commit("first");
+        Path actions = Files.writeString(dir.resolve("a.yml"), "pairs: [{first: careless, second: careless, customers: 2}, {first: voucher, second: voucher, customers: 2}]\n"
+                + "actions:\n  - {name: careless, request: POST /careless}\n  - {name: voucher, request: POST /voucher}\n");
+        Path rules = Files.writeString(dir.resolve("r.yml"), RULES);
+        Path postgres = Files.writeString(dir.resolve("p.yml"), "env: {SHOP_DB: \"{url}\"}\ncommands: [" + PYTHON + " fill.py]\n");
+        String sale = "careless + careless (two customers)\n    Before: Problem: wrong data in ";
+        String voucher = "voucher + voucher (two customers)\n    Before: Problem: wrong data in ";
+        try (PolyglotRepoService service = new PolyglotRepoService(dir.resolve("data"))) {
+            Locked lock = Locked.read(actions, rules, postgres, PYTHON + " -m flask --app app run", 12);
+            ConsistencyCommand.check(service, repo.dir, lock, false, new BufferedReader(new StringReader("")), new PrintStream(new ByteArrayOutputStream()), q -> true, q -> true);
+
+            repo.write("app.py", APP + "# nothing is better\n").commit("fixes nothing");
+            String said = again(service, repo);
+            assertTrue(said.contains("Still there: " + sale) && said.contains("Still there: " + voucher), said);
+            assertTrue(said.contains("Checked on a private PostgreSQL server"), said);
+
+            String fixed = APP.replace("n = one(k, \"select have from stock where id = 1\"); meet()\n        k.execute(\"update stock set have = %s where id = 1\", (n - 1,))\n    return redirect(\"/\")\n@app.post(\"/careful\")",
+                    "time.sleep(0.03)\n        k.execute(\"update stock set have = have - 1 where id = 1\")\n    return redirect(\"/\")\n@app.post(\"/careful\")");
+            assertFalse(fixed.equals(APP));
+            repo.write("app.py", fixed).commit("one real fix");
+            said = again(service, repo);
+            assertTrue(said.contains("Not found again in 12 tries: " + sale), said);
+            assertTrue(said.contains("Still there: " + voucher), "the other one was not touched\n" + said);
+        } catch (IsolatedCopy.Refused e) {
+            assumeTrue(!e.getMessage().contains("is not installed here"), e.getMessage());
+            throw e;
+        }
         assertEquals("", repo.git("status", "--porcelain"));
     }
 
