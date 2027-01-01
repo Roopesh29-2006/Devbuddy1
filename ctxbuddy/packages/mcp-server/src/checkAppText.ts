@@ -32,6 +32,9 @@ Then:
 8. What you suspect comes last, under the words "Claude suspects this, DevBuddy didn't test it", each with the file and line and why it was not tested. Never mix it with the results, and never call it a bug that was found.
 9. When good stories are left, the page of the results has a button for the next ones, with a new yes. Tell the person. Call check_app_status again with the same jobId only when they say that they used it.
 
+AFTER A FIX
+The person changes and commits the code, and says "check again". Then call check_app_again with the folder, and nothing before it: DevBuddy repeats all tests of the last check itself. Report its words for each test as they are, the first one first, with the numbers before and now. "Not found again in N tries" is the best it can say: never call a problem fixed, proven or safe. "This action stopped working" means that nothing is known about the problem. If you changed the code for the person, this check is no reason to change it again without asking.
+
 STUCK AT THE START
 When check_app_try stops because the app's database is outside its folder, tell the person, and offer a small test setup: one or two new files that start the same app with an empty database inside its folder and a little made-up data. Call check_app_setup; it shows the whole files and adds them only after their yes. First look whether the variables and commands under POSTGRESQL are enough; then no file is needed. Never read or copy the real database or its password.`;
 
@@ -75,13 +78,15 @@ start: the start command, with that same python, when the usual one isn't right.
 
 export const SKILL = `---
 name: check-my-app
-description: Checks a Flask or Django app for wrong data that appears only when people act at the same moment, on a safe local copy. Use when the person says "check my app", or asks for bugs with simultaneous users, double clicks or race conditions.
+description: Checks a Flask or Django app for wrong data that appears only when people act at the same moment, on a safe local copy. Use when the person says "check my app", says "check again" after a fix, or asks for bugs with simultaneous users, double clicks or race conditions.
 ---
 <!-- written by ctx-compile setup -->
 
 Before the first tool call, say exactly this: "${SAY_FIRST}"
 
-Then use DevBuddy's tools one after the other, and nothing else, to run anything:
+When the person says "check again": commit nothing yourself without their yes, then call only \`check_app_again\` with the folder, and \`check_app_status\` until it is done. Repeat its words for each story, the first one first, with before and now. Never say that something is fixed, proven or safe.
+
+For "check my app", use DevBuddy's tools one after the other, and nothing else, to run anything:
 
 1. \`check_app_begin\` with the folder. Tell the person what it says to tell them, before you read any code.
 2. Read the code, and write the actions and rules as it describes. Never open \`.env\` files, keys or database files, and don't look for reports about this app elsewhere on the computer or the internet.

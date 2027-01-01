@@ -415,8 +415,75 @@ test("git's refusal of another user's folder is named as that, and DevBuddy's ow
   assert.match(changed(home)!, /not in a git repository/);
 });
 
+/** A DevBuddy that does the last check again. */
+const againJava =
+  (o: { covers?: string[]; sha?: string; seconds?: number; commit?: string; stop?: string } = {}): Java =>
+  (args, out, answers, end) => {
+    if (!args.includes("again")) return java()(args, out, answers, end);
+    if (o.stop) return out.write(`consistency: ${o.stop}\n`), end(1);
+    const covers = ["Test: a + a (two customers), up to 60 runs", "Test: b + b (two customers), up to 60 runs", "\"a\" is the request POST /a", "Rule: stock"];
+    const before = {
+      date: "2030-01-01T10:00:00+01:00",
+      commit: o.commit ?? spawnSync("git", ["rev-parse", "HEAD~1"], { cwd: app, encoding: "utf-8" }).stdout.trim(),
+      seconds: 100,
+      tests: [{ name: "a + a (two customers)", before: "Problem: wrong data in 8 of 10 tries.", runs: 60 }, { name: "b + b (two customers)", before: "No problem found in 60 tries.", runs: 60 }],
+    };
+    let n = 0;
+    answers.on("data", (d) => {
+      if (!String(d).startsWith(`yes ${++n} `)) return end(1);
+      if (n === 1) return out.write(question(args, { kind: "tests", seconds: o.seconds ?? 40 }, o.covers ?? covers, 2, o.sha ?? "same"));
+      const two = [
+        { test: "b + b (two customers)", word: "This got worse after your change", problem: true, before: "No problem found in 60 tries.", now: "Problem: a server error in 4 of 10 tries.", notes: [] },
+        { test: "a + a (two customers)", word: "This action stopped working", problem: true, before: "Problem: wrong data in 8 of 10 tries.", now: "Not tried at the same moment.", notes: ["\"a\" doesn't work any more: <b>status 500</b>."] },
+      ];
+      for (const c of two) out.write(`${c.word}: ${c.test}\n    Before: ${c.before}\n    Now: ${c.now}\nDEVBUDDY COMPARED ${JSON.stringify(c)}\n`);
+      out.write("Fields: 1 more looks technical.\nAll details of the new tries, which don't know what was before:\nb + b (two customers): NOT PROVEN SAFE\n");
+      end(4);
+    });
+    out.write(question(args, { ...COPY, before }, covers, 1, "same"));
+  };
+
+test("check again: one page with the date, both commits, the changed files and all stories; then before and after side by side, the worst first", async () => {
+  const s = setup((html) => (html.includes("What should I test") ? ALL : "answer=yes"), againJava());
+  await s.call("check_app_run", { tryId: jobId(await s.call("check_app_try", INPUT)), stories: STORIES });
+  fs.writeFileSync(path.join(app, "changed <now>.py".replace(/[<>]/g, "")), "x = 2\n");
+  git("add", ".");
+  git("commit", "-qm", "a fix");
+  const t = await s.call("check_app_again", { repoPath: app });
+  const page = s.pages.at(-1)!;
+  for (const part of ["1 January 2030", "changed now.py", "1 file", "abc1234", "all 2 tests", "Two people do a at once", "Two people do b at once", "Before: Problem: wrong data in 8 of 10 tries.", "Rule: stock", "POST /a", "2 minutes", "First I try each action alone"]) assert.ok(page.includes(part), part);
+  assert.ok(!page.includes("checkbox"), "one yes is for all of them, none can be left out");
+  assert.deepEqual(s.started.at(-1), ["-jar", "devbuddy.jar", "consistency", "again", "--ask-lines", "--repo", app], "no actions, rules or stories come from Claude");
+  assert.match(t, /state: done[\s\S]*Story "Two people do a at once" = a \+ a[\s\S]*This got worse after your change: b \+ b[\s\S]*This action stopped working: a \+ a/);
+  assert.doesNotMatch(t, /DEVBUDDY COMPARED|NOT PROVEN SAFE|Not found again: /);
+  const end = await s.see.at(-1)!();
+  assert.ok(end.indexOf("This got worse after your change") > 0 && end.indexOf("This got worse after your change") < end.indexOf("This action stopped working"));
+  for (const part of ["<i>Before</i>No problem found in 60 tries.", "<i>Now</i>Problem: a server error in 4 of 10 tries.", "&lt;b&gt;status 500&lt;/b&gt;"]) assert.ok(end.includes(part), part);
+  assert.doesNotMatch(end.replace(/<style[\s\S]*?<\/style>/, ""), /\b(?:fixed|proven|safe)\b|This is normal/i);
+  assert.match(fs.readFileSync(/Full report[^:]*: (.+)$/m.exec(t)![1], "utf-8"), /NOT PROVEN SAFE/, "the details are in the saved report");
+});
+
+test("check again: a no, a changed plan or no check before runs nothing", async () => {
+  const no = setup(() => "answer=no", againJava());
+  assert.match(await no.call("check_app_again", { repoPath: app }), /state: not run\nNot run: you said no\./);
+  for (const o of [{ covers: ["Test: a + a (two customers), up to 60 runs"] }, { sha: "other" }]) {
+    const t = await setup(() => "answer=yes", againJava(o)).call("check_app_again", { repoPath: app });
+    assert.match(t, /Not run: something changed after you saw the page/);
+    assert.doesNotMatch(t, /This got worse/);
+  }
+  const long = setup((html) => (html.includes("longer than I told you") ? "answer=no" : "answer=yes"), againJava({ seconds: 500 }));
+  assert.match(await long.call("check_app_again", { repoPath: app }), /Not run: you said no\./);
+  const none = setup(() => "answer=yes", againJava({ stop: "nothing was committed since the last check (abc1234)" }));
+  const t = await none.call("check_app_again", { repoPath: app });
+  assert.match(t, /state: stopped[\s\S]*nothing was committed since the last check/);
+  assert.equal(none.pages.length, 0);
+  const lost = setup(() => "answer=no", againJava({ commit: "f".repeat(40) }));
+  await lost.call("check_app_again", { repoPath: app });
+  assert.match(lost.pages[0], /Which files changed since then is not known/);
+});
+
 test("the texts ask every question of both kinds", () => {
-  for (const q of ["What can run out?", "pressed two times", "two people change the same thing?", "always add up?", "stops halfway?", "arrives late?", "isn't theirs?", "slow with more data?", "Claude suspects this, DevBuddy didn't test it", "needs an action and a rule", "STUCK AT THE START", "adds them only after their yes", "enough for only one of them", "button for the next ones, with a new yes"]) assert.ok(BEGIN.includes(q), q);
+  for (const q of ["What can run out?", "pressed two times", "two people change the same thing?", "always add up?", "stops halfway?", "arrives late?", "isn't theirs?", "slow with more data?", "Claude suspects this, DevBuddy didn't test it", "needs an action and a rule", "STUCK AT THE START", "adds them only after their yes", "enough for only one of them", "button for the next ones, with a new yes", "AFTER A FIX", "never call a problem fixed, proven or safe"]) assert.ok(BEGIN.includes(q), q);
 });
 
 test("the texts name no app that was tested and no known bug, and don't promise a person", () => {
@@ -440,6 +507,7 @@ test("Claude's file tools can't write the files of a check or what is normal", a
     assert.equal(await ask(tool, path.relative(app, path.join(store, "checks", "a.yml"))), "deny", "relative");
     assert.equal(await ask(tool, path.join(store, "checks", "check-try-1", "actions.yml")), "deny");
     assert.equal(await ask(tool, path.join(home, "data", "checks", "0123456789abcdef", "remembered.json")), "deny");
+    assert.equal(await ask(tool, path.join(home, "data", "checks", "0123456789abcdef", "last.json")), "deny", "what a fix is compared with");
     assert.equal(await ask(tool, path.join(app, "app.py")), undefined);
   }
   assert.equal(await ask("NotebookEdit", path.join(store, "checks", "a.ipynb"), "notebook_path"), "deny");
@@ -451,7 +519,7 @@ test("the hook never shortens a check_app result, not even one it has seen befor
   const json = JSON.stringify(Array.from({ length: 60 }, (_, i) => ({ id: i, name: `row ${i}`, empty: null })), null, 2);
   const after = (tool_name: string, text: string) =>
     handleHook({ hook_event_name: "PostToolUse", cwd: app, session_id: "check-app", tool_name, tool_input: { jobId: "x" }, tool_response: [{ type: "text", text }] });
-  for (const tool of ["check_app_begin", "check_app_try", "check_app_run", "check_app_status"]) {
+  for (const tool of ["check_app_begin", "check_app_try", "check_app_run", "check_app_again", "check_app_status"]) {
     for (const name of [`mcp__ctx-compile__${tool}`, `mcp__plugin_devbuddy__${tool}`]) {
       for (const text of [long, long, json]) assert.equal(await after(name, text), null, name);
     }
@@ -471,6 +539,8 @@ test("the blocks come before everything else the hook does", async () => {
     assert.equal(await deny({ command: start, run_in_background: true }, shell), "deny", "in the background too");
     assert.equal(await deny({ command: `npm test && ${start}` }, shell), "deny", "also behind a command that is shortened");
   }
+  assert.equal(await deny({ command: "java -jar devbuddy-agent.jar consistency again" }), "deny");
+  assert.equal(await deny({ command: "rm x/checks/0123456789abcdef/last.json" }), "deny");
   assert.equal(await deny({ command: "npm test" }), undefined);
 });
 

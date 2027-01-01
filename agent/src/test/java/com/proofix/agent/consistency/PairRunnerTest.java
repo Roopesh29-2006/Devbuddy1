@@ -193,6 +193,29 @@ class PairRunnerTest {
         }
     }
 
+    /** The whole way: a check is kept, the same code is refused, and the new commit is compared in a new copy. */
+    @Test
+    void theLastCheckIsDoneAgainOnANewCommit() throws Exception {
+        String actions = "pairs: [{first: careless, second: careless, customers: 2}]\nactions:\n  - {name: careless, request: POST /careless}\n";
+        Path a = Files.writeString(dir.resolve("a.yml"), actions);
+        Path r = Files.writeString(dir.resolve("r.yml"), RULES);
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        PrintStream out = new PrintStream(bytes, true, StandardCharsets.UTF_8);
+        try (PolyglotRepoService service = new PolyglotRepoService(dir.resolve("data"))) {
+            assertTrue(assertThrows(Rules.Unusable.class, () -> ConsistencyCommand.again(service, repo.dir, false, new BufferedReader(new StringReader("y\ny\n")), out)).getMessage().contains("no finished check"));
+            Locked lock = Locked.read(a, r, null, PYTHON + " -m flask --app app run", 12);
+            ConsistencyCommand.check(service, repo.dir, lock, false, new BufferedReader(new StringReader("")), out, q -> true, q -> true);
+            assertTrue(assertThrows(Rules.Unusable.class, () -> ConsistencyCommand.again(service, repo.dir, false, new BufferedReader(new StringReader("y\ny\n")), out)).getMessage().contains("nothing was committed since"));
+            repo.write("app.py", APP.replace("n = one(c, \"select have from stock\"); time.sleep(0.03)\n    c.execute(\"update stock set have = ?\", (n - 1,))", "time.sleep(0.03)\n    c.execute(\"update stock set have = have - 1\")"));
+            repo.commit("a fix");
+            bytes.reset();
+            assertEquals(ConsistencyCommand.STOPPED, ConsistencyCommand.again(service, repo.dir, false, new BufferedReader(new StringReader("y\nn\n")), out));
+            assertEquals(ConsistencyCommand.CLEAN, ConsistencyCommand.again(service, repo.dir, false, new BufferedReader(new StringReader("y\ny\n")), out), bytes.toString(StandardCharsets.UTF_8));
+        }
+        said = bytes.toString(StandardCharsets.UTF_8);
+        assertTrue(said.contains("Not found again in 12 tries: careless + careless (two customers)\n    Before: Problem: wrong data in "), said);
+    }
+
     @Test
     void aNoChecksNothing() throws Exception {
         assertEquals(ConsistencyCommand.STOPPED, check("actions:\n" + action("careless"), 6, "y\nn\n"));

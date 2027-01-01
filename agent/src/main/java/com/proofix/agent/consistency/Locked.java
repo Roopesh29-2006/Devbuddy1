@@ -15,7 +15,10 @@ import java.util.List;
  * What one yes covers: the start command and the files exactly as they were read. Everything is parsed from the same texts the
  * checksum is made of, so a file that changes later changes nothing here.
  */
-record Locked(Actions actions, Rules rules, PostgresSetup postgres, String start, int runs, String checksum) {
+record Locked(Actions actions, Rules rules, PostgresSetup postgres, String start, int runs, String checksum, Texts texts) {
+
+    /** As they were read; {@code postgres} may be null. */
+    record Texts(String actions, String rules, String postgres) {}
 
     /** {@code postgres} may be null. */
     static Locked read(Path actions, Path rules, Path postgres, String start, int runs) throws Unusable {
@@ -24,7 +27,7 @@ record Locked(Actions actions, Rules rules, PostgresSetup postgres, String start
         String p = postgres == null ? null : text(postgres, "the PostgreSQL file");
         StringBuilder all = new StringBuilder("check 1\n").append(runs).append('\n');
         for (String part : new String[] {start, a, r, p}) all.append(part == null ? "-" : part.length() + ":" + part).append('\n');
-        return new Locked(Actions.parse(a), Rules.parse(r), p == null ? null : PostgresSetup.parse(p), start, runs, PostgresReset.sha(all.toString()));
+        return new Locked(Actions.parse(a), Rules.parse(r), p == null ? null : PostgresSetup.parse(p), start, runs, PostgresReset.sha(all.toString()), new Texts(a, r, p));
     }
 
     private static String text(Path file, String what) throws Unusable {

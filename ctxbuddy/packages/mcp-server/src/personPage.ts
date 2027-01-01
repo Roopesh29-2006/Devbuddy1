@@ -28,6 +28,8 @@ export interface Shown {
   lines?: string[];
   /** Each with a box that is ticked. */
   choices?: { title: string; detail: string }[];
+  /** The same, without a box: the yes is for all of them. */
+  items?: { title: string; lines: string[] }[];
   /** Long lists, closed: a click on the title opens one. */
   groups?: { title: string; lines: string[] }[];
   /** Whole files, shown as they are. */
@@ -50,6 +52,8 @@ export interface Row {
   normal?: boolean;
   /** Only the person knows, and it is no problem: two buttons instead. */
   question?: string;
+  /** Before and after a change, side by side, under DevBuddy's word for it. */
+  compare?: { word: string; bad: boolean; before: string; now: string };
 }
 
 export type After = { title: string; lines: string[]; rows?: Row[]; foot?: string[]; more?: { text: string; button: string } };
@@ -91,7 +95,7 @@ const secret = (): string => randomBytes(32).toString("hex");
 
 const STYLE = `:root{color-scheme:light dark}body{font:17px/1.5 system-ui,sans-serif;max-width:46rem;margin:2.5rem auto;padding:0 1.25rem}
 h1{font-size:1.6rem;line-height:1.25}label,.row{display:block;border:1px solid #8886;border-radius:.6rem;padding:.9rem 1rem;margin:.7rem 0}
-label{cursor:pointer}label input{width:1.2rem;height:1.2rem;margin-right:.6rem;vertical-align:-.15rem}b{font-weight:600}.d{display:block;margin:.3rem 0 0 1.95rem}
+label{cursor:pointer}.ba{display:grid;grid-template-columns:1fr 1fr;gap:.8rem;margin:.6rem 0}.ba span{border-left:3px solid #8886;padding-left:.7rem}.ba i{display:block;font-size:.85rem;font-style:normal;opacity:.75}label input{width:1.2rem;height:1.2rem;margin-right:.6rem;vertical-align:-.15rem}b{font-weight:600}.d{display:block;margin:.3rem 0 0 1.95rem}
 .row .d{margin-left:0}button{font:inherit;font-weight:600;padding:.6rem 1.3rem;border-radius:.6rem;border:1px solid #8888;margin:.4rem .6rem .4rem 0;cursor:pointer}
 button.yes{background:#1a6b3c;border-color:#1a6b3c;color:#fff}pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:.85rem;border:1px solid #8886;border-radius:.6rem;padding:.9rem 1rem}.small{font-size:.88rem;opacity:.85;margin-top:2rem}.small li,li{overflow-wrap:anywhere}.p{color:#b3261e}details{border:1px solid #8886;border-radius:.6rem;padding:.6rem 1rem;margin:.5rem 0}summary{cursor:pointer;font-weight:600}
 @media(prefers-color-scheme:dark){.p{color:#ffb4ab}}`;
@@ -302,7 +306,11 @@ export class PersonPage {
       ? `<h1>${plain(a.title)}</h1>${p(a.lines)}${(a.rows ?? [])
           .map(
             (row, i) =>
-              `<div class="row"><b>${plain(row.title)}</b><span class="d${row.problem && !row.normal ? " p" : ""}">${plain(row.text)}</span>${
+              `<div class="row"><b>${plain(row.title)}</b>${
+                row.compare
+                  ? `<span class="d${row.compare.bad ? " p" : ""}"><b>${plain(row.compare.word)}</b></span><div class="ba"><span><i>Before</i>${plain(row.compare.before)}</span><span><i>Now</i>${plain(row.compare.now)}</span></div>`
+                  : ""
+              }<span class="d${row.problem && !row.normal ? " p" : ""}">${plain(row.text)}</span>${
                 row.problem && !row.normal ? `<form method="post" action="normal">${hidden}<input type="hidden" name="row" value="${i}"><button>This is normal in my app</button></form>` : ""
               }${
                 row.question
@@ -315,7 +323,7 @@ export class PersonPage {
         }<div class="small">${p(a.foot)}</div>`
       : `<h1>${plain(s.title)}</h1><form method="post" action="answer" autocomplete="off"><button name="answer" value="" hidden></button>${hidden}${p(s.lines)}${(s.groups ?? []).map((g) => fold(g.title, g.lines)).join("")}${(s.choices ?? [])
           .map((c, i) => `<label><input type="checkbox" name="choice" value="${i}" checked><b>${plain(c.title)}</b><span class="d">${plain(c.detail)}</span></label>`)
-          .join("")}${(s.files ?? []).map((f) => `<p><b>${plain(f.name)}</b></p><pre>${f.text.split("\n").map((l) => l.split("\t").map(plain).join("\t")).join("\n")}</pre>`).join("")}${p(s.after)}<p><button class="yes" name="answer" value="yes">${plain(s.yes)}</button><button name="answer" value="no">${plain(s.no)}</button></p>${
+          .join("")}${(s.items ?? []).map((c) => `<div class="row"><b>${plain(c.title)}</b>${c.lines.map((l) => `<span class="d">${plain(l)}</span>`).join("")}</div>`).join("")}${(s.files ?? []).map((f) => `<p><b>${plain(f.name)}</b></p><pre>${f.text.split("\n").map((l) => l.split("\t").map(plain).join("\t")).join("\n")}</pre>`).join("")}${p(s.after)}<p><button class="yes" name="answer" value="yes">${plain(s.yes)}</button><button name="answer" value="no">${plain(s.no)}</button></p>${
           s.covers?.closed ? `<div class="small">${fold(s.covers.title, s.covers.lines)}</div>` : s.covers ? `<div class="small"><p>${plain(s.covers.title)}</p><ul>${s.covers.lines.map((l) => `<li>${plain(l)}</li>`).join("")}</ul></div>` : ""
         }</form>`;
     return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>DevBuddy</title><style nonce="${nonce}">${STYLE}</style></head><body>${body}<p id="gone" class="p"></p><script nonce="${nonce}">${SCRIPT}</script></body></html>`;

@@ -39,10 +39,14 @@ final class Remembered {
 
     /** {@code home}: DevBuddy's own folder; {@code repo}: the person's project, which is only named by a checksum. */
     static Remembered of(Path home, Path repo) throws IOException {
-        Path file = home.resolve("checks").resolve(PostgresReset.sha(repo.toRealPath().toString().toLowerCase(java.util.Locale.ROOT)).substring(0, 16)).resolve("remembered.json");
+        Path file = folder(home, repo).resolve("remembered.json");
         ObjectNode all = new ObjectMapper().createObjectNode();
         if (Files.isRegularFile(file) && new ObjectMapper().readTree(Files.readString(file, StandardCharsets.UTF_8)) instanceof ObjectNode o) all = o;
         return new Remembered(file, all);
+    }
+
+    static Path folder(Path home, Path repo) throws IOException {
+        return home.resolve("checks").resolve(PostgresReset.sha(repo.toRealPath().toString().toLowerCase(java.util.Locale.ROOT)).substring(0, 16));
     }
 
     /** Another commit of the app may work where this one didn't, so the tries begin again. */

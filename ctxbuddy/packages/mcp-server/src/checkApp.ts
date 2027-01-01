@@ -5,7 +5,7 @@ import path from "node:path";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { parse } from "yaml";
 import { z } from "zod";
-import { passQuestions, type Question } from "./askPerson.js";
+import { passQuestions, type Earlier, type Question } from "./askPerson.js";
 import { BEGIN, FORMAT, LIMITS, SAY_FIRST } from "./checkAppText.js";
 import { devbuddyEnv, locateJar } from "./devbuddy.js";
 import { openLink, PersonPage, type After, type OpenLink, type Row, type Said, type Shown } from "./personPage.js";
@@ -61,7 +61,7 @@ interface Files {
 
 interface CheckJob {
   id: string;
-  kind: "try" | "run" | "setup";
+  kind: "try" | "run" | "setup" | "again";
   repoPath: string;
   dir: string;
   files: Files;
@@ -83,12 +83,29 @@ interface CheckJob {
   copy?: Question;
   /** From the yes to the end, for the time on the next page. */
   seconds: number;
+  /** The check that is done again, and what came out next to it. */
+  earlier?: Earlier;
+  compared: Compared[];
 }
+
+/** One test before and after a change. DevBuddy's code chose the word. */
+interface Compared {
+  test: string;
+  word: string;
+  problem: boolean;
+  before: string;
+  now: string;
+  notes: string[];
+}
+const COMPARED = "DEVBUDDY COMPARED ";
+/** What comes after it is the ordinary report of the new tries: only in the saved file, because its words know nothing of before. */
+const DETAILS = "All details of the new tries";
 
 /** Long lists of fields: only in the saved report. */
 const ONLY_SAVED = /^(?: {4}Not watched, a lost change here would not be seen: |Changes every time, so not compared: |Ignored by the rules file: )/;
 const fields = (job: CheckJob): string | undefined => job.lines.find((l) => l.startsWith("Fields: "))?.slice("Fields: ".length);
 const testName = (s: Story): string => `${s.first} + ${s.second} (${s.customers === 1 ? "same customer" : "two customers"})`;
+const finished = (j: CheckJob): boolean => j.state === "done";
 const ended = (j: CheckJob): boolean => j.state !== "asking" && j.state !== "running";
 
 /** What DevBuddy makes of the same texts: a yes counts only for a question with this checksum. */
@@ -116,6 +133,31 @@ function reason(s: Exclude<Said, { yes: true }>): string {
     default:
       return `Not run: DevBuddy's page didn't open in your browser (${s.why ?? "not known why"}).`;
   }
+}
+
+/** The person's own words for the tests, for the page of a later check. Only words: what runs, DevBuddy saves itself. */
+type Words = Record<string, { story: string; stays_true: string }>;
+const wordsFile = (repoPath: string): string => path.join(storeDir(), "checks", `stories-${createHash("sha256").update(path.resolve(repoPath).toLowerCase()).digest("hex").slice(0, 16)}.json`);
+function wordsOf(repoPath: string): Words {
+  try {
+    return JSON.parse(fs.readFileSync(wordsFile(repoPath), "utf-8")) as Words;
+  } catch {
+    return {};
+  }
+}
+function keepWords(repoPath: string, stories: Story[]): void {
+  const all = { ...wordsOf(repoPath), ...Object.fromEntries(stories.map((s) => [testName(s), { story: s.story, stays_true: s.stays_true }])) };
+  fs.writeFileSync(wordsFile(repoPath), JSON.stringify(all), "utf-8");
+}
+
+/** "1 January 2030, 10:00", as the clock of this computer says. */
+const when = (iso: string): string => (Number.isNaN(Date.parse(iso)) ? iso : new Date(iso).toLocaleString("en-GB", { day: "numeric", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit" }).replace(" at ", ", "));
+
+/** Names of the files that changed since that commit; null when git doesn't know it any more. */
+function changedSince(repoPath: string, commit: string): string[] | null {
+  if (!/^[0-9a-f]{7,64}$/.test(commit)) return null;
+  const git = spawnSync("git", ["-c", "core.quotePath=false", "diff", "--name-only", "--no-ext-diff", commit, "HEAD", "--"], { cwd: repoPath, encoding: "utf-8", windowsHide: true });
+  return git.status === 0 ? git.stdout.split("\n").filter(Boolean) : null;
 }
 
 const COPY = "I test a copy. Your app and your data are not changed.";
@@ -238,7 +280,7 @@ export class CheckJobs {
 
   private job(kind: CheckJob["kind"], repoPath: string, files: Files, start: string, stories: CheckJob["stories"]): CheckJob {
     const id = `check-${kind}-${new Date().toISOString().replace(/[-:]/g, "").replace(/\..*$/, "")}-${randomBytes(2).toString("hex")}`;
-    const job: CheckJob = { id, kind, repoPath, dir: path.join(storeDir(), "checks", id), files, start, state: "asking", lines: [], stories, suspects: [], next: [], answers: [], seconds: 0 };
+    const job: CheckJob = { id, kind, repoPath, dir: path.join(storeDir(), "checks", id), files, start, state: "asking", lines: [], stories, suspects: [], next: [], answers: [], seconds: 0, compared: [] };
     fs.mkdirSync(job.dir, { recursive: true });
     this.jobs.set(id, job);
     return job;
@@ -359,26 +401,9 @@ export class CheckJobs {
       if (!sameLines(q.covers, covers)) return changed();
       const seconds = q.about.seconds ?? Infinity;
       if (seconds <= testing) return true;
-      // The time was on the page, so a longer one needs another yes.
-      job.state = "asking";
-      const longer = await PersonPage.ask(
-        {
-          title: "It takes longer than I told you. Go on?",
-          lines: [`The tests you chose take at most about ${Number.isFinite(seconds) ? minutes(seconds) : "a time I don't know"}.`, COPY],
-          covers: { title: "Your yes covers this and nothing else:", lines: covers },
-          yes: "Yes",
-          no: "No",
-        },
-        this.open,
-        this.times
-      );
-      const more = await longer.answer();
-      if (ended(job)) return false;
-      job.state = "running";
-      if (more.yes) longer.show({ title: "Thank you", lines: ["The results come on the page before this one. You can close this one."] });
-      else job.notRun = reason(more);
-      return more.yes;
+      return this.longer(job, seconds, covers);
     });
+    if (finished(job)) keepWords(job.repoPath, chosen);
     page.onNormal = async (row) => {
       const it = job.stories[row];
       if (!it || !(await this.keep(jar, job, "--test", testName(it.story)))) return null;
@@ -395,6 +420,96 @@ export class CheckJobs {
     };
     page.onMore = () => this.more(jar, job, tried, page);
     page.show(this.results(job));
+  }
+
+  /** The time was on the page, so a longer one needs another yes. */
+  private async longer(job: CheckJob, seconds: number, covers: string[]): Promise<boolean> {
+    job.state = "asking";
+    const longer = await PersonPage.ask(
+      {
+        title: "It takes longer than I told you. Go on?",
+        lines: [`The tests you chose take at most about ${Number.isFinite(seconds) ? minutes(seconds) : "a time I don't know"}.`, COPY],
+        covers: { title: "Your yes covers this and nothing else:", lines: covers },
+        yes: "Yes",
+        no: "No",
+      },
+      this.open,
+      this.times
+    );
+    const more = await longer.answer();
+    if (ended(job)) return false;
+    job.state = "running";
+    if (more.yes) longer.show({ title: "Thank you", lines: ["The results come on the page before this one. You can close this one."] });
+    else job.notRun = reason(more);
+    return more.yes;
+  }
+
+  /** All tests of the last check once more, after a fix. DevBuddy saved them itself; nothing of them comes from Claude. */
+  again(jar: string, repoPath: string): CheckJob {
+    const job = this.job("again", repoPath, { actions: "", rules: "" }, "", []);
+    let page: PersonPage | undefined;
+    let agreed: Question | undefined;
+    let allowed = 0;
+    void this.java(jar, job, async (q) => {
+      if (q.about?.kind === "copy" && !page && q.about.before) {
+        const b = (job.earlier = q.about.before);
+        const words = wordsOf(repoPath);
+        job.stories = b.tests.map((t) => {
+          // the whole name stands for both actions here
+          return { story: { story: words[t.name]?.story ?? t.name, stays_true: words[t.name]?.stays_true ?? "", first: t.name, second: "", customers: t.name.endsWith("(same customer)") ? 1 : 2 }, chosen: true };
+        });
+        const long = q.covers.filter((c) => c.includes(" is the request ")).length > LONG;
+        const files = changedSince(repoPath, b.commit);
+        allowed = b.seconds;
+        page = await PersonPage.ask(
+          {
+            title: "Check again after your change?",
+            lines: [
+              `Before: the check of ${when(b.date)}, commit ${b.commit.slice(0, 7)}.`,
+              `Now: your current code, commit ${q.about.commit ?? "not known"}.`,
+              files === null ? "Which files changed since then is not known: git has no such commit any more." : `Changed since then: ${files.length === 1 ? "1 file" : `${files.length} files`}${files.length ? ` (${files.slice(0, 5).join(", ")}${files.length > 5 ? `, and ${files.length - 5} more, all listed below` : ""})` : ""}.`,
+              `I do ${b.tests.length === 1 ? "its one test" : `all ${b.tests.length} tests of that check`} again, with the same actions and the same rules. First I try each action alone.`,
+            ],
+            items: b.tests.map((t, i) => ({ title: job.stories[i].story.story, lines: [...(job.stories[i].story.stays_true ? [`Must stay true: ${job.stories[i].story.stays_true}`] : []), `Before: ${t.before}`] })),
+            after: [`This takes at most about ${minutes(b.seconds)}.`, COPY],
+            covers: { closed: long, title: long ? "Your yes covers this and a new copy, nothing else: click to see all of it" : "Your yes covers this and a new copy, nothing else:", lines: [...q.covers, ...copyLines(q), ...(files ?? []).map((f) => `Changed file: ${f}`)] },
+            yes: "Yes, check again",
+            no: "No",
+          },
+          this.open,
+          this.times
+        );
+        const said = await page.answer();
+        if (ended(job)) return false;
+        if (!said.yes) {
+          job.notRun = reason(said);
+          return false;
+        }
+        agreed = q;
+        job.state = "running";
+        page.show({ title: "I am checking again now", lines: [`This takes at most about ${minutes(b.seconds)}. Before and after come here, side by side. You can also close this page: Claude gets them too.`, COPY] });
+        return true;
+      }
+      if (q.about?.kind !== "tests" || !agreed) return false;
+      if (q.checksum !== agreed.checksum || !sameLines(q.covers, agreed.covers)) {
+        job.notRun = "Not run: something changed after you saw the page, so your yes doesn't count for it.";
+        return false;
+      }
+      const seconds = q.about.seconds ?? Infinity;
+      return seconds <= allowed || this.longer(job, seconds, q.covers);
+    }).then(() => page?.show(this.sideBySide(job)));
+    return job;
+  }
+
+  private sideBySide(job: CheckJob): After {
+    if (job.state !== "done" || !job.compared.length) return this.results(job);
+    const words = new Map(job.stories.map((s) => [s.story.first, s.story.story]));
+    return {
+      title: "Before and after your change",
+      lines: [`Before: the check of ${when(job.earlier!.date)}, commit ${job.earlier!.commit.slice(0, 7)}.`],
+      rows: job.compared.map((c) => ({ title: words.get(c.test) ?? c.test, text: c.notes.join(" "), problem: false, compare: { word: c.word, bad: c.problem, before: c.before, now: c.now } })),
+      foot: [...(fields(job) ? [fields(job)!] : []), ...job.lines.filter((l) => l.startsWith("Rule left out")), "\"Not found again\" means that none of these tries went wrong, not that none ever can.", "The app itself was not changed."],
+    };
   }
 
   /** A small test setup: the person sees the whole files, and only their yes adds them. Nothing that is there is changed. */
@@ -474,14 +589,15 @@ export class CheckJobs {
 
   /** Writes the files outside the project and starts DevBuddy, which asks before it does anything. */
   private java(jar: string, job: CheckJob, ask: (q: Question) => Promise<boolean>): Promise<void> {
-    const args = ["-jar", jar, "consistency", job.kind === "try" ? "try" : "check", "--ask-lines", "--repo", job.repoPath];
+    const args = ["-jar", jar, "consistency", job.kind === "run" ? "check" : job.kind, "--ask-lines", "--repo", job.repoPath];
     for (const [name, text] of Object.entries(job.files)) {
-      if (text === undefined) continue;
+      if (text === undefined || job.kind === "again") continue; // that one brings its own
       fs.writeFileSync(path.join(job.dir, `${name}.yml`), text, "utf-8");
       args.push(`--${name}`, path.join(job.dir, `${name}.yml`));
     }
     if (job.start) args.push("--start", job.start);
     const line = (l: string) => {
+      if (job.kind === "again" && l.startsWith(COMPARED)) return void job.compared.push(JSON.parse(l.slice(COMPARED.length)) as Compared);
       if (l.trim() && job.lines.length < 2000) job.lines.push(l);
     };
     return new Promise((resolve) => {
@@ -537,10 +653,15 @@ async function attend(job: CheckJob, ms: number): Promise<void> {
 function view(job: CheckJob): string {
   const out: string[] = [`jobId: ${job.id}`, `state: ${job.state === "asking" ? "DevBuddy's page is open in the person's browser and waits for their answer" : job.state}`];
   if (job.state === "not run") return [...out, job.notRun!, "Tell the person exactly this. Don't ask again unless they want it."].join("\n");
-  if (job.state !== "asking") {
+  if (job.kind === "again" && job.state !== "asking") {
+    for (const s of job.stories) if (s.story.story !== s.story.first) out.push(`Story "${s.story.story}" = ${s.story.first}`);
+    if (job.state === "done") out.push(`Before: the check of ${when(job.earlier!.date)}, commit ${job.earlier!.commit.slice(0, 7)}. Repeat the words of each test exactly, the first one first. Never say that something is fixed, proven or safe: DevBuddy only says what was not found again, in how many tries.`);
+  } else if (job.state !== "asking") {
     for (const s of job.stories) out.push(`Story "${s.story.story}" = ${testName(s.story)}: ${s.normal ? "the person called the result normal" : s.chosen ? "chosen" : "NOT TESTED, the person didn't tick it"}`);
   }
-  out.push(...(job.state === "running" ? job.lines.slice(-4) : ended(job) ? job.lines.filter((l) => !ONLY_SAVED.test(l)) : []));
+  const until = job.kind === "again" ? job.lines.findIndex((l) => l.startsWith(DETAILS)) : -1;
+  const lines = until < 0 ? job.lines : job.lines.slice(0, until);
+  out.push(...(job.state === "running" ? lines.slice(-4) : ended(job) ? lines.filter((l) => !ONLY_SAVED.test(l)) : []));
   out.push(...job.answers, ...(job.state === "done" ? job.suspects.map(suspect) : []));
   if (job.kind === "setup" && ended(job)) return out.join("\n");
   if (job.state === "stopped" && job.lines.some((l) => l.includes("database outside itself"))) {
@@ -725,8 +846,25 @@ export function registerCheckAppTools(mcp: McpServer, jobs = new CheckJobs(), ja
   );
 
   mcp.tool(
+    "check_app_again",
+    `When the person says "check again" after a fix, also in a new chat: repeats all tests of the last finished check of this folder on the new commit, with the same actions and rules, which DevBuddy saved itself. Shows a page with the date and the commit of that check, and needs a new yes and makes a new safe copy. First it tries each action alone, so that a broken button is never taken for a fix. Code compares before and after, no AI. Don't call check_app_begin or check_app_try before it. If you have not said it yet, first say: "${SAY_FIRST}"`,
+    { repoPath },
+    async ({ repoPath }) => {
+      const jar = jarFinder();
+      if (!jar) return text(NO_JAR, true);
+      const root = path.resolve(repoPath);
+      const why = fs.existsSync(root) ? changed(root) : "This folder does not exist.";
+      if (why) return text(why, true);
+      if (jobs.busy()) return running();
+      const job = jobs.again(jar, root);
+      await attend(job, waitMs);
+      return text(view(job));
+    }
+  );
+
+  mcp.tool(
     "check_app_status",
-    "Progress and result of check_app_try or check_app_run. Waits up to 45 seconds, so call it again instead of sleeping.",
+    "Progress and result of check_app_try, check_app_run or check_app_again. Waits up to 45 seconds, so call it again instead of sleeping.",
     { jobId: z.string() },
     async ({ jobId }) => {
       const first = jobs.get(jobId);

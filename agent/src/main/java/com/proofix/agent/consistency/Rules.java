@@ -97,6 +97,18 @@ public final class Rules {
         this.ignored = List.copyOf(ignored);
     }
 
+    /** Only these rules, with the columns to ignore that are in {@code columns}; null when no rule is left. */
+    Rules only(Set<String> names, Set<String> columns) {
+        List<Rule> left = all.stream().filter(r -> names.contains(r.name())).toList();
+        return left.isEmpty() ? null : new Rules(left, ignored.stream().filter(columns::contains).toList(), harms);
+    }
+
+    /** The tables that this rule is about, in small letters. */
+    Set<String> tables(String name) {
+        Rule r = all.stream().filter(x -> x.name().equals(name)).findFirst().orElseThrow();
+        return low(r.partsTable() == null ? List.of(r.table()) : List.of(r.table(), r.partsTable()));
+    }
+
     /** "table.column", as the file says. */
     public List<String> ignored() {
         return ignored;
