@@ -60,7 +60,7 @@ public final class PairRunner implements AutoCloseable {
 
         Saved save() throws ResetFailed;
 
-        /** Every table with a checksum of its rows. */
+        /** Every table: how many rows, a space, and a checksum of them. */
         Map<String, String> tables() throws ResetFailed;
 
         /** Every column of these tables, and in which rows a rule compares it. */
@@ -167,6 +167,7 @@ public final class PairRunner implements AutoCloseable {
     private final Set<String> sideTables = new java.util.TreeSet<>();
     private final Set<String> pageChanges = new java.util.TreeSet<>();
     private final Map<String, Integer> watched = new TreeMap<>();
+    private final Map<String, Set<String>> savedTwice = new TreeMap<>();
     private final ExecutorService both = Executors.newFixedThreadPool(2);
 
     /** {@code first}, {@code second}: the cookies of the two logins, made before this; empty when nobody logs in. */
@@ -209,7 +210,7 @@ public final class PairRunner implements AutoCloseable {
             HttpRequest b = (k.same() ? one : two).prepare(p.b());
             return new Moment(k.same(), one.cookies(), two.cookies(), k.same() ? one.fresh(a) : a, b);
         } catch (IOException e) {
-            why[0] = "a page with a form did not open (" + e.getMessage() + ")";
+            why[0] = e instanceof Person.NoToken ? e.getMessage() : "a page with a form did not open (" + e.getMessage() + ")";
             return null;
         }
     }
@@ -305,6 +306,8 @@ public final class PairRunner implements AutoCloseable {
             place.tables().forEach((t, sum) -> {
                 if (!sum.equals(before.get(t))) writes.add(t);
             });
+            // a friendly answer proves nothing: a form that refuses its fields answers with status 200 too
+            if (!a.method().equals("GET") && writes.stream().allMatch(ConsistencyCheck::side)) return new Tried.Alone(a, s.status(), Tried.SILENT, Set.of(), null, List.of());
             // the same again: what is another value each time can't be compared
             var after = changed(before);
             from.reset();
@@ -319,6 +322,25 @@ public final class PairRunner implements AutoCloseable {
             List<String> broke = state.entrySet().stream().filter(e -> e.getValue().broken() > none.get(e.getKey()).broken()).map(Map.Entry::getKey).toList();
             return new Tried.Alone(a, s.status(), null, writes, read, broke, columns);
         }
+    }
+
+    /** One customer did it, and then did it again: the second time added as many new rows as the first. */
+    private void savedTwice(Action a, Map<String, String> before, Map<String, String> once, Map<String, String> twice) {
+        Set<String> out = new java.util.TreeSet<>();
+        for (String t : twice.keySet()) {
+            long first = rows(once.get(t)) - rows(before.get(t));
+            if (first > 0 && rows(twice.get(t)) - rows(once.get(t)) == first && !ConsistencyCheck.side(t) && !pageChanges.contains(t)) out.add(t);
+        }
+        if (!out.isEmpty()) savedTwice.put(a.name(), out);
+    }
+
+    private static long rows(String table) {
+        return table == null ? 0 : Long.parseLong(table.substring(0, table.indexOf(' ')));
+    }
+
+    /** Actions that one customer can do two times in a row and that are saved two times, with the tables. Only the person knows whether that is right. */
+    public Map<String, Set<String>> savedTwice() {
+        return savedTwice;
     }
 
     /** Columns that no rule watches in some pair, and that look like an amount, a count, a state or an owner. */
@@ -381,6 +403,8 @@ public final class PairRunner implements AutoCloseable {
             long began = System.nanoTime();
             Alone onlyA = alone(from, m, true, false, true);
             var afterA = changed(tables);
+            boolean pressed = m.same() && p.a().equals(p.b()) && !p.a().method().equals("GET");
+            Map<String, String> once = pressed ? place.tables() : null;
             Alone onlyB = alone(from, m, false, true, true);
             var afterB = changed(tables);
             for (Alone x : List.of(onlyA, onlyB)) {
@@ -389,6 +413,7 @@ public final class PairRunner implements AutoCloseable {
             }
             Alone ab = alone(from, m, true, true, true);
             var afterAb = changed(tables);
+            if (pressed) savedTwice(p.a(), tables, once, place.tables());
             Alone ba = alone(from, m, true, true, false);
             var afterBa = changed(tables);
             // a time in whole seconds must be able to be another one the second time

@@ -154,6 +154,84 @@ test("the person ticks the stories; only those run, one yes covers the new copy 
   assert.match(await s.call("check_app_run", { tryId: "other", stories: STORIES }), /Finish check_app_try first/);
 });
 
+test("page 1 says first that it is a copy, and the start command is in the small part", async () => {
+  const s = setup(() => "answer=yes", java());
+  await s.call("check_app_try", INPUT);
+  const at = (part: string) => (assert.ok(s.pages[0].includes(part), part), s.pages[0].indexOf(part));
+  assert.ok(at("May I copy your app") < at("I test a copy. Your app and your data are not changed."));
+  assert.ok(at("I test a copy.") < at("\u2022 a"));
+  assert.ok(at(">No</button>") < at('<div class="small">') && at('<div class="small">') < at("Start command: x"));
+});
+
+test("near-copies are refused as a story, and too few stories come back once", async () => {
+  const fields = "Only 2 different stories. For more, correct what failed\nNo test yet for \"one name\": write an action\nThe same stories in another way, NOT TESTED:\n    a + a (two customers): both change t (other)\n";
+  const s = setup((html) => (html.includes("What should I test") ? ALL : "answer=yes"), java({ fields }));
+  const again = async () => jobId(await s.call("check_app_try", INPUT));
+  const tryId = await again();
+  assert.match(await s.call("check_app_run", { tryId, stories: STORIES }), /"Two people do a at once" is the same story as one on the list/);
+  const other = STORIES.slice(1);
+  assert.match(await s.call("check_app_run", { tryId, stories: other }), /^Not yet\. Only 2 different stories\..*No test yet for "one name"/);
+  assert.match(await s.call("check_app_run", { tryId: await again(), stories: other }), /state: done/, "only once");
+});
+
+test("what Claude suspects and DevBuddy can't test is in the report with its reason", async () => {
+  const s = setup((html) => (html.includes("What should I test") ? ALL : "answer=yes"), java());
+  const t = await s.call("check_app_run", { tryId: jobId(await s.call("check_app_try", INPUT)), stories: STORIES, not_tested: [{ suspicion: "a late\n message counts again (app.py:3)", why: "it needs a mail server" }] });
+  const line = "Claude suspects this, DevBuddy didn't test it: a late message counts again (app.py:3). Why not: it needs a mail server.";
+  assert.ok(t.includes(line), t);
+  assert.ok(fs.readFileSync(/Full report.*: (.+report\.txt)/.exec(t)![1], "utf-8").includes(line));
+  assert.ok((await s.see[1]()).includes("Why not: it needs a mail server."));
+});
+
+test("saved two times is a question with two buttons, asked once, and no problem", async () => {
+  const fields = 'Pressed two times: "a" is saved two times (t), also without any overlap. A question for the person, not a bug\nPressed two times: "b" is saved two times. You said that this is right\n';
+  for (const answer of ["yes", "no"]) {
+    const s = setup((html) => (html.includes("What should I test") ? ALL : "answer=yes"), java({ fields }));
+    const t = await s.call("check_app_run", { tryId: jobId(await s.call("check_app_try", INPUT)), stories: STORIES });
+    const now = await s.see[1]();
+    assert.equal(now.split("Pressing this twice saves it twice. Is that right in your app?").length, 2, "one question, for a only");
+    assert.equal(now.split("This is normal in my app").length, 2, "the question is no problem");
+    await s.press[1](`row=3&answer=${answer}`, "question");
+    await s.press[1](`row=3&answer=${answer === "yes" ? "no" : "yes"}`, "question");
+    await s.press[1]("row=0&answer=yes", "question");
+    assert.equal(s.started.length, answer === "yes" ? 3 : 2);
+    if (answer === "yes") assert.deepEqual([s.started[2][3], given(s.started[2], "--twice")], ["normal", "a"]);
+    assert.match(await s.see[1](), answer === "yes" ? /You said that this is right/ : /You said that this is not right/);
+    assert.match(await s.call("check_app_status", { jobId: jobId(t) }), answer === "yes" ? /the person said that this is right/ : /the person said that this is NOT right in their app/);
+  }
+});
+
+test("a test setup is shown whole and added only after a yes", async () => {
+  const files = [{ path: "devbuddy_settings.py", content: "from app import *\n\tDB = '<inside>'\n" }];
+  const input = { repoPath: app, why: "Your database is outside the folder, so I need an empty one.", files };
+  const at = path.join(app, "devbuddy_settings.py");
+  for (const [answer, why] of [["answer=no", /Not added: you said no\./], [null, /Not added: the page was closed without an answer\./]] as const) {
+    const no = setup(() => answer, java());
+    assert.match(await no.call("check_app_setup", input), why);
+    assert.ok(!fs.existsSync(at));
+    assert.ok(no.pages[0].includes("<pre>from app import *\n\tDB = &#39;&lt;inside&gt;&#39;\n</pre>") && no.pages[0].includes("devbuddy_settings.py"), no.pages[0]);
+  }
+  const yes = setup(() => "answer=yes", java());
+  const bad = async (file: object) => assert.match(await yes.call("check_app_setup", { ...input, files: [{ ...files[0], ...file }] }), /can't be (?:added|seen)/, JSON.stringify(file));
+  for (const p of ["app.py", "settings.py", "../devbuddy_a.py", "x/../../devbuddy_a.py", ".git/devbuddy_a.py", path.join(home, "devbuddy_a.py"), "no-folder/devbuddy_a.py", "devbuddy_a.env", "devbuddy.yml"]) await bad({ path: p });
+  for (const content of ["a\u202Eb", "a\u200Bb", "a\u0000b", "a\rb"]) await bad({ content });
+  assert.equal(yes.pages.length, 0);
+  const t = await yes.call("check_app_setup", input);
+  assert.match(t, /state: done[\s\S]*Added, not committed: devbuddy_settings\.py[\s\S]*Ask the person whether these files may be committed/);
+  assert.equal(fs.readFileSync(at, "utf-8"), files[0].content);
+  await bad({});
+  fs.rmSync(at);
+  assert.deepEqual(yes.started, [], "DevBuddy itself was not started");
+});
+
+test("a database outside the folder leads to the offer of a test setup", async () => {
+  const s = setup(() => "answer=yes", (args, out, answers, end) => {
+    out.write(question(args, COPY, ["Start command: x"]));
+    answers.once("data", () => (out.write("The copy tried to open a database outside itself (x)\n"), end(1)));
+  });
+  assert.match(await s.call("check_app_try", INPUT), /state: stopped[\s\S]*Offer the person a small test setup, and show it with check_app_setup/);
+});
+
 test("a no on the page of the tests starts nothing", async () => {
   for (const [answer, why] of [["answer=no", /Not run: you said no\./], ["answer=yes", /Not run: no test was chosen\./], [null, /Not run: the page was closed/]] as const) {
     const s = setup((html) => (html.includes("What should I test") ? answer : "answer=yes"), java());
@@ -245,7 +323,7 @@ test("git's refusal of another user's folder is named as that, and DevBuddy's ow
 });
 
 test("the texts ask every question of both kinds", () => {
-  for (const q of ["What can run out?", "pressed two times", "two people change the same thing?", "always add up?", "stops halfway?", "arrives late?", "isn't theirs?", "slow with more data?", "Claude suspects this, DevBuddy didn't test it"]) assert.ok(BEGIN.includes(q), q);
+  for (const q of ["What can run out?", "pressed two times", "two people change the same thing?", "always add up?", "stops halfway?", "arrives late?", "isn't theirs?", "slow with more data?", "Claude suspects this, DevBuddy didn't test it", "needs an action and a rule", "STUCK AT THE START", "adds them only after their yes"]) assert.ok(BEGIN.includes(q), q);
 });
 
 test("the texts name no app that was tested and no known bug, and don't promise a person", () => {
@@ -255,6 +333,7 @@ test("the texts name no app that was tested and no known bug, and don't promise 
     assert.doesNotMatch(all, new RegExp(word, "i"), word);
   }
   assert.ok(SKILL.includes(SAY_FIRST) && s.tools.get("check_app_begin")!.text.includes(SAY_FIRST));
+  assert.ok(FORMAT.includes("@example.com") && !/example\.invalid/.test(all), "some apps refuse example.invalid");
   assert.match(all, /never say that only a person can say yes/);
   for (const m of all.matchAll(/only (?:a|the) person can/g)) assert.match(all.slice(Math.max(0, m.index - 30), m.index), /never (?:say|claim) that $/);
 });

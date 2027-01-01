@@ -276,6 +276,16 @@ class SameCustomerTest {
                 sql("insert into note values ('count', ?)", n);
                 go(x, "/");
             }
+            case "/refuses" -> send(x, 200, "<title>Please enter a valid address</title>");
+            case "/form" -> send(x, 200, "<title>Form</title><script>var app = {'pageSecret': \"s3cret\"}</script>");
+            case "/guarded" -> {
+                if (!"s3cret".equals(x.getRequestHeaders().getFirst("X-Secret"))) {
+                    send(x, 403, "<title>No</title>");
+                    return;
+                }
+                sql("insert into note values ('guarded', 1)");
+                go(x, "/");
+            }
             case "/fails" -> send(x, 500, "<title>Server error</title>");
             default -> send(x, 200, "<title>Shop</title>");
         }
@@ -599,6 +609,51 @@ class SameCustomerTest {
         assertTrue(said.contains("    pay: COULDN'T RUN: it failed 4 times"), said);
     }
 
+    /** A form that refuses its fields answers with status 200 too. */
+    @Test
+    void anActionThatChangesNothingDidNotWork() throws Exception {
+        String shop = "actions:\n  - {name: join, only_prepares: true, request: POST /refuses, form: {mail: a}}\n  - {name: save, request: POST /refuses}\n  - {name: pay, request: POST /fails, needs: [join]}\n"
+                + "  - {name: wish, request: POST /wish}\n  - {name: look, request: GET /page-that-only-shows}\n";
+        assertEquals(ConsistencyCheck.NOT_CLEAN, tries(shop, true, new java.util.ArrayList<>()));
+        assertTrue(said.contains("    save: failed: this changed nothing, check the form; 3 corrections are left\n"), said);
+        assertTrue(said.contains("\"join\" comes first for others, and alone this changed nothing, check the form\n"), said);
+        assertTrue(said.contains("    look: answered with status 200, changes no table"), said);
+        assertFalse(said.contains("save + save"), said);
+    }
+
+    @Test
+    void aSecretOfThePageIsSentInAHeaderAndNeverShown() throws Exception {
+        String shop = "actions:\n  - {name: save, request: POST /guarded, json: {a: 1}%s}\n";
+        tries(shop.formatted(""), true, new java.util.ArrayList<>());
+        assertTrue(said.contains("    save: failed: status 403"), said);
+        tries(shop.formatted(", from: /form, token: {header: X-Secret, named: pageSecret}"), true, new java.util.ArrayList<>());
+        assertTrue(said.contains("    save: answered with status 302, changes note"), said);
+        assertFalse(said.contains("s3cret"), said);
+        tries(shop.formatted(", from: /form, token: {header: X-Secret, named: other}"), true, new java.util.ArrayList<>());
+        assertTrue(said.contains("the page has no value named other, which the request needs"), said);
+        for (String bad : List.of("{header: Cookie, named: a}", "{header: Host, named: a}", "{header: X-A}", "{header: \"X A\", named: a}")) {
+            org.junit.jupiter.api.Assertions.assertThrows(Rules.Unusable.class, () -> Actions.parse(shop.formatted(", token: " + bad)), bad);
+        }
+    }
+
+    /** Doing it again after the first one has ended saves it again: only the person knows whether that is right. */
+    @Test
+    void savedTwoTimesIsAQuestionAndNoBug() throws Exception {
+        String shop = "pairs: [{first: wish, second: wish, customers: 1}]\nactions:\n  - {name: wish, request: POST /wish}\n";
+        String rules = "rules:\n  - {name: notes, kind: value, table: note, columns: [what, n]}\n";
+        assertEquals(ConsistencyCheck.CLEAN, check(shop, rules), said);
+        assertTrue(said.contains("Pressed two times: \"wish\" is saved two times (note), also without any overlap. A question for the person, not a bug\n"), said);
+        Actions a = Actions.parse(shop);
+        ConsistencyCommand.twice(dir.resolve("home"), dir, a, "wish", new PrintStream(new ByteArrayOutputStream()));
+        check(shop, rules);
+        assertTrue(said.contains("\"wish\" is saved two times. You said that this is right\n"), said);
+        assertTrue(said.contains("wish + wish (same customer): clean"), "it is still tested\n" + said);
+        check(shop.replace("customers: 1", "customers: 2"), rules);
+        assertFalse(said.contains("Pressed two times"), "two people may both do it\n" + said);
+        check(shop.replace("wish", "first"), rules.replace("notes, kind: value, table: note, columns: [what, n]", "seen, kind: value, table: seen, columns: [id]"));
+        assertFalse(said.contains("(note, seen)"), said);
+    }
+
     /** Before the person is asked: what the actions changed and no rule watches, the amounts first. */
     @Test
     void theTryNamesWhatNoRuleWatches() throws Exception {
@@ -614,6 +669,7 @@ class SameCustomerTest {
     }
 
     private int tries(String actions, String rules) throws Exception {
+        sql("update part set quantity = 10, batch = 'old', changed_at = '-', changed_by = '-' where id = 1"); // as above: a real copy is new each time
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         try {
             return ConsistencyTry.run(place(), Actions.parse(actions), Rules.parse(rules), Map.of(), q -> true, Remembered.of(dir.resolve("home"), dir), new PrintStream(bytes, true, StandardCharsets.UTF_8));

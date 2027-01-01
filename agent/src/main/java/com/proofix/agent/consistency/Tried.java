@@ -18,6 +18,8 @@ final class Tried {
 
     /** So many become tests; the others are named, not forgotten. */
     static final int BEST = 5;
+    /** An action that should change something, and didn't. */
+    static final String SILENT = "this changed nothing, check the form";
 
     /**
      * One action. {@code failed}: why it didn't work, or null. {@code writes}: tables; {@code reads}: tables, or null when that
@@ -33,8 +35,17 @@ final class Tried {
         }
     }
 
-    /** A test that is worth it. {@code both}: tables that both change; {@code oneReads}: that one changes and the other only reads. */
-    record Idea(Check check, Set<String> both, Set<String> oneReads, Rules.Harm harm) {}
+    /**
+     * A test that is worth it. {@code both}: tables that both change; {@code oneReads}: that one changes and the other only reads.
+     * {@code parts}: what the two do, where near-copies of one action are the same; {@code relates}: a rule binds what they share together;
+     * {@code sameNew}: two people add the same new thing, and a rule says that it must be unique.
+     */
+    record Idea(Check check, Set<String> both, Set<String> oneReads, Rules.Harm harm, Set<String> parts, boolean relates, boolean sameNew) {
+        /** The same new thing comes right after money. */
+        int rank() {
+            return sameNew ? Math.min(harm.ordinal(), Rules.Harm.STOCK.ordinal()) : harm.ordinal();
+        }
+    }
 
     /** The ideas, the worst harm first; {@code all} in the order of the file. */
     static List<Idea> ideas(Actions actions, Rules rules, List<Alone> all) {
@@ -53,13 +64,93 @@ final class Tried {
             both.retainAll(b.writes());
             both.retainAll(tables);
             Rules.Harm harm = rules.harm(tables);
+            boolean relates = rules.relates(tables);
+            boolean sameNew = a == b && !rules.unique(both).isEmpty() && rules.unique(both).stream().anyMatch(r -> sameFor(a.action(), r.key()));
             tables.removeAll(both);
             List<Check> how = actions.checks(p);
             if (how.isEmpty()) how = List.of(new Check(p, true, null), new Check(p, false, null)); // the database knows better than the file
-            for (Check k : how) out.add(new Idea(k, both, tables, harm));
+            for (Check k : how) out.add(new Idea(k, both, tables, harm, new TreeSet<>(Set.copyOf(List.of(part(a, by.values()), part(b, by.values())))), relates, sameNew && !k.same()));
         }
-        out.sort(Comparator.comparing(Idea::harm).thenComparing(i -> i.both().isEmpty())); // stable: else as in the file
+        out.sort(Comparator.comparing(Idea::rank).thenComparing(i -> i.both().isEmpty())); // stable: else as in the file
         return out;
+    }
+
+    /**
+     * What an action does, whatever it is called: the first action with the same request, whose numbers and values may be others. Where one changes
+     * more than the other, such as a right and a wrong answer, they are still the same; where each changes something else, they aren't.
+     */
+    private static String part(Alone a, java.util.Collection<Alone> all) {
+        return all.stream().filter(x -> request(x).equals(request(a)) && (x.writes().containsAll(a.writes()) || a.writes().containsAll(x.writes()))).findFirst().orElse(a).action().name();
+    }
+
+    private static String request(Alone a) {
+        return a.action().method() + " " + a.action().path().replaceAll("=[^&]*", "=").replaceAll("\\{person}|\\d+", "#");
+    }
+
+    /** True when {@code a} sends one of these columns, and the same value for both people. */
+    private static boolean sameFor(Action a, List<String> columns) {
+        Map<String, String> sent = new LinkedHashMap<>();
+        if (a.form() != null) sent.putAll(a.form());
+        if (a.json() != null) try {
+            new com.fasterxml.jackson.databind.ObjectMapper().readTree(a.json()).fields().forEachRemaining(f -> sent.put(f.getKey(), f.getValue().toString()));
+        } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+            return false;
+        }
+        List<String> values = new ArrayList<>();
+        for (String c : columns) sent.forEach((name, value) -> {
+            if (plain(name).equals(plain(c)) || plain(name).endsWith(plain(c))) values.add(value);
+        });
+        return !values.isEmpty() && values.stream().noneMatch(v -> v.contains("{person}"));
+    }
+
+    private static String plain(String name) {
+        return name.toLowerCase(java.util.Locale.ROOT).replaceAll("[^a-z0-9]", "");
+    }
+
+    /** One idea for each story: with one or with two customers, and with near-copies of an action, it is the same story. */
+    private static List<Idea> stories(List<Idea> ideas) {
+        Map<Set<String>, List<Idea>> by = new LinkedHashMap<>();
+        for (Idea i : ideas) by.computeIfAbsent(i.parts(), k -> new ArrayList<>()).add(i);
+        List<Idea> out = new ArrayList<>();
+        for (List<Idea> same : by.values()) {
+            // things that can run out are taken by two people; the rest is mostly one person's own, pressed two times
+            boolean two = same.get(0).harm() == Rules.Harm.STOCK;
+            out.add(same.stream().filter(Idea::sameNew).findFirst().or(() -> same.stream().filter(i -> two && !i.check().same()).findFirst()).orElse(same.get(0)));
+        }
+        return out;
+    }
+
+    /** The stories to test: different parts of the app first, and among these the worst harm. */
+    static List<Idea> best(List<Idea> ideas) {
+        List<Idea> left = new ArrayList<>(stories(ideas));
+        Map<String, Integer> used = new java.util.HashMap<>();
+        List<Idea> out = new ArrayList<>();
+        while (out.size() < BEST && !left.isEmpty()) {
+            Idea next = left.stream().min(Comparator.comparingInt((Idea i) -> again(i, used)).thenComparingInt(Idea::rank)).orElseThrow();
+            left.remove(next);
+            out.add(next);
+            next.parts().forEach(p -> used.merge(p, 1, Integer::sum));
+        }
+        return out;
+    }
+
+    /** How much of this was in a story already: 0 for a new part of the app, and for two parts that a rule binds together and that were in one story each at most. */
+    private static int again(Idea i, Map<String, Integer> used) {
+        boolean fresh = i.parts().stream().anyMatch(p -> !used.containsKey(p));
+        if (i.parts().size() == 1) return fresh ? 0 : 2;
+        if (i.relates() && i.parts().stream().allMatch(p -> used.getOrDefault(p, 0) <= 1)) return 0;
+        return fresh ? 1 : 2;
+    }
+
+    /** Rules about what must be unique, for which no action lets two people add the same. */
+    static String missing(List<Alone> all, Rules rules) {
+        StringBuilder s = new StringBuilder();
+        for (Rules.Rule r : rules.unique(all.stream().flatMap(a -> a.writes().stream()).collect(java.util.stream.Collectors.toSet()))) {
+            if (all.stream().noneMatch(a -> a.worked() && rules.unique(a.writes()).stream().anyMatch(x -> x.table().equalsIgnoreCase(r.table()) && sameFor(a.action(), x.key())))) {
+                s.append("No test yet for \"").append(r.name()).append("\": write an action that adds it with the same value for both people, without {person} in it\n");
+            }
+        }
+        return s.toString();
     }
 
     /** What {@code a} writes and {@code b} reads or writes. */
@@ -94,10 +185,16 @@ final class Tried {
         if (!skipped.isEmpty()) s.append("HIDDEN, not offered as a test, because you said this is normal: ").append(String.join("; ", skipped)).append(".\n");
         if (ideas.isEmpty() && !skipped.isEmpty()) return s.append("No other clash found among the ").append(checked).append(".\n").toString();
         if (ideas.isEmpty()) return s.append(worked.isEmpty() ? "No action worked, so nothing is known about clashes" : "No clash found among the " + checked).append(".\n").toString();
-        s.append("Worth a test, the worst harm first (").append(checked).append("):\n");
-        for (int i = 0; i < Math.min(BEST, ideas.size()); i++) s.append("    ").append(i + 1).append(". ").append(line(ideas.get(i))).append('\n');
-        if (ideas.size() > BEST) s.append("Other ideas, NOT TESTED:\n");
-        for (int i = BEST; i < ideas.size(); i++) s.append("    ").append(line(ideas.get(i))).append('\n');
+        s.append("Worth a test, different parts of the app first, then the worst harm (").append(checked).append("):\n");
+        List<Idea> best = best(ideas);
+        for (int i = 0; i < best.size(); i++) s.append("    ").append(i + 1).append(". ").append(line(best.get(i))).append('\n');
+        if (best.size() < BEST) s.append("Only ").append(best.size()).append(best.size() == 1 ? " story" : " different stories").append(". For more, correct what failed, and write actions for other parts of the app\n");
+        List<Idea> copies = ideas.stream().filter(i -> !best.contains(i) && best.stream().anyMatch(b -> b.parts().equals(i.parts()))).toList();
+        List<Idea> others = stories(ideas).stream().filter(i -> !best.contains(i)).toList();
+        if (!others.isEmpty()) s.append("Other ideas, one line for each story, NOT TESTED:\n");
+        for (Idea i : others) s.append("    ").append(line(i)).append('\n');
+        if (!copies.isEmpty()) s.append("The same stories in another way, NOT TESTED:\n");
+        for (Idea i : copies) s.append("    ").append(line(i)).append('\n');
         return s.toString();
     }
 
@@ -119,7 +216,7 @@ final class Tried {
 
     private static String line(Idea i) {
         return i.check().name() + ": " + (i.both().isEmpty() ? "" : "both change " + String.join(", ", i.both()))
-                + (i.both().isEmpty() || i.oneReads().isEmpty() ? "" : "; ") + (i.oneReads().isEmpty() ? "" : "one changes what the other reads: " + String.join(", ", i.oneReads())) + " (" + i.harm().words + ")";
+                + (i.both().isEmpty() || i.oneReads().isEmpty() ? "" : "; ") + (i.oneReads().isEmpty() ? "" : "one changes what the other reads: " + String.join(", ", i.oneReads())) + " (" + (i.sameNew() ? "two people add the same new thing, which must be unique" : i.harm().words) + ")";
     }
 
     private static String names(Set<String> tables) {

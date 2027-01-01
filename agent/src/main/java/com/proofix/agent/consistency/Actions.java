@@ -33,6 +33,7 @@ import java.util.regex.Pattern;
  *     form: {amount: 1}                         or json: {...}; "{person}" becomes 1 or 2
  *     from: /product/1                          the page with the form: its hidden fields are sent too
  *     needs: [sign up]                          done first, by the same person
+ *     token: {header: X-Token, named: token}    a secret of the page "from" that the app wants in a header
  *   - {name: sign up, request: POST /signup, from: /signup, form: {...}, only_prepares: true}
  * </pre>
  * Never a password or a cookie of a real account: this file is not secret.
@@ -42,12 +43,15 @@ public record Actions(Login login, List<Action> all, Set<String> personal, Strin
     public record Login(String page, String members) {}
 
     public record Action(String name, String method, String path, Map<String, String> form, String json, String from, List<String> needs, boolean onlyPrepares,
-                         List<String> touches, boolean buys) {
+                         List<String> touches, boolean buys, Token token) {
         /** {@code touches} null: the file doesn't say. */
         public Action(String name, String method, String path, Map<String, String> form, String json, String from, List<String> needs, boolean onlyPrepares) {
-            this(name, method, path, form, json, from, needs, onlyPrepares, null, false);
+            this(name, method, path, form, json, from, needs, onlyPrepares, null, false, null);
         }
     }
+
+    /** {@code named}: a cookie, a hidden field, a meta tag or a value in a script of the page {@code from}, sent as the header {@code header}. */
+    public record Token(String header, String named) {}
 
     /** One pair, done by the same customer or by two. {@code why}: why it is checked although the file says the two share nothing, else null. */
     public record Check(Pair pair, boolean same, String why) {
@@ -66,7 +70,7 @@ public record Actions(Login login, List<Action> all, Set<String> personal, Strin
     /** Pages that change something on purpose when they are only opened. */
     private static final Pattern CHANGES = Pattern.compile("(?i).*[/_.=-](log-?out|sign-?out|log-?off|delete|remove|unsubscribe|cancel|confirm)([/_.?&=-].*|$)");
     private static final Pattern REQUEST = Pattern.compile("(GET|POST|PUT|PATCH|DELETE) (/\\S*)");
-    private static final Set<String> KEYS = Set.of("name", "request", "form", "json", "from", "needs", "only_prepares", "touches", "buys");
+    private static final Set<String> KEYS = Set.of("name", "request", "form", "json", "from", "needs", "only_prepares", "touches", "buys", "token");
 
     public static Actions read(Path file) throws Unusable {
         try {
@@ -115,7 +119,7 @@ public record Actions(Login login, List<Action> all, Set<String> personal, Strin
             else if (m.get("needs") != null) throw new Unusable("the action \"" + name + "\": needs is a list of action names");
             Set<String> touches = m.get("touches") == null ? null : things(m.get("touches"), "touches of \"" + name + "\"");
             if (touches != null) for (String t : touches) if (!personal.contains(t) && !shared.contains(t)) throw new Unusable("the action \"" + name + "\" touches \"" + t + "\", which is not in the lists personal or shared");
-            out.add(new Action(name, request.group(1), path(request.group(2), name), form, json, m.get("from") == null ? null : path(m.get("from"), name), List.copyOf(needs), Boolean.TRUE.equals(m.get("only_prepares")), touches == null ? null : List.copyOf(touches), Boolean.TRUE.equals(m.get("buys"))));
+            out.add(new Action(name, request.group(1), path(request.group(2), name), form, json, m.get("from") == null ? null : path(m.get("from"), name), List.copyOf(needs), Boolean.TRUE.equals(m.get("only_prepares")), touches == null ? null : List.copyOf(touches), Boolean.TRUE.equals(m.get("buys")), token(m.get("token"), name)));
         }
         Set<String> before = new java.util.HashSet<>();
         for (Action a : out) before.add(a.name());
@@ -125,6 +129,17 @@ public record Actions(Login login, List<Action> all, Set<String> personal, Strin
         for (Action a : out) all.first(a, new ArrayList<>());
         if (all.pairs().isEmpty()) throw new Unusable("every action only prepares, so there is nothing to check");
         return all;
+    }
+
+    private static Token token(Object o, String name) throws Unusable {
+        if (o == null) return null;
+        if (!(o instanceof Map<?, ?> m) || !m.keySet().equals(Set.of("header", "named"))) throw new Unusable("the action \"" + name + "\": token needs header and named, and nothing else");
+        String header = String.valueOf(m.get("header"));
+        String named = String.valueOf(m.get("named"));
+        if (!header.matches("(?i)(?!(cookie|host|referer|origin|content-.*|connection)$)[a-z][a-z0-9-]{0,60}") || !named.matches("[A-Za-z_][\\w.-]{0,60}")) {
+            throw new Unusable("the action \"" + name + "\": token needs the name of a header such as X-CSRF-Token, and the name of the value on the page");
+        }
+        return new Token(header, named);
     }
 
     /** Empty: the file names no pairs. */

@@ -44,6 +44,12 @@ interface Story {
   customers: 1 | 2;
 }
 
+interface Suspect {
+  suspicion: string;
+  why: string;
+}
+const suspect = (s: Suspect): string => `Claude suspects this, DevBuddy didn't test it: ${s.suspicion} Why not: ${s.why}`;
+
 /** The texts as they were given, not as they may be on the disk later. */
 interface Files {
   actions: string;
@@ -53,7 +59,7 @@ interface Files {
 
 interface CheckJob {
   id: string;
-  kind: "try" | "run";
+  kind: "try" | "run" | "setup";
   repoPath: string;
   dir: string;
   files: Files;
@@ -63,6 +69,10 @@ interface CheckJob {
   notRun?: string;
   lines: string[];
   stories: { story: Story; chosen: boolean; normal?: boolean }[];
+  /** What Claude suspects and DevBuddy can't test, with the reason. */
+  suspects: Suspect[];
+  /** What the person answered on the page of the results. */
+  answers: string[];
   /** The question about the copy, as it was shown. */
   copy?: Question;
   /** From the yes to the end, for the time on the next page. */
@@ -117,7 +127,6 @@ function copyLines(q: Question): string[] {
 }
 
 const DONE_ONCE = "Done once in the copy: ";
-const START = "Start command: ";
 
 /** The real request behind each name, because the names are Claude's. */
 function requests(files: Files): string[] {
@@ -128,8 +137,8 @@ function requests(files: Files): string[] {
 function copyPage(q: Question, files: Files): Shown {
   return {
     title: "May I copy your app and try these actions once?",
-    lines: [...q.covers.filter((c) => c.startsWith(DONE_ONCE)).map((c) => `\u2022 ${c.slice(DONE_ONCE.length)}`), ...q.covers.filter((c) => c.startsWith(START)), COPY],
-    covers: { title: "Your yes covers this and nothing else:", lines: [...requests(files), ...copyLines(q), ...q.covers.filter((c) => !c.startsWith(DONE_ONCE) && !c.startsWith(START))] },
+    lines: [COPY, ...q.covers.filter((c) => c.startsWith(DONE_ONCE)).map((c) => `\u2022 ${c.slice(DONE_ONCE.length)}`)],
+    covers: { title: "Your yes covers this and nothing else:", lines: [...requests(files), ...copyLines(q), ...q.covers.filter((c) => !c.startsWith(DONE_ONCE))] },
     yes: "Yes",
     no: "No",
   };
@@ -202,7 +211,7 @@ export class CheckJobs {
 
   private job(kind: CheckJob["kind"], repoPath: string, files: Files, start: string, stories: CheckJob["stories"]): CheckJob {
     const id = `check-${kind}-${new Date().toISOString().replace(/[-:]/g, "").replace(/\..*$/, "")}-${randomBytes(2).toString("hex")}`;
-    const job: CheckJob = { id, kind, repoPath, dir: path.join(storeDir(), "checks", id), files, start, state: "asking", lines: [], stories, seconds: 0 };
+    const job: CheckJob = { id, kind, repoPath, dir: path.join(storeDir(), "checks", id), files, start, state: "asking", lines: [], stories, suspects: [], answers: [], seconds: 0 };
     fs.mkdirSync(job.dir, { recursive: true });
     this.jobs.set(id, job);
     return job;
@@ -237,8 +246,9 @@ export class CheckJobs {
   }
 
   /** The tests: first the page, and only after the yes anything else. */
-  run(jar: string, tried: CheckJob, stories: Story[]): CheckJob {
+  run(jar: string, tried: CheckJob, stories: Story[], suspects: Suspect[] = []): CheckJob {
     const job = this.job("run", tried.repoPath, tried.files, tried.start, stories.map((story) => ({ story, chosen: false })));
+    job.suspects = suspects;
     void this.tests(jar, job, tried).catch(() => {
       if (!ended(job)) job.state = "stopped";
       job.lines.push("DevBuddy stopped because of a problem of its own.");
@@ -320,11 +330,68 @@ export class CheckJobs {
     });
     page.onNormal = async (row) => {
       const it = job.stories[row];
-      if (!it || !(await this.keepNormal(jar, job, testName(it.story)))) return null;
+      if (!it || !(await this.keep(jar, job, "--test", testName(it.story)))) return null;
       it.normal = true;
       return "You called this normal. It is not tested again, and every later report still names it.";
     };
+    const pressed = twice(job);
+    page.onQuestion = async (row, yes) => {
+      const action = pressed[row - job.stories.length];
+      if (action === undefined || (yes && !(await this.keep(jar, job, "--twice", action)))) return null;
+      job.answers.push(`Pressing "${action}" two times saves it two times: the person said that this is ${yes ? "right" : "NOT right in their app"}.`);
+      this.save(job);
+      return yes ? "You said that this is right. I won't ask again." : "You said that this is not right. Claude gets to know it.";
+    };
     page.show(this.results(job));
+  }
+
+  /** A small test setup: the person sees the whole files, and only their yes adds them. Nothing that is there is changed. */
+  setup(repoPath: string, files: { path: string; content: string }[], why: string): CheckJob {
+    const job = this.job("setup", repoPath, { actions: "", rules: "" }, "", []);
+    const add = async () => {
+      const page = await PersonPage.ask(
+        {
+          title: "May I add this small test setup to your app?",
+          lines: [why, "Only these new files are added. Nothing that is there is changed, and nothing is committed."],
+          files: files.map((f) => ({ name: f.path, text: f.content })),
+          yes: "Yes, add them",
+          no: "No",
+          not: "Not added",
+        },
+        this.open,
+        this.times
+      );
+      const said = await page.answer();
+      if (!said.yes) {
+        job.notRun = reason(said).replace(/^Not run/, "Not added");
+        this.end(job, "not run");
+        return;
+      }
+      const made: string[] = [];
+      try {
+        for (const f of files) {
+          const at = inside(repoPath, f.path);
+          if (at === null) throw new Error("not a new file of the app");
+          fs.writeFileSync(at, f.content, { encoding: "utf-8", flag: "wx" });
+          made.push(at);
+        }
+      } catch {
+        for (const f of made) fs.rmSync(f);
+        job.lines.push("The files could not be added, so nothing was added. Is one of them there already?");
+        this.end(job, "stopped");
+        page.show({ title: "Nothing was added", lines: ["The files could not be written. Claude tells you why."] });
+        return;
+      }
+      const names = files.map((f) => f.path).join(", ");
+      job.lines.push(`Added, not committed: ${names}.`, "DevBuddy copies only what is in git. Ask the person whether these files may be committed; without their yes, leave it to them. Then call check_app_try with the new start command.");
+      this.end(job, "done");
+      page.show({ title: "The files are added", lines: [`Added, not committed: ${names}. DevBuddy copies only what is in git, so they must be committed before the next try. You can close this page.`] });
+    };
+    void add().catch(() => {
+      job.lines.push("DevBuddy stopped because of a problem of its own.");
+      if (!ended(job)) this.end(job, "stopped");
+    });
+    return job;
   }
 
   private results(job: CheckJob): After {
@@ -334,16 +401,16 @@ export class CheckJobs {
     return {
       title: "The results",
       lines: [],
-      rows,
-      foot: [...(fields(job) ? [fields(job)!] : []), "No problem found means that none of these tries went wrong, not that none ever can.", "The app itself was not changed."],
+      rows: [...rows, ...twice(job).map((a) => ({ title: a, text: "", problem: false, question: "Pressing this twice saves it twice. Is that right in your app?" }))],
+      foot: [...(fields(job) ? [fields(job)!] : []), "No problem found means that none of these tries went wrong, not that none ever can.", "The app itself was not changed.", ...job.suspects.map(suspect)],
     };
   }
 
   /** Only after a click on the page. */
-  private keepNormal(jar: string, job: CheckJob, test: string): Promise<boolean> {
+  private keep(jar: string, job: CheckJob, what: "--test" | "--twice", name: string): Promise<boolean> {
     return new Promise((resolve) => {
       try {
-        const child = this.spawnFn(["-jar", jar, "consistency", "normal", "--repo", job.repoPath, "--actions", path.join(job.dir, "actions.yml"), "--rules", path.join(job.dir, "rules.yml"), "--test", test], job.repoPath);
+        const child = this.spawnFn(["-jar", jar, "consistency", "normal", "--repo", job.repoPath, "--actions", path.join(job.dir, "actions.yml"), "--rules", path.join(job.dir, "rules.yml"), what, name], job.repoPath);
         child.on("error", () => resolve(false));
         child.on("close", (code) => resolve(code === 0));
       } catch {
@@ -389,8 +456,24 @@ export class CheckJobs {
   private end(job: CheckJob, state: CheckJob["state"]): void {
     job.state = state;
     if (state === "not run") job.lines = [job.notRun!];
-    fs.writeFileSync(path.join(job.dir, "report.txt"), `${job.lines.join("\n")}\n`, "utf-8");
+    this.save(job);
   }
+
+  private save(job: CheckJob): void {
+    fs.writeFileSync(path.join(job.dir, "report.txt"), `${[...job.lines, ...job.answers, ...(job.state === "done" ? job.suspects.map(suspect) : [])].join("\n")}\n`, "utf-8");
+  }
+}
+
+/** Actions that one person can do two times in a row and that are saved two times; not those of which the person said that it is right. */
+const twice = (job: CheckJob): string[] => job.lines.flatMap((l) => /^Pressed two times: "(.+)" is saved two times \(/.exec(l)?.[1] ?? []);
+
+/** Where a new file of a test setup goes, or null: only new files with a name of ours, inside the app's folder. */
+function inside(repoPath: string, file: string): string | null {
+  const at = path.resolve(repoPath, file);
+  if (path.isAbsolute(file) || !/^devbuddy_[\w-]+\.(?:py|json|ya?ml|sql)$/.test(path.basename(file)) || /(?:^|[\\/])\./.test(file)) return null;
+  if (!fs.existsSync(path.dirname(at)) || fs.existsSync(at)) return null;
+  const from = path.relative(fs.realpathSync.native(repoPath), fs.realpathSync.native(path.dirname(at)));
+  return from.startsWith("..") || path.isAbsolute(from) ? null : at;
 }
 
 /** Waits for the end, at most `ms`. */
@@ -405,6 +488,11 @@ function view(job: CheckJob): string {
     for (const s of job.stories) out.push(`Story "${s.story.story}" = ${testName(s.story)}: ${s.normal ? "the person called the result normal" : s.chosen ? "chosen" : "NOT TESTED, the person didn't tick it"}`);
   }
   out.push(...(job.state === "running" ? job.lines.slice(-4) : ended(job) ? job.lines.filter((l) => !ONLY_SAVED.test(l)) : []));
+  out.push(...job.answers, ...(job.state === "done" ? job.suspects.map(suspect) : []));
+  if (job.kind === "setup" && ended(job)) return out.join("\n");
+  if (job.state === "stopped" && job.lines.some((l) => l.includes("database outside itself"))) {
+    out.push("The app's database is outside its folder, so a copy would use the real one. Offer the person a small test setup, and show it with check_app_setup: it adds new files only, and only after their yes.");
+  }
   if (ended(job)) out.push(`Full report, with every field that was not watched: ${path.join(job.dir, "report.txt")}`, LIMITS);
   else out.push("Call check_app_status with this jobId until it is done. Don't answer for the person, and don't look for the page.");
   return out.join("\n");
@@ -480,6 +568,33 @@ export function registerCheckAppTools(mcp: McpServer, jobs = new CheckJobs(), ja
   );
 
   mcp.tool(
+    "check_app_setup",
+    "Only when the app can't be copied because its database is outside its folder: shows the person the whole files of a small test setup on a page in their browser, and adds them only after their yes. New files only, named devbuddy_something, that make an empty test database inside the app's folder with a little made-up data. Never the address, password or data of a real database. Commits nothing.",
+    {
+      repoPath,
+      why: z.string().min(10).max(300).describe("One or two plain sentences for the person: why the setup is needed and what it does"),
+      files: z
+        .array(z.object({ path: z.string().max(200).describe("Path in the repository, like app/devbuddy_settings.py"), content: z.string().min(1).max(20_000) }))
+        .min(1)
+        .max(4),
+    },
+    async ({ repoPath, why, files }) => {
+      const root = path.resolve(repoPath);
+      if (!fs.existsSync(path.join(root))) return text("This folder does not exist.", true);
+      if (jobs.busy()) return running();
+      const clean = files.map((f) => ({ path: f.path.replace(/\\/g, "/"), content: f.content.replace(/\r\n/g, "\n") }));
+      if (new Set(clean.map((f) => f.path.toLowerCase())).size < clean.length) return text("Two files have the same path.", true);
+      const wrong = clean.find((f) => inside(root, f.path) === null);
+      if (wrong) return text(`"${wrong.path}" can't be added: only new files inside the app's folder, in a folder that is there, named like devbuddy_settings.py (py, json, yml or sql).`, true);
+      const unseen = clean.find((f) => /[^\P{C}\n\t]/u.test(f.content));
+      if (unseen) return text(`"${unseen.path}" has signs that can't be seen on the page, so the person could not say yes to them. Take them out.`, true);
+      const job = jobs.setup(root, clean, why.replace(/\s+/g, " ").trim());
+      await attend(job, waitMs);
+      return text(view(job));
+    }
+  );
+
+  mcp.tool(
     "check_app_run",
     `Third step: shows the person up to ${MAX_STORIES} short stories on a page in their browser, and after their yes tests exactly the ticked ones in a new safe copy. Code decides what is wrong, no AI. Report its result as it is, with everything that was not tested, not watched or hidden.`,
     {
@@ -496,8 +611,17 @@ export function registerCheckAppTools(mcp: McpServer, jobs = new CheckJobs(), ja
         )
         .min(1)
         .max(MAX_STORIES),
+      not_tested: z
+        .array(
+          z.object({
+            suspicion: z.string().min(5).max(300).describe("What may be wrong, in one plain line, with the file and line of the code"),
+            why: z.string().min(10).max(300).describe('Why no action and rule can test it, in one plain line, like "it needs a payment service"'),
+          })
+        )
+        .max(20)
+        .describe("Everything you suspect that has no action and rule. What DevBuddy can test doesn't belong here: write the action and the rule instead. Empty when there is nothing"),
     },
-    async ({ tryId, stories }) => {
+    async ({ tryId, stories, not_tested }) => {
       const jar = jarFinder();
       if (!jar) return text(NO_JAR, true);
       const tried = jobs.get(tryId);
@@ -508,11 +632,18 @@ export function registerCheckAppTools(mcp: McpServer, jobs = new CheckJobs(), ja
       const unknown = clean.flatMap((s) => [s.first, s.second]).find((n) => !names.has(n));
       if (unknown !== undefined) return text(`There is no action with the name "${unknown}".`, true);
       if (jobs.busy()) return running();
-      const important = /^[1-9]\d* important/.test(fields(tried) ?? "");
-      if (important && jobs.tries(tried.repoPath) < 2) {
-        return text(`Not yet. ${fields(tried)} Add rules for the important ones, or put those that don't matter on the ignore list of the rules, and call check_app_try again. What is still not watched after that is shown to the person.`, true);
+      const copies = tried.lines.slice(tried.lines.findIndex((l) => l.startsWith("The same stories in another way")) >>> 0);
+      const copy = clean.find((s) => [testName(s), testName({ ...s, first: s.second, second: s.first })].some((n) => copies.some((l) => l.startsWith(`    ${n}: `))));
+      if (copy) return text(`"${copy.story}" is the same story as one on the list, in another way. Take the numbered ones from the list "worth a test": each brings another part of the app.`, true);
+      if (jobs.tries(tried.repoPath) < 2) {
+        const first = [
+          ...(/^[1-9]\d* important/.test(fields(tried) ?? "") ? [`${fields(tried)} Add rules for the important ones, or put those that don't matter on the ignore list of the rules.`] : []),
+          ...tried.lines.filter((l) => /^(?:Only \d+ (?:different )?stor|No test yet for )/.test(l)),
+        ];
+        if (first.length) return text(`Not yet. ${first.join(" ")} Then call check_app_try again. What is still open after that is shown to the person.`, true);
       }
-      const job = jobs.run(jar, tried, clean);
+      const line = (s: string) => s.replace(/\s+/g, " ").trim().replace(/([^.!?])$/, "$1.");
+      const job = jobs.run(jar, tried, clean, (not_tested ?? []).map((s) => ({ suspicion: line(s.suspicion), why: line(s.why) })));
       await attend(job, waitMs);
       return text(view(job));
     }

@@ -235,6 +235,19 @@ public final class Rules {
                 .map(r -> harms.get(r.name())).min(java.util.Comparator.naturalOrder()).orElse(Harm.OTHER);
     }
 
+    /** True when a rule about one of these tables binds rows or numbers together, so that two different actions can break it. */
+    boolean relates(Set<String> tables) {
+        Set<String> low = low(tables.stream().map(t -> t.replace("\"", "")).toList());
+        return all.stream().filter(r -> Set.of(Kind.NEVER_NEGATIVE, Kind.SUM, Kind.BASKET).contains(r.kind()))
+                .anyMatch(r -> low.contains(r.table().toLowerCase(Locale.ROOT)) || r.partsTable() != null && low.contains(r.partsTable().toLowerCase(Locale.ROOT)));
+    }
+
+    /** The rules that say that no two rows have the same value, about one of these tables. */
+    List<Rule> unique(Set<String> tables) {
+        Set<String> low = low(tables.stream().map(t -> t.replace("\"", "")).toList());
+        return all.stream().filter(r -> r.kind() == Kind.UNIQUE && low.contains(r.table().toLowerCase(Locale.ROOT))).toList();
+    }
+
     /** A checksum of the rule as the file has it. */
     String definition(String name) {
         return PostgresReset.sha(all.stream().filter(r -> r.name().equals(name)).findFirst().orElseThrow().toString());

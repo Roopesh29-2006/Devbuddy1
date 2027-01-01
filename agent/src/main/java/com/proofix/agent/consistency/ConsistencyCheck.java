@@ -91,6 +91,11 @@ final class ConsistencyCheck {
             Set<String> not = new TreeSet<>();
             all.forEach(r -> not.addAll(r.notWatched()));
             if (!all.isEmpty()) out.print("Fields: " + Columns.line(not, runner.important(), rules.ignored()) + "\n");
+            for (Map.Entry<String, Set<String>> x : runner.savedTwice().entrySet()) {
+                Action a = actions.all().stream().filter(y -> y.name().equals(x.getKey())).findFirst().orElseThrow();
+                out.print(remembered.isNormal(Remembered.twice(actions, a)) ? "Pressed two times: \"" + a.name() + "\" is saved two times. You said that this is right\n"
+                        : "Pressed two times: \"" + a.name() + "\" is saved two times (" + String.join(", ", x.getValue()) + "), also without any overlap. A question for the person, not a bug\n");
+            }
             for (String note : place.notes()) out.println(note + ".");
             return !all.isEmpty() && all.stream().allMatch(Result::clean) ? CLEAN : NOT_CLEAN;
         } finally {

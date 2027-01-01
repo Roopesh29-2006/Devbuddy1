@@ -55,6 +55,12 @@ final class ConsistencyTry {
                 all.add(x);
                 left.put(a.name(), Math.max(0, Remembered.CORRECTIONS - remembered.corrections(a.name())));
             }
+            // why an action fails may be one before it, which was refused without an error
+            List<String> silent = new ArrayList<>();
+            for (Action a : actions.all()) {
+                if (!a.onlyPrepares() || a.method().equals("GET") || all.stream().noneMatch(x -> !x.worked() && actions.before(x.action()).contains(a))) continue;
+                if (Tried.SILENT.equals(runner.once(a).failed())) silent.add(a.name());
+            }
             List<String> normal = new ArrayList<>();
             for (Tried.Alone a : all) for (String rule : a.broke()) {
                 Normal n = Remembered.rule(actions, rules, rule, a.action());
@@ -66,8 +72,10 @@ final class ConsistencyTry {
             List<String> skipped = ideas.stream().filter(i -> remembered.isNormal(Remembered.test(actions, i.check()))).map(i -> i.check().name()).toList();
             ideas.removeIf(i -> skipped.contains(i.check().name()));
             out.print(Tried.text(all, left, normal, ideas, skipped));
+            for (String s : silent) out.print("\"" + s + "\" comes first for others, and alone " + Tried.SILENT + "\n");
+            out.print(Tried.missing(all, rules));
             if (all.stream().anyMatch(Tried.Alone::worked)) out.print(Tried.blind(all, rules.ignored()));
-            for (Tried.Idea i : ideas.subList(0, Math.min(Tried.BEST, ideas.size()))) { // for the question before the tests
+            for (Tried.Idea i : Tried.best(ideas)) { // for the question before the tests
                 double ms = runner.estimateMs(i.check(), PairRunner.RUNS);
                 if (ms > 0) out.print("Takes at most about " + Math.max(1, Math.round(ms / 1000)) + " s: " + i.check().name() + "\n");
             }

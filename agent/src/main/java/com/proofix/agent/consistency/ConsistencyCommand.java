@@ -29,7 +29,7 @@ import java.util.Map;
 public final class ConsistencyCommand {
     private ConsistencyCommand() {}
 
-    public static final String USAGE = "usage: devbuddy consistency check|try|normal --actions <file> --rules <file> [--repo <path>] [--start \"<command>\"] [--postgres <file>] [--quick] [--agreed <checksum>] [--test \"<name>\"]";
+    public static final String USAGE = "usage: devbuddy consistency check|try|normal --actions <file> --rules <file> [--repo <path>] [--start \"<command>\"] [--postgres <file>] [--quick] [--agreed <checksum>] [--test \"<name>\" | --twice \"<action>\"]";
     static final int CLEAN = ConsistencyCheck.CLEAN;
     static final int STOPPED = ConsistencyCheck.STOPPED;
     static final int WRONG_USE = 2;
@@ -44,7 +44,7 @@ public final class ConsistencyCommand {
         for (int i = 2; i < args.length; i++) {
             if (args[i].equals("--quick")) quick = true;
             else if (args[i].equals("--ask-lines")) lines = true;
-            else if (List.of("--actions", "--rules", "--repo", "--start", "--postgres", "--agreed", "--test").contains(args[i]) && i + 1 < args.length) given.put(args[i], args[++i]);
+            else if (List.of("--actions", "--rules", "--repo", "--start", "--postgres", "--agreed", "--test", "--twice").contains(args[i]) && i + 1 < args.length) given.put(args[i], args[++i]);
             else return usage(err, "unexpected or incomplete argument " + args[i]);
         }
         if (!given.containsKey("--actions") || !given.containsKey("--rules")) return usage(err, "--actions and --rules are needed");
@@ -54,6 +54,7 @@ public final class ConsistencyCommand {
                     given.getOrDefault("--start", ""), quick ? PairRunner.QUICK_RUNS : PairRunner.RUNS);
             if (given.containsKey("--agreed")) lock.is(given.get("--agreed"));
             Path repo = cwd.resolve(given.getOrDefault("--repo", ".")).normalize();
+            if (args[1].equals("normal") && given.containsKey("--twice")) return twice(service.paths().root(), repo, lock.actions(), given.get("--twice"), out);
             if (args[1].equals("normal")) return normal(service.paths().root(), repo, lock.actions(), given.getOrDefault("--test", ""), out);
             Approver person = new ConsoleApprover(answers, out);
             if (!lines) return check(service, repo, lock, once, answers, out, person, person);
@@ -84,6 +85,14 @@ public final class ConsistencyCommand {
             return CLEAN;
         }
         throw new Rules.Unusable("--test must name a test of the actions file");
+    }
+
+    /** Keeps that an action may be saved two times when it is done two times, so that nobody is asked again. */
+    static int twice(Path home, Path repo, Actions actions, String action, PrintStream out) throws Rules.Unusable, IOException {
+        Actions.Action a = actions.all().stream().filter(x -> x.name().equals(action)).findFirst().orElseThrow(() -> new Rules.Unusable("--twice must name an action of the file"));
+        Remembered.of(home, repo).normal(Remembered.twice(actions, a));
+        out.println("Remembered: \"" + action + "\" may be saved two times");
+        return CLEAN;
     }
 
     private static int usage(PrintStream err, String why) {

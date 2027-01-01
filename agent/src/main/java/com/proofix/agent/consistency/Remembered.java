@@ -56,6 +56,11 @@ final class Remembered {
         return new Normal(rule, a.name(), PostgresReset.sha(rules.definition(rule) + actions.definition(a)));
     }
 
+    /** Doing this two times saves it two times, and the person said that this is right. */
+    static Normal twice(Actions actions, Actions.Action a) {
+        return new Normal("saved two times", a.name(), PostgresReset.sha("twice" + actions.definition(a)));
+    }
+
     static Normal test(Actions actions, Actions.Check k) {
         return new Normal(null, k.name(), PostgresReset.sha(actions.definition(k.pair().a()) + actions.definition(k.pair().b()) + k.same()));
     }
